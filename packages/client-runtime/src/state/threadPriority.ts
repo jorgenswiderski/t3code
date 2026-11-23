@@ -47,7 +47,8 @@ export function effectiveThreadPriority(
     if (snapshot.statusCategory === "done") done = candidate;
     else open = candidate;
   }
-  if (open ?? done) return open ?? done;
+  const jira = open ?? done;
+  if (jira) return jira;
   const agent = thread.priority.agent && findPriorityInScale(scale, thread.priority.agent);
   return agent ? { ...agent, source: "agent", ticketKey: null, ticketStatus: null } : null;
 }
@@ -62,6 +63,9 @@ export function threadJiraRank(thread: Pick<EnvironmentThreadShell, "ticketLinks
   return best;
 }
 
+const isStarted = (status: ThreadTicketStatusCategory) =>
+  status === "indeterminate" || status === "done";
+
 export function sortInboxThreadsByPriority<T extends InboxThreadInput & PriorityThreadInput>(
   threads: readonly T[],
   scaleFor: (thread: T) => ReadonlyArray<PriorityRef>,
@@ -73,12 +77,18 @@ export function sortInboxThreadsByPriority<T extends InboxThreadInput & Priority
   const keys = new Map(
     threads.map((thread) => {
       const effective = effectiveThreadPriority(thread, scaleFor(thread));
-      const status = effective?.ticketStatus;
       return [
         thread,
         {
           position: effective?.position ?? Infinity,
-          started: status === "indeterminate" || status === "done",
+          started: effective?.ticketStatus
+            ? isStarted(effective.ticketStatus)
+            : thread.ticketLinks.some(
+                (link) =>
+                  isReadableThreadTicketLink(link) &&
+                  link.snapshot !== null &&
+                  isStarted(link.snapshot.statusCategory),
+              ),
           rank: threadJiraRank(thread),
         },
       ];

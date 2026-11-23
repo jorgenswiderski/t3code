@@ -124,6 +124,17 @@ describe("effectiveThreadPriority", () => {
       expected: { source: "jira", position: 3, ticketKey: "PROJ-2" },
     },
     {
+      name: "first open link wins an open tie past a higher Done ticket",
+      thread: shell("a", {
+        ticketLinks: [
+          link("PROJ-1", { priority: Highest, statusCategory: "done" }),
+          link("PROJ-2", { priority: High }),
+          link("PROJ-3", { priority: High, statusCategory: "indeterminate" }),
+        ],
+      }),
+      expected: { source: "jira", position: 1, ticketKey: "PROJ-2" },
+    },
+    {
       name: "a Done ticket counts when no open ticket has a priority",
       thread: shell("a", {
         ticketLinks: [
@@ -275,8 +286,13 @@ describe("sortInboxThreadsByPriority", () => {
           createdAt: t(2),
         }),
         shell("d", { priority: { user: High }, createdAt: t(4) }),
+        shell("e", {
+          priority: { user: High },
+          ticketLinks: [link("PROJ-5", { statusCategory: "indeterminate" })],
+          createdAt: t(5),
+        }),
       ]),
-    ).toEqual(ids("c", "b", "a", "d"));
+    ).toEqual(ids("c", "b", "e", "a", "d"));
   });
 
   it("ignores rank without a priority", () => {
