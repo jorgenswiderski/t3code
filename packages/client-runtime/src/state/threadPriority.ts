@@ -4,6 +4,7 @@ import {
   isReadableThreadTicketLink,
   type PriorityRef,
   type ThreadTicketKey,
+  type ThreadTicketStatusCategory,
 } from "@t3tools/contracts";
 
 import type { EnvironmentThreadShell } from "./models.ts";
@@ -16,6 +17,7 @@ export interface EffectiveThreadPriority {
   readonly source: ThreadPrioritySource;
   readonly position: number;
   readonly ticketKey: ThreadTicketKey | null;
+  readonly ticketStatus: ThreadTicketStatusCategory | null;
 }
 
 type PriorityThreadInput = Pick<EnvironmentThreadShell, "ticketLinks" | "priority">;
@@ -25,19 +27,29 @@ export function effectiveThreadPriority(
   scale: ReadonlyArray<PriorityRef>,
 ): EffectiveThreadPriority | null {
   const user = thread.priority.user && findPriorityInScale(scale, thread.priority.user);
-  if (user) return { ...user, source: "user", ticketKey: null };
-  let jira: EffectiveThreadPriority | null = null;
+  if (user) return { ...user, source: "user", ticketKey: null, ticketStatus: null };
+  // A Done ticket's priority counts only when no open ticket has one.
+  let open: EffectiveThreadPriority | null = null;
+  let done: EffectiveThreadPriority | null = null;
   for (const link of thread.ticketLinks) {
-    const ticketPriority = isReadableThreadTicketLink(link) ? link.snapshot?.priority : null;
-    if (!ticketPriority) continue;
-    const match = findPriorityInScale(scale, ticketPriority);
-    if (match && (jira === null || match.position < jira.position)) {
-      jira = { ...match, source: "jira", ticketKey: link.key };
-    }
+    const snapshot = isReadableThreadTicketLink(link) ? link.snapshot : null;
+    if (!snapshot?.priority) continue;
+    const match = findPriorityInScale(scale, snapshot.priority);
+    if (!match) continue;
+    const best = snapshot.statusCategory === "done" ? done : open;
+    if (best !== null && best.position <= match.position) continue;
+    const candidate: EffectiveThreadPriority = {
+      ...match,
+      source: "jira",
+      ticketKey: link.key,
+      ticketStatus: snapshot.statusCategory,
+    };
+    if (snapshot.statusCategory === "done") done = candidate;
+    else open = candidate;
   }
-  if (jira) return jira;
+  if (open ?? done) return open ?? done;
   const agent = thread.priority.agent && findPriorityInScale(scale, thread.priority.agent);
-  return agent ? { ...agent, source: "agent", ticketKey: null } : null;
+  return agent ? { ...agent, source: "agent", ticketKey: null, ticketStatus: null } : null;
 }
 
 export function threadJiraRank(thread: Pick<EnvironmentThreadShell, "ticketLinks">): string | null {
@@ -59,18 +71,24 @@ export function sortInboxThreadsByPriority<T extends InboxThreadInput & Priority
     sortInboxThreadsByReturn(threads, observedReturnAt).map((thread, index) => [thread, index]),
   );
   const keys = new Map(
-    threads.map((thread) => [
-      thread,
-      {
-        position: effectiveThreadPriority(thread, scaleFor(thread))?.position ?? Infinity,
-        rank: threadJiraRank(thread),
-      },
-    ]),
+    threads.map((thread) => {
+      const effective = effectiveThreadPriority(thread, scaleFor(thread));
+      const status = effective?.ticketStatus;
+      return [
+        thread,
+        {
+          position: effective?.position ?? Infinity,
+          started: status === "indeterminate" || status === "done",
+          rank: threadJiraRank(thread),
+        },
+      ];
+    }),
   );
   return [...threads].sort((left, right) => {
     const a = keys.get(left)!;
     const b = keys.get(right)!;
     if (a.position !== b.position) return a.position - b.position;
+    if (a.started !== b.started) return a.started ? -1 : 1;
     if (a.position !== Infinity && a.rank !== b.rank) {
       if (a.rank === null) return 1;
       if (b.rank === null) return -1;
