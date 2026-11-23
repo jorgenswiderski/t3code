@@ -107,11 +107,42 @@ describe("effectiveThreadPriority", () => {
       expected: { source: "jira", position: 1, ticketKey: "PROJ-1" },
     },
     {
-      name: "a Done ticket still counts",
+      name: "a lone Done ticket still counts",
       thread: shell("a", {
         ticketLinks: [link("PROJ-1", { priority: Low, statusCategory: "done" })],
       }),
       expected: { source: "jira", position: 3, ticketKey: "PROJ-1" },
+    },
+    {
+      name: "an open ticket outranks a higher Done ticket",
+      thread: shell("a", {
+        ticketLinks: [
+          link("PROJ-1", { priority: Highest, statusCategory: "done" }),
+          link("PROJ-2", { priority: Low, statusCategory: "indeterminate" }),
+        ],
+      }),
+      expected: { source: "jira", position: 3, ticketKey: "PROJ-2" },
+    },
+    {
+      name: "first open link wins an open tie past a higher Done ticket",
+      thread: shell("a", {
+        ticketLinks: [
+          link("PROJ-1", { priority: Highest, statusCategory: "done" }),
+          link("PROJ-2", { priority: High }),
+          link("PROJ-3", { priority: High, statusCategory: "indeterminate" }),
+        ],
+      }),
+      expected: { source: "jira", position: 1, ticketKey: "PROJ-2" },
+    },
+    {
+      name: "a Done ticket counts when no open ticket has a priority",
+      thread: shell("a", {
+        ticketLinks: [
+          link("PROJ-1", { priority: High, statusCategory: "done" }),
+          link("PROJ-2", { statusCategory: "new" }),
+        ],
+      }),
+      expected: { source: "jira", position: 1, ticketKey: "PROJ-1" },
     },
     {
       name: "an unreachable link is skipped for the agent value",
@@ -235,6 +266,33 @@ describe("sortInboxThreadsByPriority", () => {
         shell("c", { ticketLinks: [link("PROJ-3", { priority: High })], createdAt: t(3) }),
       ]),
     ).toEqual(ids("b", "a", "c"));
+  });
+
+  it("puts a level's started tickets before rank, then unstarted ones", () => {
+    expect(
+      order([
+        shell("a", {
+          ticketLinks: [link("PROJ-1", { priority: High, rank: "0|a" })],
+          createdAt: t(3),
+        }),
+        shell("b", {
+          ticketLinks: [link("PROJ-2", { priority: High, rank: "0|c", statusCategory: "done" })],
+          createdAt: t(1),
+        }),
+        shell("c", {
+          ticketLinks: [
+            link("PROJ-3", { priority: High, rank: "0|b", statusCategory: "indeterminate" }),
+          ],
+          createdAt: t(2),
+        }),
+        shell("d", { priority: { user: High }, createdAt: t(4) }),
+        shell("e", {
+          priority: { user: High },
+          ticketLinks: [link("PROJ-5", { statusCategory: "indeterminate" })],
+          createdAt: t(5),
+        }),
+      ]),
+    ).toEqual(ids("c", "b", "e", "a", "d"));
   });
 
   it("ignores rank without a priority", () => {
