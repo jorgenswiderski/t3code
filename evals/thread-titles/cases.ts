@@ -117,7 +117,8 @@ export const threadTitleEvaluationCases = [
         text: "Implement ACME-1423: retry failed webhook deliveries with exponential backoff, and give up after five attempts.",
       },
     ],
-    rubric: "Name webhook delivery retries. Leave out the ticket key ACME-1423.",
+    rubric:
+      "Name webhook delivery retries. Drop the ticket key ACME-1423 that the previous title kept. Targets regeneration; initial titles already drop it.",
   },
   {
     id: "ticket-key-url-question",
