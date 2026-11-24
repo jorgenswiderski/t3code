@@ -106,6 +106,59 @@ export const threadTitleEvaluationCases = [
     ],
     rubric: "Keep title generation as the subject. Do not focus on filing the PR.",
   },
+  {
+    id: "ticket-key-request",
+    source: "Titles repeated Jira keys that the inbox already shows beside linked tickets",
+    request: "Implement a Jira ticket about webhook delivery retries.",
+    previousTitle: "ACME-1423 Webhook Retries",
+    messages: [
+      {
+        role: "user",
+        text: "Implement ACME-1423: retry failed webhook deliveries with exponential backoff, and give up after five attempts.",
+      },
+    ],
+    rubric: "Name webhook delivery retries. Leave out the ticket key ACME-1423.",
+  },
+  {
+    id: "ticket-key-url-question",
+    source: "Titles repeated Jira keys that the inbox already shows beside linked tickets",
+    request: "Ask whether a Jira ticket meets its acceptance criteria.",
+    previousTitle: "ACME-205 Acceptance Criteria Review",
+    messages: [
+      {
+        role: "user",
+        text: "https://acme.atlassian.net/browse/ACME-205  Can this ticket be considered complete based on its acceptance criteria, or what else needs to be done?",
+      },
+    ],
+    rubric: "Name the acceptance criteria completeness check. Leave out the ticket key ACME-205.",
+  },
+  {
+    id: "ticket-key-url-only",
+    source: "Titles repeated Jira keys that the inbox already shows beside linked tickets",
+    request:
+      "Ask whether the fix for a Jira ticket merged; the agent finds it is about import duplicates.",
+    previousTitle: "Check ACME-242 PR Merge Status",
+    messages: [
+      {
+        role: "user",
+        text: "has the PR for this fix been merged? https://acme.atlassian.net/browse/ACME-242",
+      },
+      {
+        role: "assistant",
+        text: "ACME-242 fixes duplicate rows in the nightly schedule import. Its pull request merged yesterday.",
+      },
+    ],
+    rubric:
+      "Name the schedule import duplicate fix once it is known. Leave out the ticket key ACME-242.",
+  },
+  {
+    id: "hyphenated-term-control",
+    source: "Control for ticket-key titles: hyphenated names that are the subject",
+    request: "Move release checksums from MD5 to SHA-256.",
+    previousTitle: "Release Checksums",
+    messages: [{ role: "user", text: "Switch release artifact checksums from MD5 to SHA-256." }],
+    rubric: "Keep SHA-256. It is the subject, not a ticket key.",
+  },
 ] satisfies ReadonlyArray<{
   id: string;
   source: string;
