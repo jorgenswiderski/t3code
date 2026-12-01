@@ -3740,7 +3740,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       yield* reactor.sweep;
       assert.deepEqual(yield* summaries, ["#13: checks passed"]);
 
-      state = end;
+      // The host still reads open on the link-sync row, so only the merged snapshot can end it.
+      if (seenBy === "watch read") state = end;
       if (seenBy === "link sync") {
         yield* orchestrator.dispatch({
           type: "thread.pull-request-link.sync",
