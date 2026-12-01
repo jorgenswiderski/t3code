@@ -3661,6 +3661,122 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
+  it.effect.each([
+    { end: "merged", seenBy: "watch read" },
+    { end: "closed", seenBy: "watch read" },
+    { end: "merged", seenBy: "link sync" },
+  ] as const)("wakes once when the watched PR is $end, seen by the $seenBy", ({ end, seenBy }) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const id = `${end}-${seenBy.replace(" ", "-")}`;
+      const threadId = ThreadId.make(`runtime-pull-request-watch-end-${id}`);
+      const projectId = ProjectId.make(`pr-watch-end-project-${id}`);
+      yield* seedProject({
+        projectId,
+        title: "Watch end",
+        workspaceRoot: "/workspace/watch-end",
+        defaultModelSelection: null,
+        createdAt: "2026-10-01T00:00:00.000Z",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`pr-watch-end-create-${id}`),
+        threadId,
+        projectId,
+        title: "Watch end",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.watch",
+        commandId: CommandId.make(`pr-watch-end-start-${id}`),
+        threadId,
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        number: 13,
+        watching: true,
+        link: { url: "https://github.com/pingdotgg/t3code/pull/13", source: "agent" },
+      });
+
+      let state: "open" | "merged" | "closed" = "open";
+      const host = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.mock(PullRequestService.PullRequestService)({
+          detail: () =>
+            Effect.sync(() => ({
+              ...watchedPullRequestDetail({
+                projectId,
+                number: 13,
+                at: "2026-10-02T12:00:00.000Z",
+              }),
+              state,
+              checks: [{ name: "test", status: "success" as const, description: null, url: null }],
+            })),
+          activity: () =>
+            Effect.succeed({
+              comments: [],
+              commentCount: 0,
+              commentsTruncated: false,
+              reviewThreads: [],
+              commits: [],
+            }),
+        }),
+      );
+      const messages = Effect.map(
+        orchestrator.getThreadRecords(threadId, ["messages"]),
+        ({ messages }) => messages.filter((message) => message.notification !== undefined),
+      );
+      const summaries = Effect.map(messages, (all) =>
+        all.flatMap((message) => message.notification?.summary ?? []),
+      );
+
+      const reactor = yield* PullRequestWatchReactor.make.pipe(Effect.provide(host));
+      yield* reactor.sweep;
+      assert.deepEqual(yield* summaries, ["#13: checks passed"]);
+
+      // The host still reads open on the link-sync row, so only the merged snapshot can end it.
+      if (seenBy === "watch read") state = end;
+      if (seenBy === "link sync") {
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request-link.sync",
+          commandId: CommandId.make(`pr-watch-end-sync-${id}`),
+          threadId,
+          host: "github.com",
+          repository: "pingdotgg/t3code",
+          number: 13,
+          snapshot: {
+            state: end,
+            title: "Watched pull request",
+            headBranch: "feature",
+            baseBranch: "main",
+            isDraft: false,
+            updatedAt: null,
+            syncedAt: "2026-10-02T12:05:00.000Z",
+          },
+          stack: null,
+        });
+      }
+      yield* TestClock.adjust("10 minutes");
+      yield* reactor.sweep;
+      yield* TestClock.adjust("10 minutes");
+      yield* reactor.sweep;
+
+      assert.deepEqual(yield* summaries, ["#13: checks passed", `#13: ${end}, stopped watching`]);
+      const thread = yield* orchestrator.getThreadShell(threadId);
+      assert.isUndefined(thread?.pullRequests?.[0]?.watch);
+      if (end === "merged") {
+        const last = (yield* messages).at(-1);
+        assert.include(last?.text, "merged into main");
+      }
+    }),
+  );
+
   it.effect.each(["pending", "action-required"] as const)("recovers %s watches", (initialStatus) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
