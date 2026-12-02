@@ -79,13 +79,12 @@ Medium, Low, Lowest.
 A thread's priority comes from the first of these that applies:
 
 1. The priority you set. Open the thread's menu or the command palette and choose **Priority**.
-2. The highest priority among its linked tickets. A Done ticket still counts until you settle the
-   thread.
+2. The highest priority among its linked tickets that are not Done. A Done ticket counts only when
+   no other linked ticket has a priority.
 3. The agent's guess. Set your own priority to override it.
 
 **Clear priority** removes both your priority and the agent's guess. A linked ticket's priority still
-shows until you unlink the ticket, it loses its priority in Jira, or it is Done and you settle the
-thread.
+shows until you unlink the ticket or it loses its priority in Jira.
 
 On mobile, touch and hold a thread in the list and choose **Priority**, or use **Priority** at the top
 of the **Jira tickets** sheet.
@@ -99,7 +98,9 @@ new one or clear it.
 ## Inbox order
 
 To list your inbox by priority, set **Settings → General → Inbox order** to **Priority**. Within a
-priority, threads follow their Jira board rank, then the one that came back to you most recently.
+priority, threads with work underway come first: the ticket that sets the priority is In Progress or
+Done, or, for a priority you or the agent set, any linked ticket is. Then threads follow their Jira
+board rank, then the one that came back to you most recently.
 Threads with no priority come last, and pinned threads stay on top. On mobile, **Inbox order** is in
 **Settings → General** and in **Arrange threads**. See
 [Working with threads](./thread-sidebar.md#fold-working-threads-beta).
