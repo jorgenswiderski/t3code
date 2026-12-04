@@ -1,5 +1,7 @@
 import { ticketPriorityScaleOf } from "@t3tools/client-runtime/state/thread-priority";
+import { priorityGlyphSettingsOf } from "@t3tools/client-runtime/state/thread-ticket-presentation";
 import type { EnvironmentId, ServerConfig } from "@t3tools/contracts";
+import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -10,6 +12,15 @@ export const environmentTicketPriorityScaleAtom = Atom.family((environmentId: En
   Atom.make((get) =>
     ticketPriorityScaleOf(get(serverEnvironment.configValueAtom(environmentId))),
   ).pipe(Atom.withLabel("web-environment-ticket-priority-scale")),
+);
+
+export const environmentTicketPriorityGlyphsAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) =>
+    priorityGlyphSettingsOf(
+      get(serverEnvironment.configValueAtom(environmentId)),
+      Option.getOrNull(get.self<Readonly<Record<string, string>>>()),
+    ),
+  ).pipe(Atom.withLabel("web-environment-ticket-priority-glyphs")),
 );
 
 /** Menus open on a click, so they read imperatively instead of subscribing. */

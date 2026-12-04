@@ -4,7 +4,7 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   DEFAULT_TICKET_PRIORITY_SCALE,
   type JiraConnectionStatus,
-  type PriorityRef,
+  type TicketPriorityScaleEntry,
   SecretProviderId,
   ThreadTicketKey,
 } from "@t3tools/contracts";
@@ -214,6 +214,29 @@ describe("jiraApi", () => {
     }),
   );
 
+  it.effect("gives each priority the glyph its Jira icon, else its name, points to", () =>
+    Effect.gen(function* () {
+      const icon = (file: string) =>
+        `https://example.atlassian.net/images/icons/priorities/${file}`;
+      const fake = makeFakeJira({
+        priorities: [
+          { id: "1", name: "Urgent", iconUrl: icon("critical.svg") },
+          { id: "2", name: "Highest", iconUrl: icon("high.svg?size=small") },
+          { id: "3", name: "Lowest", iconUrl: "https://example.atlassian.net/custom-123.png" },
+          { id: "4", name: "TBD" },
+          { id: "5", name: "P2", iconUrl: icon("medium_new.svg") },
+        ],
+      });
+      assert.deepEqual(yield* withFake(fake)(readPriorityScale(connection)), [
+        { id: "1", name: "Urgent", automaticGlyph: "highest" },
+        { id: "2", name: "Highest", automaticGlyph: "high" },
+        { id: "3", name: "Lowest", automaticGlyph: "lowest" },
+        { id: "4", name: "TBD" },
+        { id: "5", name: "P2", automaticGlyph: "medium" },
+      ]);
+    }),
+  );
+
   it.effect.each<{ name: string; response?: FakeJiraResponse }>([
     { name: "the site lists no priorities" },
     { name: "the list is gone (404)", response: { status: 404 } },
@@ -342,16 +365,17 @@ const savedJira = {
   email: "me@example.com",
   apiToken: "s3cr3t-api",
 } as const;
-const SITE_PRIORITIES: ReadonlyArray<PriorityRef> = [
-  { id: "1", name: "Highest" },
-  { id: "2", name: "High" },
-  { id: "3", name: "Medium" },
-  { id: "4", name: "Low" },
-  { id: "5", name: "Lowest" },
+// Standard names, so each reads back with the glyph its name points to.
+const SITE_PRIORITIES: ReadonlyArray<TicketPriorityScaleEntry> = [
+  { id: "1", name: "Highest", automaticGlyph: "highest" },
+  { id: "2", name: "High", automaticGlyph: "high" },
+  { id: "3", name: "Medium", automaticGlyph: "medium" },
+  { id: "4", name: "Low", automaticGlyph: "low" },
+  { id: "5", name: "Lowest", automaticGlyph: "lowest" },
 ];
-const CUSTOM_PRIORITIES: ReadonlyArray<PriorityRef> = [
-  { id: "1", name: "Blocker" },
-  { id: "2", name: "Minor" },
+const CUSTOM_PRIORITIES: ReadonlyArray<TicketPriorityScaleEntry> = [
+  { id: "1", name: "Blocker", automaticGlyph: "highest" },
+  { id: "2", name: "Minor", automaticGlyph: "low" },
 ];
 const tokenReference = {
   provider: SecretProviderId.make("personal"),
@@ -377,7 +401,7 @@ const nowIso = DateTime.now.pipe(Effect.map(DateTime.formatIso));
 const watch = Effect.fn(function* () {
   const jira = yield* JiraService;
   const statuses = yield* Queue.unbounded<JiraConnectionStatus>();
-  const scales = yield* Queue.unbounded<ReadonlyArray<PriorityRef>>();
+  const scales = yield* Queue.unbounded<ReadonlyArray<TicketPriorityScaleEntry>>();
   yield* jira.streamStatus.pipe(
     Stream.runForEach((status) => Queue.offer(statuses, status)),
     Effect.forkScoped,
@@ -397,7 +421,8 @@ const watch = Effect.fn(function* () {
     statuses,
     scales,
     untilStatus: (done: (status: JiraConnectionStatus) => boolean) => until(statuses, done),
-    untilScale: (done: (scale: ReadonlyArray<PriorityRef>) => boolean) => until(scales, done),
+    untilScale: (done: (scale: ReadonlyArray<TicketPriorityScaleEntry>) => boolean) =>
+      until(scales, done),
   };
 });
 

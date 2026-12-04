@@ -30,7 +30,7 @@ import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 import { ServerProviderUsageLimits, UsageLimitSourceSnapshots } from "./providerUsageLimits.ts";
 import { ServerSettings } from "./settings.ts";
 import { JiraConnectionStatus } from "./jira.ts";
-import { PriorityRef } from "./threadTicket.ts";
+import { TicketPriorityScaleEntry } from "./threadTicket.ts";
 import { DesktopUpdateChannelSchema } from "./ipc.ts";
 
 const KeybindingsMalformedConfigIssue = Schema.Struct({
@@ -681,7 +681,7 @@ export const ServerConfig = Schema.Struct({
   /** Stream-only and opt-in; the source stream emits the current set on subscribe. */
   usageLimitSources: Schema.optional(UsageLimitSourceSnapshots),
   /** The environment's ticket priority scale, highest first; Jira's default five when not connected. */
-  ticketPriorityScale: Schema.optionalKey(Schema.Array(PriorityRef)),
+  ticketPriorityScale: Schema.optionalKey(Schema.Array(TicketPriorityScaleEntry)),
   jiraStatus: Schema.optionalKey(JiraConnectionStatus),
 });
 export type ServerConfig = typeof ServerConfig.Type;
@@ -805,7 +805,7 @@ export type ServerConfigStreamUsageLimitSourcesUpdatedEvent =
   typeof ServerConfigStreamUsageLimitSourcesUpdatedEvent.Type;
 
 export const ServerConfigTicketTrackerUpdatedPayload = Schema.Struct({
-  ticketPriorityScale: Schema.Array(PriorityRef),
+  ticketPriorityScale: Schema.Array(TicketPriorityScaleEntry),
   jiraStatus: JiraConnectionStatus,
 });
 export type ServerConfigTicketTrackerUpdatedPayload =

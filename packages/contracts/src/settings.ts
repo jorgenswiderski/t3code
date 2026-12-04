@@ -1575,6 +1575,10 @@ export const ServerSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
   jira: Schema.NullOr(JiraSettings).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
+  // Keyed by Jira priority id; values stay plain strings so a glyph added later can't fail the whole file. Read with `priorityGlyphSettingOf`.
+  ticketPriorityGlyphs: Schema.Record(Schema.String, Schema.String).pipe(
+    Schema.withDecodingDefault(Effect.succeed({})),
+  ),
   secretProviders: Schema.Record(SecretProviderId, SecretProviderConfig).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
@@ -1969,6 +1973,10 @@ export const ServerSettingsPatch = Schema.Struct({
   ),
   secretProviders: Schema.optionalKey(
     Schema.Record(SecretProviderId, Schema.NullOr(SecretProviderConfigWrite)),
+  ),
+  // Merge per priority id; null returns it to automatic. Plain strings so whole-settings patches round-trip.
+  ticketPriorityGlyphs: Schema.optionalKey(
+    Schema.Record(TrimmedNonEmptyString, Schema.NullOr(Schema.String)),
   ),
 
   usagePriceOverrides: Schema.optionalKey(

@@ -125,7 +125,7 @@ const make = Effect.gen(function* () {
           });
         }
         const source = input.userRequested === true ? ("user" as const) : ("agent" as const);
-        const priority = match?.ref ?? null;
+        const priority = match ? { id: match.ref.id, name: match.ref.name } : null;
         const { changed } = yield* tickets
           .setThreadPriority({ threadId, source, priority })
           .pipe(serviceFailure(TicketPriorityFailedError));

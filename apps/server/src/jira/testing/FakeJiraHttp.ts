@@ -25,7 +25,7 @@ export interface FakeJiraState {
   /** What the site's tenant_info reports, and the only cloud ID the gateway answers for. */
   cloudId: string;
   accountName: string;
-  priorities: Array<PriorityRef>;
+  priorities: Array<PriorityRef & { iconUrl?: string }>;
   fields: Array<FakeJiraField>;
   projects: Array<string>;
   issues: Map<string, FakeJiraIssue>;

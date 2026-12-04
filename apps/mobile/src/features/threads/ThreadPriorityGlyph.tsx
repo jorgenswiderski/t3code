@@ -1,20 +1,18 @@
-import type {
-  PriorityGlyphLevel,
-  ThreadPriorityIndicator,
-} from "@t3tools/client-runtime/state/thread-ticket-presentation";
+import type { ThreadPriorityIndicator } from "@t3tools/client-runtime/state/thread-ticket-presentation";
+import type { PriorityGlyph } from "@t3tools/contracts";
 import { View } from "react-native";
 
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { selectedThreadRowColors } from "./thread-list-v2-row-appearance";
 
 // Shape carries the level, so colour alone never does (accessibility).
-const LEVEL_GLYPHS = {
-  0: { name: "chevron.up.2", tint: "accent-danger-foreground" },
-  1: { name: "chevron.up", tint: "accent-warning-foreground" },
-  2: { name: "equal", tint: null },
-  3: { name: "chevron.down", tint: null },
-  4: { name: "chevron.down.2", tint: null },
-} satisfies Record<PriorityGlyphLevel, { name: AppSymbolName; tint: string | null }>;
+const GLYPHS = {
+  highest: { name: "chevron.up.2", tint: "accent-danger-foreground" },
+  high: { name: "chevron.up", tint: "accent-warning-foreground" },
+  medium: { name: "equal", tint: null },
+  low: { name: "chevron.down", tint: null },
+  lowest: { name: "chevron.down.2", tint: null },
+} satisfies Record<PriorityGlyph, { name: AppSymbolName; tint: string | null }>;
 
 /** Non-interactive; touch has no tooltip, so the label lives on the glyph and the row. */
 export function ThreadPriorityGlyph(props: {
@@ -23,10 +21,10 @@ export function ThreadPriorityGlyph(props: {
   readonly mutedTintClassName: string;
 }) {
   const { indicator } = props;
+  const resolved = indicator.kind === "resolved" ? indicator.glyph : "unresolved";
+  if (resolved === null) return null;
   const glyph =
-    indicator.kind === "resolved"
-      ? LEVEL_GLYPHS[indicator.level]
-      : ({ name: "circle.dashed", tint: null } as const);
+    resolved === "unresolved" ? ({ name: "circle.dashed", tint: null } as const) : GLYPHS[resolved];
   return (
     <View
       accessible

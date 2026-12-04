@@ -102,26 +102,40 @@ describe("buildThreadActionMenuItems", () => {
             id === "priority" || id === "link-ticket" || /^(priority:|unlink-ticket:)/.test(id),
         );
       expect(ticketIds(undefined)).toEqual([]);
-      expect(ticketIds({ priority: noUser, canLink: false, links: [] })).toEqual([
+      expect(
+        ticketIds({ priority: noUser, canLink: false, canCustomizeGlyphs: false, links: [] }),
+      ).toEqual([
         "priority",
         ...scale.map((entry) => `priority:set:${entry.id}`),
         "priority:clear",
       ]);
-      expect(ticketIds({ priority: null, canLink: true, links })).toEqual([
-        "link-ticket",
-        "unlink-ticket:A-1",
-        "unlink-ticket:B-2",
+      expect(
+        ticketIds({ priority: noUser, canLink: false, canCustomizeGlyphs: true, links: [] }),
+      ).toEqual([
+        "priority",
+        ...scale.map((entry) => `priority:set:${entry.id}`),
+        "priority:clear",
+        "priority:glyphs",
       ]);
+      expect(
+        ticketIds({ priority: null, canLink: true, canCustomizeGlyphs: false, links }),
+      ).toEqual(["link-ticket", "unlink-ticket:A-1", "unlink-ticket:B-2"]);
       // An existing link stays removable after Jira disconnects.
-      expect(ticketIds({ priority: null, canLink: false, links: links.slice(0, 1) })).toEqual([
-        "unlink-ticket:A-1",
-      ]);
+      expect(
+        ticketIds({
+          priority: null,
+          canLink: false,
+          canCustomizeGlyphs: false,
+          links: links.slice(0, 1),
+        }),
+      ).toEqual(["unlink-ticket:A-1"]);
     });
 
     it("checks the user's priority and disables Clear only without one", () => {
       const children = (priority: typeof noUser) =>
-        build({ priority, canLink: false, links: [] }).find((item) => item.id === "priority")
-          ?.children ?? [];
+        build({ priority, canLink: false, canCustomizeGlyphs: true, links: [] }).find(
+          (item) => item.id === "priority",
+        )?.children ?? [];
       expect(
         children(userHigh)
           .filter((child) => child.checked)
@@ -134,7 +148,7 @@ describe("buildThreadActionMenuItems", () => {
     });
 
     it("disables every ticket item without permission and sits between snooze and rename", () => {
-      const tickets = { priority: userHigh, canLink: true, links };
+      const tickets = { priority: userHigh, canLink: true, canCustomizeGlyphs: true, links };
       const denied = build(tickets, false);
       const ticketItems = denied.filter(
         (item) =>

@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { IsoDateTime, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { ForwardCompatibleOptional, IsoDateTime, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
 /** Canonical Jira issue key, upper case: PROJ-123. */
 export const ThreadTicketKey = TrimmedNonEmptyString.check(
@@ -30,6 +30,32 @@ export const PriorityRef = Schema.Struct({
   name: TrimmedNonEmptyString,
 });
 export type PriorityRef = typeof PriorityRef.Type;
+
+/** Named by the Jira priority icon each glyph stands for. */
+export const PriorityGlyph = Schema.Literals(["highest", "high", "medium", "low", "lowest"]);
+export type PriorityGlyph = typeof PriorityGlyph.Type;
+
+export const PriorityGlyphSetting = Schema.Literals([...PriorityGlyph.literals, "none"]);
+export type PriorityGlyphSetting = typeof PriorityGlyphSetting.Type;
+
+const isPriorityGlyphSetting = Schema.is(PriorityGlyphSetting);
+
+/** Settings store glyph choices as plain strings; values this build doesn't know read as automatic. */
+export function priorityGlyphSettingOf(
+  settings: Readonly<Record<string, string>>,
+  priorityId: string,
+): PriorityGlyphSetting | undefined {
+  const value = settings[priorityId];
+  return value !== undefined && isPriorityGlyphSetting(value) ? value : undefined;
+}
+
+/** A scale entry as the server sends it; only `id` and `name` are ever stored on a thread. */
+export const TicketPriorityScaleEntry = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  name: TrimmedNonEmptyString,
+  automaticGlyph: ForwardCompatibleOptional(PriorityGlyph),
+});
+export type TicketPriorityScaleEntry = typeof TicketPriorityScaleEntry.Type;
 
 export const ThreadTicketSnapshot = Schema.Struct({
   title: Schema.String,
@@ -76,7 +102,7 @@ export const StoredThreadPriority = ThreadPriority.pipe(
   Schema.catchDecoding(() => Effect.succeedSome(EMPTY_THREAD_PRIORITY)),
 );
 
-export const DEFAULT_TICKET_PRIORITY_SCALE: ReadonlyArray<PriorityRef> = [
+export const DEFAULT_TICKET_PRIORITY_SCALE: ReadonlyArray<TicketPriorityScaleEntry> = [
   { id: "default:highest", name: "Highest" },
   { id: "default:high", name: "High" },
   { id: "default:medium", name: "Medium" },

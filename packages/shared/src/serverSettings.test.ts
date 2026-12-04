@@ -744,6 +744,16 @@ describe("serverSettings helpers", () => {
     expect(current.usagePriceOverrides["example-model"]?.cacheReadCostPerMillionTokens).toBe(0.5);
   });
 
+  it("merges priority glyph choices per priority; null returns one to automatic", () => {
+    const current = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      ticketPriorityGlyphs: { a: "high", b: "none" },
+    });
+    const next = applyServerSettingsPatch(current, {
+      ticketPriorityGlyphs: { a: null, c: "low" },
+    });
+    expect(next.ticketPriorityGlyphs).toEqual({ b: "none", c: "low" });
+  });
+
   it("stores background activity profiles as a versioned object and syncs legacy aliases", () => {
     const next = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
       backgroundActivity: {

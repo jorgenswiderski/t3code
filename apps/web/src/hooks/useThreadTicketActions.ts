@@ -14,6 +14,7 @@ import {
 import type { ScopedThreadRef, ServerConfig, ThreadTicketKey } from "@t3tools/contracts";
 
 import { openLinkTicketDialog } from "../components/tickets/linkTicketDialogState";
+import { openPriorityGlyphsDialog } from "../components/tickets/priorityGlyphsDialogState";
 import type { ThreadTicketMenuState } from "../components/threadActionMenu.logic";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { readEnvironmentServerConfig } from "../state/threadTickets";
@@ -47,6 +48,7 @@ export function buildTicketMenuState(
   return {
     priority: threadPriorityMenu(thread, ticketPriorityScaleOf(config)),
     canLink: availability.linkTicket,
+    canCustomizeGlyphs: availability.jiraConnected,
     links: chips.map((chip) => ({
       key: chip.key,
       label: chip.title ? `${chip.key} · ${chip.title}` : chip.key,
@@ -89,7 +91,11 @@ export function useThreadTicketActions() {
     return report("Failed to set priority", () =>
       setPriorityCommand({
         environmentId: threadRef.environmentId,
-        input: { threadId: threadRef.threadId, source: "user", priority },
+        input: {
+          threadId: threadRef.threadId,
+          source: "user",
+          priority: { id: priority.id, name: priority.name },
+        },
       }),
     );
   };
@@ -118,6 +124,9 @@ export function useThreadTicketActions() {
         break;
       case "link-ticket":
         openLinkTicketDialog(threadRef);
+        break;
+      case "customize-glyphs":
+        openPriorityGlyphsDialog(threadRef.environmentId);
         break;
       case "unlink-ticket":
         await unlinkThreadTicket(threadRef, action.key);

@@ -1187,6 +1187,15 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["jira atlassian ticket issue priority rank api token connect"],
   },
   {
+    id: "jira-priority-glyphs",
+    title: "Priority glyphs",
+    to: "/settings/source-control",
+    targetId: "jira-priority-glyphs",
+    scope: "environment-defaults",
+    environmentOnly: true,
+    searchTerms: ["jira priority glyph icon chevron arrow sidebar inbox"],
+  },
+  {
     id: "git-fetch-interval",
     title: "Git fetch interval",
     to: "/settings/maintenance",

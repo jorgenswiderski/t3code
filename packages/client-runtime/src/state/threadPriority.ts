@@ -3,6 +3,7 @@ import {
   findPriorityInScale,
   isReadableThreadTicketLink,
   type PriorityRef,
+  type TicketPriorityScaleEntry,
   type ThreadTicketKey,
   type ThreadTicketStatusCategory,
 } from "@t3tools/contracts";
@@ -109,8 +110,11 @@ export function sortInboxThreadsByPriority<T extends InboxThreadInput & Priority
 }
 
 export function ticketPriorityScaleOf(
-  config: { readonly ticketPriorityScale?: ReadonlyArray<PriorityRef> } | null | undefined,
-): ReadonlyArray<PriorityRef> {
+  config:
+    | { readonly ticketPriorityScale?: ReadonlyArray<TicketPriorityScaleEntry> }
+    | null
+    | undefined,
+): ReadonlyArray<TicketPriorityScaleEntry> {
   const scale = config?.ticketPriorityScale;
   return scale && scale.length > 0 ? scale : DEFAULT_TICKET_PRIORITY_SCALE;
 }

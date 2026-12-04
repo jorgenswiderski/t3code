@@ -3,20 +3,81 @@ import {
   jiraBrowseUrl,
   hasVisibleThreadTicketLinks,
   visibleThreadTicketLinks,
+  priorityGlyphSettingOf,
+  type PriorityGlyph,
   type PriorityRef,
   type ThreadTicketLink,
+  type TicketPriorityScaleEntry,
 } from "@t3tools/contracts";
+
+import * as Equal from "effect/Equal";
 
 import type { EnvironmentThreadShell } from "./models.ts";
 import { effectiveThreadPriority } from "./threadPriority.ts";
 
-export type PriorityGlyphLevel = 0 | 1 | 2 | 3 | 4;
+const GLYPHS_BY_LEVEL: ReadonlyArray<PriorityGlyph> = [
+  "highest",
+  "high",
+  "medium",
+  "low",
+  "lowest",
+];
 
-/** Five visual levels whatever the scale length, so any Jira scale maps to one glyph family. */
-export function priorityGlyphLevel(position: number, scaleLength: number): PriorityGlyphLevel {
-  if (scaleLength <= 1) return 2;
+/** Five glyphs whatever the scale length; the fallback when Jira's icon and name say nothing. */
+export function priorityGlyphFromPosition(position: number, scaleLength: number): PriorityGlyph {
+  if (scaleLength <= 1) return "medium";
   const level = Math.round((4 * position) / (scaleLength - 1));
-  return Math.min(4, Math.max(0, level)) as PriorityGlyphLevel;
+  return GLYPHS_BY_LEVEL[Math.min(4, Math.max(0, level))]!;
+}
+
+export function automaticPriorityGlyph(
+  scale: ReadonlyArray<TicketPriorityScaleEntry>,
+  position: number,
+): PriorityGlyph {
+  return scale[position]?.automaticGlyph ?? priorityGlyphFromPosition(position, scale.length);
+}
+
+const NO_GLYPH_SETTINGS: Readonly<Record<string, string>> = {};
+
+/** Keeps the previous object while the choices are unchanged, so rows ignore unrelated settings saves. */
+export function priorityGlyphSettingsOf(
+  config:
+    | { readonly settings: { readonly ticketPriorityGlyphs: Readonly<Record<string, string>> } }
+    | null
+    | undefined,
+  previous: Readonly<Record<string, string>> | null,
+): Readonly<Record<string, string>> {
+  const next = config?.settings.ticketPriorityGlyphs ?? NO_GLYPH_SETTINGS;
+  return previous !== null && Equal.equals(previous, next) ? previous : next;
+}
+
+/** Null when the user chose No glyph for that priority. */
+export function resolvePriorityGlyph(
+  scale: ReadonlyArray<TicketPriorityScaleEntry>,
+  position: number,
+  glyphSettings: Readonly<Record<string, string>>,
+): PriorityGlyph | null {
+  const entry = scale[position];
+  const chosen = entry ? priorityGlyphSettingOf(glyphSettings, entry.id) : undefined;
+  if (chosen === "none") return null;
+  return chosen ?? automaticPriorityGlyph(scale, position);
+}
+
+/** Counts only priorities on the current scale; ids from another site or a removed priority are ignored. */
+export function priorityGlyphSummary(
+  scale: ReadonlyArray<TicketPriorityScaleEntry>,
+  glyphSettings: Readonly<Record<string, string>>,
+): { readonly customized: number; readonly sharing: number; readonly total: number } {
+  const glyphs = scale.map((_, position) => resolvePriorityGlyph(scale, position, glyphSettings));
+  const counts = new Map<PriorityGlyph, number>();
+  for (const glyph of glyphs) if (glyph !== null) counts.set(glyph, (counts.get(glyph) ?? 0) + 1);
+  return {
+    customized: scale.filter(
+      (entry) => priorityGlyphSettingOf(glyphSettings, entry.id) !== undefined,
+    ).length,
+    sharing: glyphs.filter((glyph) => glyph !== null && counts.get(glyph)! > 1).length,
+    total: scale.length,
+  };
 }
 
 export type ThreadPriorityIndicator =
@@ -24,7 +85,8 @@ export type ThreadPriorityIndicator =
       readonly kind: "resolved";
       readonly source: "user" | "jira" | "agent";
       readonly position: number;
-      readonly level: PriorityGlyphLevel;
+      /** Null: the user chose No glyph for this priority. */
+      readonly glyph: PriorityGlyph | null;
       readonly name: string;
       readonly ticketKey: string | null;
       readonly tooltip: string;
@@ -42,7 +104,8 @@ type IndicatorThread = Pick<EnvironmentThreadShell, "ticketLinks" | "priority">;
 
 export function threadPriorityIndicator(
   thread: IndicatorThread,
-  scale: ReadonlyArray<PriorityRef>,
+  scale: ReadonlyArray<TicketPriorityScaleEntry>,
+  glyphSettings: Readonly<Record<string, string>> = {},
 ): ThreadPriorityIndicator | null {
   const effective = effectiveThreadPriority(thread, scale);
   if (effective) {
@@ -63,7 +126,7 @@ export function threadPriorityIndicator(
       kind: "resolved",
       source: effective.source,
       position: effective.position,
-      level: priorityGlyphLevel(effective.position, scale.length),
+      glyph: resolvePriorityGlyph(scale, effective.position, glyphSettings),
       name,
       ticketKey: effective.ticketKey,
       tooltip: `${name} · ${phrase}`,
@@ -350,6 +413,7 @@ export function jiraSyncNotice(
 export const PRIORITY_MENU_ID = "priority";
 export const PRIORITY_SET_MENU_PREFIX = "priority:set:";
 export const PRIORITY_CLEAR_MENU_ID = "priority:clear";
+export const PRIORITY_GLYPHS_MENU_ID = "priority:glyphs";
 export const LINK_TICKET_MENU_ID = "link-ticket";
 export const UNLINK_TICKET_MENU_PREFIX = "unlink-ticket:";
 export const OPEN_TICKETS_MENU_ID = "open-tickets";
@@ -357,6 +421,7 @@ export const OPEN_TICKETS_MENU_ID = "open-tickets";
 export type TicketMenuAction =
   | { readonly type: "set-priority"; readonly priorityId: string }
   | { readonly type: "clear-priority" }
+  | { readonly type: "customize-glyphs" }
   | { readonly type: "link-ticket" }
   | { readonly type: "unlink-ticket"; readonly key: string }
   | { readonly type: "open-tickets" };
@@ -364,6 +429,7 @@ export type TicketMenuAction =
 /** Scale ids may contain `:` (`default:high`), so only the prefix is stripped. */
 export function parseTicketMenuAction(id: string): TicketMenuAction | null {
   if (id === PRIORITY_CLEAR_MENU_ID) return { type: "clear-priority" };
+  if (id === PRIORITY_GLYPHS_MENU_ID) return { type: "customize-glyphs" };
   if (id === LINK_TICKET_MENU_ID) return { type: "link-ticket" };
   if (id === OPEN_TICKETS_MENU_ID) return { type: "open-tickets" };
   if (id.startsWith(PRIORITY_SET_MENU_PREFIX)) {
