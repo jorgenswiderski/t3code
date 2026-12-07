@@ -16,6 +16,10 @@ if ! mv "$STAGE" "$APP"; then
   mv "$BK/$(basename "$APP")" "$APP"; open "$APP"; echo "swap failed; restored old app"; exit 1
 fi
 echo "installed $(defaults read "$APP/Contents/Info" CFBundleShortVersionString); old app at $BK"
-open "$APP"
-for _ in $(seq 1 20); do running && break; sleep 1; done
+# The first launch of a freshly copied app can take a while or drop the first open (macOS checks it once).
+for _ in 1 2; do
+  open "$APP"
+  for _ in $(seq 1 30); do running && break; sleep 1; done
+  running && break
+done
 running && echo "app relaunched" || { echo "app did NOT relaunch; old app at $BK"; exit 1; }
