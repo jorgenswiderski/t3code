@@ -1,0 +1,27 @@
+#!/bin/bash
+# Unpack a runtime archive into ~/.t3/runtime/staging-0.0.45-<ts> and verify it. Touches nothing live.
+# Usage: stage-runtime.sh <archive> <commit> [marker]
+# <marker> is a string only the new build contains; it must appear in the server binary and the web client.
+set -euo pipefail
+ARCHIVE="$1"; COMMIT="$2"; MARKER="${3:-}"
+ST="$HOME/.t3/runtime/staging-0.0.45-$(date +%Y%m%d-%H%M%S)"
+TMP="$ST.unpack"
+trap '[ $? -eq 0 ] || rm -rf "$ST" "$TMP"' EXIT
+mkdir -p "$TMP"
+tar -xzf "$ARCHIVE" -C "$TMP"
+mv "$TMP"/t3-0.0.45-* "$ST"
+rmdir "$TMP"
+printf '0.0.45' > "$ST/.install-complete"
+printf '%s' "$COMMIT" > "$ST/.build-commit"
+chmod 700 "$ST"
+for p in t3 .install-complete client node_modules resource-monitor; do
+  [ -e "$ST/$p" ] || { echo "MISSING $p"; exit 1; }
+done
+echo "version: $("$ST/t3" --version)"
+if [ -n "$MARKER" ]; then
+  S=$(grep -c -a -F -- "$MARKER" "$ST/t3" || true)
+  C=$(grep -r -l -F -- "$MARKER" "$ST/client" | wc -l | tr -d ' ')
+  echo "marker in server: $S, in client files: $C"
+  [ "$S" -gt 0 ] && [ "$C" -gt 0 ] || { echo "MARKER MISSING: this is not the expected build"; exit 1; }
+fi
+echo "STAGED $ST"
