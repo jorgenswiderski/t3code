@@ -82,7 +82,11 @@ export function useThreadTicketActions(
       "Couldn't set priority",
       setPriorityCommand({
         environmentId,
-        input: { threadId: thread.id, source: "user", priority },
+        input: {
+          threadId: thread.id,
+          source: "user",
+          priority: { id: priority.id, name: priority.name },
+        },
       }),
     );
   };
@@ -167,6 +171,7 @@ export function useThreadTicketActions(
         unlink(action.key);
         return true;
       case "open-tickets":
+      case "customize-glyphs":
         return false;
     }
   };

@@ -4,7 +4,7 @@ import {
   type JiraSettings,
   type JiraTestConnectionInput,
   type JiraTestConnectionResult,
-  type PriorityRef,
+  type TicketPriorityScaleEntry,
   type ServerSettings,
   type ThreadTicketKey,
   type ThreadTicketSnapshot,
@@ -76,8 +76,8 @@ export class JiraService extends Context.Service<
     readonly isConfigured: Effect.Effect<boolean>;
     readonly status: Effect.Effect<JiraConnectionStatus>;
     readonly streamStatus: Stream.Stream<JiraConnectionStatus>;
-    readonly priorityScale: Effect.Effect<ReadonlyArray<PriorityRef>>;
-    readonly streamPriorityScale: Stream.Stream<ReadonlyArray<PriorityRef>>;
+    readonly priorityScale: Effect.Effect<ReadonlyArray<TicketPriorityScaleEntry>>;
+    readonly streamPriorityScale: Stream.Stream<ReadonlyArray<TicketPriorityScaleEntry>>;
     readonly browseUrl: (key: ThreadTicketKey) => Effect.Effect<string | null>;
     readonly projectKeys: Effect.Effect<ReadonlySet<string>, JiraError>;
     readonly fetchTickets: (
@@ -166,7 +166,9 @@ export const make = Effect.gen(function* () {
   const withHttp = Effect.provideService(HttpClient.HttpClient, http);
 
   const statusRef = yield* Ref.make<JiraConnectionStatus>(DISCONNECTED);
-  const scaleRef = yield* Ref.make<ReadonlyArray<PriorityRef>>(DEFAULT_TICKET_PRIORITY_SCALE);
+  const scaleRef = yield* Ref.make<ReadonlyArray<TicketPriorityScaleEntry>>(
+    DEFAULT_TICKET_PRIORITY_SCALE,
+  );
   const cacheRef = yield* Ref.make<ConnectionCache>({
     generation: 0,
     cloudId: null,
@@ -181,7 +183,7 @@ export const make = Effect.gen(function* () {
     PubSub.shutdown,
   );
   const scaleChanges = yield* Effect.acquireRelease(
-    PubSub.unbounded<ReadonlyArray<PriorityRef>>(),
+    PubSub.unbounded<ReadonlyArray<TicketPriorityScaleEntry>>(),
     PubSub.shutdown,
   );
   // Serializes generation checks with status writes, so an old connection's outcome cannot land after a reconnect.
@@ -198,7 +200,8 @@ export const make = Effect.gen(function* () {
     if (changed) yield* PubSub.publish(changes, next);
   });
   const publishStatus = (next: JiraConnectionStatus) => publish(statusRef, statusChanges, next);
-  const publishScale = (next: ReadonlyArray<PriorityRef>) => publish(scaleRef, scaleChanges, next);
+  const publishScale = (next: ReadonlyArray<TicketPriorityScaleEntry>) =>
+    publish(scaleRef, scaleChanges, next);
   const nowIso = DateTime.now.pipe(Effect.map(DateTime.formatIso));
 
   const whenCurrent = (generation: number, effect: Effect.Effect<void>) =>

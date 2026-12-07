@@ -252,6 +252,7 @@ import { Checkbox } from "./ui/checkbox";
 import { ProjectFilePicker } from "./files/ProjectFilePicker";
 import { openLinkPullRequestDialog } from "./pullRequest/LinkPullRequestDialog";
 import { openLinkTicketDialog } from "./tickets/linkTicketDialogState";
+import { openPriorityGlyphsDialog } from "./tickets/priorityGlyphsDialogState";
 import { useThreadTicketActions } from "~/hooks/useThreadTicketActions";
 import { ticketPriorityScaleOf } from "@t3tools/client-runtime/state/thread-priority";
 import {
@@ -1496,6 +1497,18 @@ function OpenCommandPaletteDialog(props: {
                 disabled: !menu.canClear,
                 run: () => setThreadPriority(threadRef, null),
               },
+              ...(availability.jiraConnected
+                ? [
+                    {
+                      kind: "action" as const,
+                      value: "action:thread-priority:glyphs",
+                      searchTerms: ["glyph", "icon", "customize", "priority"],
+                      title: "Customize glyphs…",
+                      icon: <span aria-hidden className={ITEM_ICON_CLASS} />,
+                      run: async () => openPriorityGlyphsDialog(threadRef.environmentId),
+                    },
+                  ]
+                : []),
             ],
           },
         ],

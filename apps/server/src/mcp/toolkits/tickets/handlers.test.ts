@@ -1,6 +1,7 @@
 import {
   EnvironmentId,
   type PriorityRef,
+  type TicketPriorityScaleEntry,
   ProviderInstanceId,
   ThreadId,
   type ThreadTicketCommandSource,
@@ -126,10 +127,10 @@ const makeHarness = Effect.fn("makeTicketsToolkitHarness")(function* (
   return { recorded: Ref.get(recorded), call, jira: jira.controller };
 });
 
-const BLOCKER_SCALE: ReadonlyArray<PriorityRef> = [
-  { id: "10001", name: "Blocker" },
-  { id: "10002", name: "Critical" },
-  { id: "10003", name: "Major" },
+const BLOCKER_SCALE: ReadonlyArray<TicketPriorityScaleEntry> = [
+  { id: "10001", name: "Blocker", automaticGlyph: "highest" },
+  { id: "10002", name: "Critical", automaticGlyph: "highest" },
+  { id: "10003", name: "Major", automaticGlyph: "high" },
 ];
 
 describe("ticket toolkit handlers", () => {
@@ -358,6 +359,15 @@ describe("ticket toolkit handlers", () => {
         });
         const byName = yield* harness.call("set_thread_priority", { priority: "major" });
         expect(byName.priority).toEqual({ id: "10003", name: "Major" });
+        // Threads store the priority alone, never the scale's glyph.
+        expect(
+          (yield* harness.recorded).flatMap((entry) =>
+            entry.type === "priority" ? [entry.priority] : [],
+          ),
+        ).toEqual([
+          { id: "10002", name: "Critical" },
+          { id: "10003", name: "Major" },
+        ]);
       }),
     );
 

@@ -95,6 +95,11 @@ On mobile, a screen reader announces the same. A priority you set that is not on
 scale, for example after you connect a different Jira site, shows with a dashed icon until you pick a
 new one or clear it.
 
+To change which arrow a Jira priority shows, open **Settings → Source control → Jira → Priority
+glyphs**, or choose **Customize glyphs…** from a thread's **Priority** menu. **Automatic** follows the
+priority's Jira icon, then its name, then its place in the list. **No glyph** hides the arrow for that
+priority. The tooltip still names it.
+
 ## Inbox order
 
 To list your inbox by priority, set **Settings → General → Inbox order** to **Priority**. Within a

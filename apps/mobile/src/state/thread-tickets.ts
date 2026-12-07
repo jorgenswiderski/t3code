@@ -1,6 +1,10 @@
 import { ticketPriorityScaleOf } from "@t3tools/client-runtime/state/thread-priority";
-import { ticketUiAvailability } from "@t3tools/client-runtime/state/thread-ticket-presentation";
+import {
+  priorityGlyphSettingsOf,
+  ticketUiAvailability,
+} from "@t3tools/client-runtime/state/thread-ticket-presentation";
 import type { EnvironmentId, ServerConfig } from "@t3tools/contracts";
+import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 
 import { appAtomRegistry } from "./atom-registry";
@@ -13,6 +17,15 @@ export const environmentTicketPriorityScaleAtom = Atom.family((environmentId: En
   Atom.make((get) =>
     ticketPriorityScaleOf(get(serverEnvironment.configValueAtom(environmentId))),
   ).pipe(Atom.withLabel("mobile-environment-ticket-priority-scale")),
+);
+
+export const environmentTicketPriorityGlyphsAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) =>
+    priorityGlyphSettingsOf(
+      get(serverEnvironment.configValueAtom(environmentId)),
+      Option.getOrNull(get.self<Readonly<Record<string, string>>>()),
+    ),
+  ).pipe(Atom.withLabel("mobile-environment-ticket-priority-glyphs")),
 );
 
 /** "link" implies Jira is connected; a primitive keeps selector subscriptions quiet. */

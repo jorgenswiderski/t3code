@@ -3,6 +3,7 @@ import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled"
 import {
   LINK_TICKET_MENU_ID,
   PRIORITY_CLEAR_MENU_ID,
+  PRIORITY_GLYPHS_MENU_ID,
   PRIORITY_MENU_ID,
   PRIORITY_SET_MENU_PREFIX,
   UNLINK_TICKET_MENU_PREFIX,
@@ -27,6 +28,7 @@ export type ThreadActionMenuId =
   | "unsnooze"
   | "priority"
   | "priority:clear"
+  | "priority:glyphs"
   | "link-ticket"
   | `priority:set:${string}`
   | `unlink-ticket:${string}`
@@ -84,6 +86,8 @@ export interface ThreadTicketMenuState {
   /** Null when the thread's environment cannot set priority. */
   readonly priority: ReturnType<typeof threadPriorityMenu> | null;
   readonly canLink: boolean;
+  /** The glyph dialog belongs to the Jira settings, so it's offered only while Jira is connected. */
+  readonly canCustomizeGlyphs: boolean;
   readonly links: ReadonlyArray<{ readonly key: string; readonly label: string }>;
 }
 
@@ -113,6 +117,15 @@ function ticketMenuItems(
           disabled: !canClear,
           separatorBefore: entries.length > 0,
         },
+        ...(tickets.canCustomizeGlyphs
+          ? [
+              {
+                id: PRIORITY_GLYPHS_MENU_ID,
+                label: "Customize glyphs…",
+                separatorBefore: true,
+              } satisfies ContextMenuItem<ThreadActionMenuId>,
+            ]
+          : []),
       ],
     });
   }

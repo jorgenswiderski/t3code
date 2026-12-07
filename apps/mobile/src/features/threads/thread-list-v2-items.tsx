@@ -73,6 +73,7 @@ import {
 } from "../../state/thread-pr-presentation";
 import { useThreadPr } from "../../state/use-thread-pr";
 import {
+  environmentTicketPriorityGlyphsAtom,
   environmentTicketPriorityScaleAtom,
   environmentTicketUiLevelAtom,
 } from "../../state/thread-tickets";
@@ -782,11 +783,16 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const ticketActions = useThreadTicketActions(thread);
   const ticketUiLevel = useAtomValue(environmentTicketUiLevelAtom(thread.environmentId));
   const ticketScale = useAtomValue(environmentTicketPriorityScaleAtom(thread.environmentId));
+  const glyphSettings = useAtomValue(environmentTicketPriorityGlyphsAtom(thread.environmentId));
   const { priority: threadPriority, ticketLinks } = thread;
   // Rows without ticket data skip the indicator work; the menu still needs the scale to offer one.
   const priorityIndicator =
     variant === "card" && threadHasTicketData({ priority: threadPriority, ticketLinks })
-      ? threadPriorityIndicator({ priority: threadPriority, ticketLinks }, ticketScale)
+      ? threadPriorityIndicator(
+          { priority: threadPriority, ticketLinks },
+          ticketScale,
+          glyphSettings,
+        )
       : null;
   // The ticket chip takes the same gate: card rows with ticket data on a ticket-capable environment.
   const cardTicket =

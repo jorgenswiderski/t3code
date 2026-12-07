@@ -1,6 +1,7 @@
 import {
   DEFAULT_TICKET_PRIORITY_SCALE,
-  type PriorityRef,
+  type PriorityGlyph,
+  type TicketPriorityScaleEntry,
   type ThreadTicketKey,
   type ThreadTicketSnapshot,
 } from "@t3tools/contracts";
@@ -112,7 +113,45 @@ const TenantInfo = Schema.Struct({
     Schema.isPattern(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i),
   ),
 });
-const Priorities = Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String }));
+const Priorities = Schema.Array(
+  Schema.Struct({
+    id: Schema.String,
+    name: Schema.String,
+    iconUrl: Schema.optional(Schema.String),
+  }),
+);
+
+// Jira's stock priority icons and default names, including the older Blocker…Trivial set.
+const GLYPH_WORDS: Readonly<Record<string, PriorityGlyph>> = {
+  highest: "highest",
+  blocker: "highest",
+  critical: "highest",
+  high: "high",
+  major: "high",
+  medium: "medium",
+  low: "low",
+  minor: "low",
+  lowest: "lowest",
+  trivial: "lowest",
+};
+
+/** The glyph Jira's icon, else the name, points to; undefined leaves it to the priority's position. */
+function jiraPriorityGlyph(iconUrl: string | undefined, name: string): PriorityGlyph | undefined {
+  const icon = iconUrl
+    ?.split(/[?#]/)[0]
+    ?.split("/")
+    .pop()
+    ?.replace(/\.[a-z]+$/i, "")
+    .toLowerCase()
+    // Newer Cloud sites serve the stock icons as `<word>_new.svg`.
+    .replace(/_new$/, "");
+  return (
+    (icon && Object.hasOwn(GLYPH_WORDS, icon) ? GLYPH_WORDS[icon] : undefined) ??
+    (Object.hasOwn(GLYPH_WORDS, name.trim().toLowerCase())
+      ? GLYPH_WORDS[name.trim().toLowerCase()]
+      : undefined)
+  );
+}
 const Fields = Schema.Array(
   Schema.Struct({
     id: Schema.String,
@@ -219,9 +258,13 @@ export const readPriorityScale = Effect.fn("Jira.readPriorityScale")(function* (
           : Effect.fail(error),
     }),
   );
-  const scale: ReadonlyArray<PriorityRef> = values
-    .map((value) => ({ id: value.id, name: value.name.trim() }))
-    .filter((value) => value.id !== "" && value.name !== "");
+  const scale: ReadonlyArray<TicketPriorityScaleEntry> = values
+    .filter((value) => value.id !== "" && value.name.trim() !== "")
+    .map((value) => {
+      const name = value.name.trim();
+      const automaticGlyph = jiraPriorityGlyph(value.iconUrl, name);
+      return automaticGlyph ? { id: value.id, name, automaticGlyph } : { id: value.id, name };
+    });
   if (scale.length === 0) {
     yield* Effect.logWarning("Jira listed no priorities; using the default scale");
     return DEFAULT_TICKET_PRIORITY_SCALE;

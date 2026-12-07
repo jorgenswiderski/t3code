@@ -9,6 +9,7 @@ import {
   type JiraSettings,
   type SecretReference,
 } from "@t3tools/contracts";
+import { priorityGlyphSummary } from "@t3tools/client-runtime/state/thread-ticket-presentation";
 import { CheckIcon, ChevronRightIcon, CopyIcon, ExternalLinkIcon } from "lucide-react";
 import { Fragment, useState, type ReactNode } from "react";
 
@@ -16,6 +17,11 @@ import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { serverEnvironment } from "../../state/server";
+import {
+  environmentTicketPriorityGlyphsAtom,
+  environmentTicketPriorityScaleAtom,
+} from "../../state/threadTickets";
+import { openPriorityGlyphsDialog } from "../tickets/priorityGlyphsDialogState";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { Badge } from "../ui/badge";
@@ -27,7 +33,7 @@ import { type JiraDraft, jiraSettingsPatch } from "./JiraSettings.logic";
 import { SecretSourceInput, useSecretSources } from "./SecretSourceInput";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { SettingsScopeNotice } from "./SettingsScopeNotice";
-import { SettingsSection } from "./settingsLayout";
+import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
 import { searchableSetting } from "./settingsSearch";
 
 const API_TOKEN_URL = "https://id.atlassian.com/manage-profile/security/api-tokens";
@@ -66,6 +72,60 @@ export function JiraSettingsSection() {
       environmentId={environment.environmentId}
       status={environment.serverConfig.jiraStatus ?? null}
     />,
+  );
+}
+
+function PriorityGlyphsRow({ environmentId }: { readonly environmentId: EnvironmentId }) {
+  const scale = useAtomValue(environmentTicketPriorityScaleAtom(environmentId));
+  const glyphSettings = useAtomValue(environmentTicketPriorityGlyphsAtom(environmentId));
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
+    label: "reset priority glyphs",
+  });
+  const summary = priorityGlyphSummary(scale, glyphSettings);
+  const storedIds = Object.keys(glyphSettings);
+  return (
+    <SettingsRow
+      id={searchableSetting("jira-priority-glyphs").id}
+      title="Priority glyphs"
+      description="The glyph threads show for each Jira priority."
+      status={
+        summary.customized > 0
+          ? `${summary.customized} customized`
+          : summary.sharing > 0
+            ? `${summary.sharing} of ${summary.total} priorities share a glyph with another.`
+            : "Each priority that shows a glyph has its own."
+      }
+      serverScoped
+      settingKeys={["ticketPriorityGlyphs"]}
+      resetAction={
+        storedIds.length > 0 ? (
+          <SettingResetButton
+            label="priority glyphs"
+            tooltip="Reset all to automatic"
+            onClick={() =>
+              void updateSettings({
+                environmentId,
+                input: {
+                  patch: {
+                    ticketPriorityGlyphs: Object.fromEntries(storedIds.map((id) => [id, null])),
+                  },
+                },
+              })
+            }
+          />
+        ) : null
+      }
+      control={
+        <Button
+          size="sm"
+          variant="outline"
+          className="w-full sm:w-auto"
+          onClick={() => openPriorityGlyphsDialog(environmentId)}
+        >
+          Customize…
+        </Button>
+      }
+    />
   );
 }
 
@@ -136,67 +196,75 @@ function JiraConnection({
 
   if (saved !== null && status !== null && status.state !== "disconnected" && !editing) {
     return (
-      <div className="grid gap-3 px-4 py-4 sm:px-5">
-        <div className="grid gap-1 text-sm">
-          <p>
-            {status.accountName !== null
-              ? `Connected as ${status.accountName}`
-              : status.state === "connected"
-                ? "Checking…"
-                : "Not connected"}{" "}
-            <span className="text-muted-foreground">
-              on {siteHost(status.siteUrl ?? saved.siteUrl)}
-            </span>
-          </p>
-          <p className="text-xs text-muted-foreground">{saved.email}</p>
-        </div>
-        {status.error ? (
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <Badge variant="error">{ERROR_LABELS[status.error.kind]}</Badge>
-            <span>{status.error.message}</span>
-            <span className="text-muted-foreground">
-              since {formatRelativeTimeLabel(status.error.since)}
-            </span>
+      <>
+        <div className="grid gap-3 px-4 py-4 sm:px-5">
+          <div className="grid gap-1 text-sm">
+            <p>
+              {status.accountName !== null
+                ? `Connected as ${status.accountName}`
+                : status.state === "connected"
+                  ? "Checking…"
+                  : "Not connected"}{" "}
+              <span className="text-muted-foreground">
+                on {siteHost(status.siteUrl ?? saved.siteUrl)}
+              </span>
+            </p>
+            <p className="text-xs text-muted-foreground">{saved.email}</p>
           </div>
-        ) : null}
-        <div className="flex items-center justify-between gap-3">
-          <TestOutcomeText outcome={outcome} />
-          {canEdit ? (
-            <div className="flex shrink-0 gap-2">
-              <Button size="xs" variant="outline" disabled={busy} onClick={() => void runTest({})}>
-                Test connection
-              </Button>
-              <Button
-                size="xs"
-                variant="outline"
-                disabled={busy}
-                onClick={() => {
-                  setDraft(blankDraft(saved, saved.email));
-                  setOutcome(null);
-                  setEditing(true);
-                }}
-              >
-                Edit
-              </Button>
-              <Button
-                size="xs"
-                variant="outline"
-                disabled={busy}
-                onClick={async () => {
-                  const email = saved.email;
-                  if (await save({ jira: null })) {
-                    setDraft(blankDraft(null, email));
-                    setOutcome(null);
-                    setEditing(false);
-                  }
-                }}
-              >
-                Disconnect
-              </Button>
+          {status.error ? (
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <Badge variant="error">{ERROR_LABELS[status.error.kind]}</Badge>
+              <span>{status.error.message}</span>
+              <span className="text-muted-foreground">
+                since {formatRelativeTimeLabel(status.error.since)}
+              </span>
             </div>
           ) : null}
+          <div className="flex items-center justify-between gap-3">
+            <TestOutcomeText outcome={outcome} />
+            {canEdit ? (
+              <div className="flex shrink-0 gap-2">
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => void runTest({})}
+                >
+                  Test connection
+                </Button>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => {
+                    setDraft(blankDraft(saved, saved.email));
+                    setOutcome(null);
+                    setEditing(true);
+                  }}
+                >
+                  Edit
+                </Button>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={async () => {
+                    const email = saved.email;
+                    if (await save({ jira: null })) {
+                      setDraft(blankDraft(null, email));
+                      setOutcome(null);
+                      setEditing(false);
+                    }
+                  }}
+                >
+                  Disconnect
+                </Button>
+              </div>
+            ) : null}
+          </div>
         </div>
-      </div>
+        <PriorityGlyphsRow environmentId={environmentId} />
+      </>
     );
   }
 

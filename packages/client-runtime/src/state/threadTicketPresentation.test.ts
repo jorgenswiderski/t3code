@@ -6,6 +6,7 @@ import {
   type ThreadPriority,
   type ThreadTicketKey,
   type ThreadTicketLink,
+  type TicketPriorityScaleEntry,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -14,7 +15,8 @@ import {
   jiraSyncNotice,
   orderTicketChips,
   parseTicketMenuAction,
-  priorityGlyphLevel,
+  priorityGlyphFromPosition,
+  priorityGlyphSummary,
   TICKET_CHIP_GROUP_ORDER,
   threadCardTicket,
   threadHasTicketData,
@@ -72,23 +74,58 @@ const thread = (
   priority: Partial<ThreadPriority> = {},
 ) => ({ ticketLinks, priority: { ...EMPTY_THREAD_PRIORITY, ...priority } });
 
-describe("priorityGlyphLevel", () => {
+describe("priorityGlyphFromPosition", () => {
   it.each([
-    [0, 5, 0],
-    [1, 5, 1],
-    [2, 5, 2],
-    [3, 5, 3],
-    [4, 5, 4],
-    [0, 3, 0],
-    [1, 3, 2],
-    [2, 3, 4],
-    [1, 7, 1],
-    [3, 7, 2],
-    [5, 7, 3],
-    [0, 1, 2],
-    [0, 0, 2],
-  ])("position %i of %i is level %i", (position, length, level) => {
-    expect(priorityGlyphLevel(position, length)).toBe(level);
+    [0, 5, "highest"],
+    [1, 5, "high"],
+    [2, 5, "medium"],
+    [3, 5, "low"],
+    [4, 5, "lowest"],
+    [0, 3, "highest"],
+    [1, 3, "medium"],
+    [2, 3, "lowest"],
+    [1, 7, "high"],
+    [3, 7, "medium"],
+    [5, 7, "low"],
+    [0, 1, "medium"],
+    [0, 0, "medium"],
+  ])("position %i of %i is %s", (position, length, glyph) => {
+    expect(priorityGlyphFromPosition(position, length)).toBe(glyph);
+  });
+});
+
+// Legacy priorities around Jira's stock five; with no choices, only Medium's glyph is unshared.
+const TWELVE: ReadonlyArray<TicketPriorityScaleEntry> = [
+  { id: "1", name: "-0.1" },
+  { id: "2", name: "-1" },
+  { id: "3", name: "TBD" },
+  { id: "4", name: "Highest", automaticGlyph: "highest" },
+  { id: "5", name: "High", automaticGlyph: "high" },
+  { id: "6", name: "Medium", automaticGlyph: "medium" },
+  { id: "7", name: "Low", automaticGlyph: "low" },
+  { id: "8", name: "Lowest", automaticGlyph: "lowest" },
+  { id: "9", name: "0" },
+  { id: "10", name: "1" },
+  { id: "11", name: "2" },
+  { id: "12", name: "3" },
+];
+
+describe("priorityGlyphSummary", () => {
+  it("counts shared glyphs and choices for priorities on this scale only", () => {
+    expect(priorityGlyphSummary(TWELVE, {})).toEqual({ customized: 0, sharing: 11, total: 12 });
+    const legacyHidden = Object.fromEntries(
+      ["1", "2", "3", "9", "10", "11", "12"].map((id) => [id, "none"]),
+    );
+    expect(priorityGlyphSummary(TWELVE, legacyHidden)).toEqual({
+      customized: 7,
+      sharing: 0,
+      total: 12,
+    });
+    expect(priorityGlyphSummary(TWELVE, { "other-site": "high", "4": "not-a-glyph-yet" })).toEqual({
+      customized: 0,
+      sharing: 11,
+      total: 12,
+    });
   });
 });
 
@@ -184,11 +221,24 @@ describe("threadPriorityIndicator", () => {
     }
   });
 
-  it("maps position to a glyph level on any scale length", () => {
+  it("draws the chosen glyph, else Jira's, else one from the position", () => {
+    const glyphOf = (user: PriorityRef, settings: Record<string, string> = {}) => {
+      const indicator = threadPriorityIndicator(thread([], { user }), TWELVE, settings);
+      return indicator?.kind === "resolved" ? indicator.glyph : "unresolved";
+    };
+    expect(glyphOf(TWELVE[4]!)).toBe("high");
+    expect(glyphOf(TWELVE[4]!, { "5": "highest" })).toBe("highest");
+    expect(glyphOf(TWELVE[2]!)).toBe("high");
     expect(threadPriorityIndicator(thread([], { user: SEVEN[3]! }), SEVEN)).toMatchObject({
       position: 3,
-      level: 2,
+      glyph: "medium",
     });
+  });
+
+  it("keeps the name and tooltip when the user chose No glyph", () => {
+    expect(
+      threadPriorityIndicator(thread([], { user: TWELVE[2]! }), TWELVE, { "3": "none" }),
+    ).toMatchObject({ kind: "resolved", glyph: null, tooltip: "TBD · You" });
   });
 });
 
@@ -478,6 +528,7 @@ describe("parseTicketMenuAction", () => {
     ["priority:set:default:high", { type: "set-priority", priorityId: "default:high" }],
     ["priority:set:10000", { type: "set-priority", priorityId: "10000" }],
     ["priority:clear", { type: "clear-priority" }],
+    ["priority:glyphs", { type: "customize-glyphs" }],
     ["link-ticket", { type: "link-ticket" }],
     ["unlink-ticket:PROJ-123", { type: "unlink-ticket", key: "PROJ-123" }],
     ["open-tickets", { type: "open-tickets" }],
