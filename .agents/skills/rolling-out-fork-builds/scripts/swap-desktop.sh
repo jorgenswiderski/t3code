@@ -6,7 +6,8 @@ set -euo pipefail
 APP="/Applications/T3 Code (Beta).app"; STAGE="/Applications/.T3-staging.app"
 BK="$HOME/.t3/runtime/backups/desktop-$(date +%Y%m%d-%H%M%S)"
 [ -d "$STAGE" ] || { echo "nothing staged at $STAGE; nothing changed"; exit 1; }
-running() { pgrep -x "T3 Code (Beta)" >/dev/null; }
+# pgrep -x never matches this app's name on macOS; match the main executable's full path instead.
+running() { pgrep -f '/Applications/T3 Code \(Beta\)\.app/Contents/MacOS/T3 Code \(Beta\)$' >/dev/null; }
 osascript -e 'tell application id "com.t3tools.t3code" to quit' || true
 for _ in $(seq 1 30); do running || break; sleep 1; done
 running && { echo "app did not quit; nothing changed"; exit 1; }
