@@ -8,7 +8,7 @@ import {
   inlineCodeFilePathCandidate,
 } from "@t3tools/shared/markdownLinks";
 import { taskListMarkerOffset } from "@t3tools/shared/markdownTaskList";
-import { isHostPath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
+import { fileBasename, isHostPath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
 import { usePullRequestLinking } from "~/hooks/usePullRequestLinking";
 import {
   AuthFilesystemReadScope,
@@ -150,7 +150,9 @@ import {
 import { isMarkdownFileLinkLabel } from "@t3tools/shared/markdownLinks";
 import { isElectron } from "../env";
 import { readLocalApi } from "../localApi";
+import { saveFileFromUrl } from "../lib/saveFile";
 import { cn } from "../lib/utils";
+import { resolveAssetUrl } from "../assets/assetUrls";
 import { resolveRemoteOpenState, useRemoteOpenResolution } from "../remoteOpen";
 import { useRightPanelStore } from "../rightPanelStore";
 import { readThreadShell, useProjects } from "../state/entities";
@@ -555,6 +557,7 @@ function useChatMarkdownState({
   const environmentId = threadRef?.environmentId ?? explicitEnvironmentId ?? null;
   const canOperateHost = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canOperatePreview = useEnvironmentScope(environmentId, AuthPreviewOperateScope);
+  const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
   const isClientHost = useAtomValue(clientHostEnvironmentAtom(environmentId));
   const remoteOpen = useRemoteOpenResolution(environmentId);
   const canUseShellActions =
@@ -805,6 +808,27 @@ function useChatMarkdownState({
       openAt(match ?? panelPath);
     })();
   };
+  const downloadFile = async (path: string) => {
+    if (!threadRef) return;
+    const result = await createAssetUrl({
+      environmentId: threadRef.environmentId,
+      input: {
+        resource: {
+          _tag: "media-file",
+          threadId: threadRef.threadId,
+          path,
+          disposition: "attachment",
+        },
+      },
+    });
+    if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+    // Read on click; reconnecting replaces the connection.
+    const httpBaseUrl = readPreparedConnection(threadRef.environmentId)?.httpBaseUrl;
+    if (!httpBaseUrl) throw new Error("Reconnect to the environment and try again.");
+    const url = resolveAssetUrl(httpBaseUrl, result.value.relativeUrl);
+    if (url === null) throw new Error("The environment returned an invalid file URL.");
+    await saveFileFromUrl(url, fileBasename(path));
+  };
   const fileLinkChip = (
     fileLinkMeta: MarkdownFileLinkMeta,
     copyMarkdown: string,
@@ -817,6 +841,12 @@ function useChatMarkdownState({
         findWorkspaceMatch: () => findWorkspaceFileMatch(fileLinkMeta),
       });
     const isAppBundle = isMacOS && fileLinkMeta.filePath.endsWith(".app");
+    // Folders and app bundles are directories, which the host cannot serve as one file.
+    const canDownload =
+      threadRef !== undefined &&
+      canReadFiles &&
+      !/[\\/]$/.test(fileLinkMeta.filePath) &&
+      !fileLinkMeta.filePath.endsWith(".app");
     const canOpenApp =
       environmentId !== null &&
       isAppBundle &&
@@ -888,6 +918,9 @@ function useChatMarkdownState({
             : undefined
         }
         revealLabel={revealInFileManagerLabel}
+        onDownload={
+          canDownload ? async () => downloadFile((await resolveHostPath()).absolutePath) : undefined
+        }
         onOpenInBrowser={
           threadRef &&
           canOperatePreview &&

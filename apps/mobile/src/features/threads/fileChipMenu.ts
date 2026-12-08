@@ -15,6 +15,7 @@ import {
 export interface FileChipTarget {
   readonly fullPath?: string;
   readonly relativePath?: string;
+  readonly directory?: true;
 }
 
 export function fileChipClipboardPath(
@@ -43,45 +44,43 @@ export function resolveFileChipTarget(
   return {
     ...(fullPath ? { fullPath } : {}),
     ...(relativePath ? { relativePath } : {}),
+    ...(/[\\/]$/.test(presentation.path) ? { directory: true as const } : {}),
   };
 }
 
-function fileChipMetadata(target: FileChipTarget) {
+function downloadablePath(target: FileChipTarget) {
   const path = target.fullPath ?? target.relativePath;
-  if (!path) return null;
-  const name = fileBasename(path);
-  const dot = name.lastIndexOf(".");
-  const mimeType = dot < 0 ? null : hostPreviewMimeTypeFromExtension(name.slice(dot));
-  return mimeType ? { path, name, mimeType } : null;
+  // Folders and app bundles are directories, which the host cannot serve as one file.
+  return !path || target.directory || path.endsWith(".app") ? null : path;
 }
 
 /** Use literal resolved paths so encoded filename characters are not decoded twice. */
 export function fileChipShareSource(target: FileChipTarget, threadId: ThreadId) {
-  const metadata = fileChipMetadata(target);
-  return metadata
-    ? {
-        name: metadata.name,
-        mimeType: metadata.mimeType,
-        resource: { _tag: "media-file" as const, threadId, path: metadata.path },
-      }
-    : null;
+  const path = downloadablePath(target);
+  if (!path) return null;
+  const name = fileBasename(path);
+  const dot = name.lastIndexOf(".");
+  return {
+    name,
+    mimeType:
+      (dot < 0 ? null : hostPreviewMimeTypeFromExtension(name.slice(dot))) ??
+      "application/octet-stream",
+    // Download disposition lets the host serve types it would not preview inline.
+    resource: { _tag: "media-file" as const, threadId, path, disposition: "attachment" as const },
+  };
 }
 
-export function fileChipMenu(target: FileChipTarget): MarkdownFileContextMenu {
+export function fileChipMenu(
+  target: FileChipTarget,
+  canReadFiles: boolean,
+): MarkdownFileContextMenu {
   return {
     title: target.fullPath ?? target.relativePath ?? "",
     actions: [
       ...(target.fullPath ? [{ id: "copy-full-path", title: "Copy full path" }] : []),
       ...(target.relativePath ? [{ id: "copy-relative-path", title: "Copy relative path" }] : []),
       { id: "open-file", title: "Open in file viewer" },
-      ...(fileChipMetadata(target)
-        ? [
-            {
-              id: "save",
-              title: "Save or share",
-            },
-          ]
-        : []),
+      ...(canReadFiles && downloadablePath(target) ? [{ id: "save", title: "Save or share" }] : []),
     ],
   };
 }

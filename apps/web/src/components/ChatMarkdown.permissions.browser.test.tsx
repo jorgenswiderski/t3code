@@ -1,4 +1,5 @@
 import {
+  AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
   EnvironmentId,
   ProjectId,
@@ -15,6 +16,7 @@ import { useRightPanelStore } from "../rightPanelStore";
 
 const state = vi.hoisted(() => ({
   allowed: true,
+  canReadFiles: true,
   listeners: new Set<() => void>(),
   openEditor: vi.fn(),
   link: vi.fn(),
@@ -47,7 +49,8 @@ vi.mock(import("../state/session"), async (original) => {
   const { useSyncExternalStore } = await import("react");
   const readEnvironmentScope = (id: EnvironmentId | null, scope: AuthEnvironmentScope) =>
     id !== null &&
-    (scope !== AuthOrchestrationOperateScope || id !== threadRef.environmentId || state.allowed);
+    (scope !== AuthOrchestrationOperateScope || id !== threadRef.environmentId || state.allowed) &&
+    (scope !== AuthFilesystemReadScope || state.canReadFiles);
   return {
     ...(await original()),
     readEnvironmentScope,
@@ -128,6 +131,7 @@ const serverConfig = {
 function setup() {
   using stack = new DisposableStack();
   state.allowed = true;
+  state.canReadFiles = true;
   state.listeners.clear();
   state.pullRequests = [];
   state.openEditor.mockReset().mockResolvedValue(AsyncResult.success(undefined));
@@ -185,15 +189,41 @@ it("removes host actions after revocation while keeping file preview and copying
   using _setup = setup();
   await using screen = await renderMarkdown("[Readme](docs/readme.md)");
   await screen.openContextMenu();
-  expect(offeredActions()).toEqual(["open", "reveal", "copy-relative", "copy-full"]);
+  expect(offeredActions()).toEqual(["open", "reveal", "copy-relative", "copy-full", "download"]);
   await setAllowed(false);
   state.choose.mockResolvedValue("copy-full");
   await screen.openContextMenu();
-  expect(offeredActions()).toEqual(["copy-relative", "copy-full"]);
+  expect(offeredActions()).toEqual(["copy-relative", "copy-full", "download"]);
   await vi.waitFor(() => expect(state.copy).toHaveBeenCalledWith("/work/docs/readme.md"));
   await act(async () => screen.anchor().click());
   expect(state.openFile).toHaveBeenCalledWith(threadRef, "docs/readme.md", undefined);
   expect(state.openEditor).not.toHaveBeenCalled();
+});
+
+it("downloads any linked file type as an attachment, only with file read access", async () => {
+  using _setup = setup();
+  state.choose.mockResolvedValue("download");
+  await using screen = await renderMarkdown("[Notes](/tmp/notes.custom)");
+  await screen.openContextMenu();
+  await vi.waitFor(() =>
+    expect(state.search).toHaveBeenCalledWith({
+      environmentId: threadRef.environmentId,
+      input: {
+        resource: {
+          _tag: "media-file",
+          threadId: threadRef.threadId,
+          path: "/tmp/notes.custom",
+          disposition: "attachment",
+        },
+      },
+    }),
+  );
+  await act(async () => {
+    state.canReadFiles = false;
+    for (const listener of state.listeners) listener();
+  });
+  await screen.openContextMenu();
+  expect(offeredActions()).not.toContain("download");
 });
 
 it("does not launch an editor after revocation during a native context menu", async () => {
