@@ -31,6 +31,7 @@ import { ScrollArea } from "~/components/ui/scroll-area";
 import { toastManager } from "~/components/ui/toast";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useClientSettings } from "~/hooks/useSettings";
+import { saveBlobAsFile, saveFileFromUrl } from "~/lib/saveFile";
 import { cn } from "~/lib/utils";
 
 import { BinaryFilePreview } from "./BinaryFilePreview";
@@ -245,22 +246,13 @@ export function AttachmentFilePreview(props: {
   const save = () => {
     setSaving(true);
     void settlePromise(async () => {
-      let file = props.file;
-      if (!file) {
-        const target = await prepareDownload();
-        if (!target) throw new Error("Reconnect to the environment and try again.");
-        const response = await fetch(target);
-        if (!response.ok) throw new Error("The file could not be loaded. Try again.");
-        file = await response.blob();
+      if (props.file) {
+        saveBlobAsFile(props.file, props.name);
+        return;
       }
-      // Blob downloads keep desktop's custom app scheme from navigating to an external browser.
-      const downloadUrl = URL.createObjectURL(file);
-      // Scheduled before the click so the URL is revoked even if the click throws.
-      setTimeout(() => URL.revokeObjectURL(downloadUrl), 30_000);
-      const anchor = document.createElement("a");
-      anchor.href = downloadUrl;
-      anchor.download = props.name;
-      anchor.click();
+      const target = await prepareDownload();
+      if (!target) throw new Error("Reconnect to the environment and try again.");
+      await saveFileFromUrl(target, props.name);
     }).then((result) => {
       if (!AsyncResult.isSuccess(result)) {
         const cause = Cause.squash(result.cause);

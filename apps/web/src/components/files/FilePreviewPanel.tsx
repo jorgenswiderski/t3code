@@ -60,9 +60,10 @@ import { useTheme } from "~/hooks/useTheme";
 import { getLocalStorageItem, setLocalStorageItem, useLocalStorage } from "~/hooks/useLocalStorage";
 import { resolveDiffThemeName } from "~/lib/diffRendering";
 import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
+import { saveFileFromUrl } from "~/lib/saveFile";
 import { cn } from "~/lib/utils";
 import type { ChatFileAttachment } from "~/types";
-import { isHostPath } from "@t3tools/shared/path";
+import { fileBasename, isHostPath } from "@t3tools/shared/path";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
@@ -1175,6 +1176,22 @@ export default function FilePreviewPanel({
       : relativePath && attachment === undefined
         ? resolvePathLinkTarget(relativePath, cwd)
         : null;
+  // Binary and document previews carry their own Save action. Media and PDFs also fail text reads as
+  // binary but render in their own viewers, which have none.
+  const rendersAttachmentSurface =
+    !isMedia && !renderBrowserFile && (isDocument || file.readError?.failure === "binary_file");
+  const downloadResource =
+    absolutePath && relativePath && breadcrumbPath !== "" && file.isFile
+      ? {
+          _tag: "media-file" as const,
+          threadId: threadRef.threadId,
+          path: absolutePath,
+          disposition: "attachment" as const,
+        }
+      : null;
+  const refreshDownloadUrl = useAssetUrlRefresh(environmentId, downloadResource);
+  const [savingPath, setSavingPath] = useState<string | null>(null);
+  const saving = savingPath !== null && savingPath === absolutePath;
   const onFilePostRender = useFileLineReveal(relativePath, revealLine, revealRequestId);
   // Mounting the file read under the workspace mutation id refetches it after each mutation.
   useAtomMount(
@@ -1237,6 +1254,27 @@ export default function FilePreviewPanel({
         }),
       );
     })();
+  };
+
+  const handleSave = () => {
+    if (!absolutePath) return;
+    const path = absolutePath;
+    setSavingPath(path);
+    void (async () => {
+      const url = await refreshDownloadUrl();
+      if (!url) throw new Error("Reconnect to the environment and try again.");
+      await saveFileFromUrl(url, fileBasename(path));
+    })()
+      .catch((cause: unknown) =>
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: "Could not save file",
+            description: cause instanceof Error ? cause.message : "Try again.",
+          }),
+        ),
+      )
+      .finally(() => setSavingPath((current) => (current === path ? null : current)));
   };
 
   if (attachment === undefined && !canReadFiles) {
@@ -1328,6 +1366,15 @@ export default function FilePreviewPanel({
           {canOpenInBrowser ? (
             <FileSurfaceAction label="Open file in preview browser" onPress={handleOpenInBrowser}>
               <Globe2 className="size-3.5" />
+            </FileSurfaceAction>
+          ) : null}
+          {downloadResource !== null && !rendersAttachmentSurface ? (
+            <FileSurfaceAction
+              label={saving ? "Preparing file…" : "Save file"}
+              disabled={saving}
+              onPress={handleSave}
+            >
+              <DownloadIcon className="size-3.5" />
             </FileSurfaceAction>
           ) : null}
           {!isHostFile && previewPath !== null ? (
@@ -1434,9 +1481,7 @@ export default function FilePreviewPanel({
               revealRequestId={revealRequestId}
               wordWrap={wordWrap}
             />
-          ) : relativePath &&
-            absolutePath &&
-            (isDocument || file.readError?.failure === "binary_file") ? (
+          ) : relativePath && absolutePath && rendersAttachmentSurface ? (
             <AttachmentFilePreview
               key={`${environmentId}:${absolutePath}:${workspaceMutationId}:${fileRefreshRevision}`}
               name={relativePath.split(/[\\/]/).at(-1) || relativePath}
@@ -1592,7 +1637,6 @@ export function WorkspaceLargeTextPreview(props: {
   } as const;
   const copyContents = useRef<(() => Promise<string>) | null>(null);
   const { copyToClipboard, isCopied } = useCopyToClipboard({ target: props.name });
-  const [saving, setSaving] = useState(false);
   const [revision, setRevision] = useState(0);
   const showError = (cause: unknown) => {
     toastManager.add({
@@ -1646,29 +1690,6 @@ export function WorkspaceLargeTextPreview(props: {
           }}
         >
           {isCopied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
-        </FileSurfaceAction>
-        <FileSurfaceAction
-          label={saving ? "Preparing file…" : "Save file"}
-          disabled={saving}
-          onPress={() => {
-            setSaving(true);
-            void (async () => {
-              const url = await refreshAssetUrl();
-              if (!url) throw new Error("Reconnect to the environment and try again.");
-              const response = await fetch(url);
-              if (!response.ok) throw new Error("The file could not be loaded. Try again.");
-              const downloadUrl = URL.createObjectURL(await response.blob());
-              setTimeout(() => URL.revokeObjectURL(downloadUrl), 30_000);
-              const anchor = document.createElement("a");
-              anchor.href = downloadUrl;
-              anchor.download = props.name.split(/[\\/]/).at(-1) || props.name;
-              anchor.click();
-            })()
-              .catch(showError)
-              .finally(() => setSaving(false));
-          }}
-        >
-          <DownloadIcon className="size-3.5" />
         </FileSurfaceAction>
       </div>
       <Suspense fallback={<div className="p-6 text-xs text-muted-foreground">Loading…</div>}>

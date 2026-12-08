@@ -5,6 +5,7 @@ import { act, fakeTimers, render } from "../../../test/render";
 
 const state = vi.hoisted(() => ({
   file: null as ProjectReadFileResult | null,
+  readError: null as { failure: "binary_file" } | null,
   optimistic: null as ProjectReadFileResult | null,
   writeFile: vi.fn(),
 }));
@@ -49,13 +50,17 @@ vi.mock(import("~/hooks/useWorkspaceMutationRefresh"), () => ({
   useWorkspaceMutationRefresh: vi.fn(),
 }));
 vi.mock(import("./FileBreadcrumbs"), () => ({ FileBreadcrumbs: () => <></> }));
+// The binary surface owns its Save; the panel must not add a second one.
+vi.mock(import("./AttachmentFilePreview"), () => ({
+  AttachmentFilePreview: () => <button type="button" aria-label="Save file" />,
+}));
 vi.mock(import("./projectFilesQueryState"), async (original) => ({
   ...(await original()),
   useProjectFileQuery: () => ({
     data: state.file,
     error: null,
     isPending: false,
-    readError: null,
+    readError: state.readError as never,
     isNotFile: false,
     isFile: true,
     refresh: vi.fn(),
@@ -83,6 +88,7 @@ function setup() {
   localStorage.setItem(keys[0]!, "false");
   localStorage.setItem(keys[1]!, "true");
   state.optimistic = null;
+  state.readError = null;
   state.writeFile.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   return {
     [Symbol.dispose]() {
@@ -102,12 +108,16 @@ function markdownPreview(truncated: boolean) {
     byteLength: truncated ? 1_200_000 : 32,
     truncated,
   };
+  return filePreview("tasks.md");
+}
+
+function filePreview(relativePath: string) {
   return (
     <FilePreviewPanel
       environmentId={environmentId}
       cwd="/workspace"
       projectName="Project"
-      relativePath="tasks.md"
+      relativePath={relativePath}
       threadRef={threadRef}
       composerDraftTarget={threadRef}
       keybindings={[]}
@@ -158,5 +168,22 @@ describe("rendered Markdown task saves", () => {
         contents: "- [x] Keep the rest of this file\n",
       },
     });
+  });
+});
+
+describe("saving any file", () => {
+  it.each([
+    ["source.ts", false],
+    ["photo.png", true],
+    ["archive.bin", true],
+  ])("offers exactly one Save for %s", async (relativePath, binary) => {
+    using _settings = setup();
+    state.file = binary
+      ? null
+      : { relativePath, contents: "export {};\n", byteLength: 11, truncated: false };
+    state.readError = binary ? { failure: "binary_file" } : null;
+    await using screen = await render(filePreview(relativePath));
+    await expect.element(screen.getByRole("button", { name: "Save file" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save file" }).all()).toHaveLength(1);
   });
 });

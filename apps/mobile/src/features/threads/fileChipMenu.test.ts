@@ -69,22 +69,52 @@ describe("file chip downloads", () => {
     ["/tmp/data.db", "/tmp/data.db", "application/vnd.sqlite3"],
   ])("offers a host download for %s", (href, path, mimeType) => {
     const target = resolveFileChipTarget(href, "/repo")!;
-    expect(fileChipMenu(target).actions).toContainEqual({
+    expect(fileChipMenu(target, true).actions).toContainEqual({
       id: "save",
       title: "Save or share",
     });
     expect(fileChipShareSource(target, threadId)).toEqual({
       name: path.split("/").at(-1),
       mimeType,
-      resource: { _tag: "media-file", threadId, path },
+      resource: { _tag: "media-file", threadId, path, disposition: "attachment" },
     });
   });
 
-  it("does not offer downloads the host asset endpoint cannot serve", () => {
-    for (const href of ["src/app.ts", "/tmp/archive.7z", "/tmp/clip.mp4.txt"]) {
+  it.each([
+    ["src/app.ts", "/repo/src/app.ts"],
+    ["/tmp/archive.7z", "/tmp/archive.7z"],
+    ["/tmp/clip.mp4.txt", "/tmp/clip.mp4.txt"],
+    ["/tmp/Makefile", "/tmp/Makefile"],
+  ])("offers a generic download for %s", (href, path) => {
+    const target = resolveFileChipTarget(href, "/repo")!;
+    expect(fileChipMenu(target, true).actions).toContainEqual({
+      id: "save",
+      title: "Save or share",
+    });
+    expect(fileChipShareSource(target, threadId)).toEqual({
+      name: path.split("/").at(-1),
+      mimeType: "application/octet-stream",
+      resource: { _tag: "media-file", threadId, path, disposition: "attachment" },
+    });
+  });
+
+  it.each(["src/", "/tmp/build/", "/Applications/Foo.app"])(
+    "offers no download for the directory %s",
+    (href) => {
       const target = resolveFileChipTarget(href, "/repo")!;
+      expect(fileChipMenu(target, true).actions).not.toContainEqual({
+        id: "save",
+        title: "Save or share",
+      });
       expect(fileChipShareSource(target, threadId)).toBeNull();
-      expect(fileChipMenu(target).actions.some(({ id }) => id === "save")).toBe(false);
-    }
+    },
+  );
+
+  it("offers no download without filesystem read access", () => {
+    const target = resolveFileChipTarget("src/app.ts", "/repo")!;
+    expect(fileChipMenu(target, false).actions).not.toContainEqual({
+      id: "save",
+      title: "Save or share",
+    });
   });
 });

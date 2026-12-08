@@ -6,7 +6,7 @@ import {
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
-import { memo, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { memo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 
 import { readLocalApi } from "../../localApi";
 import { cn } from "../../lib/utils";
@@ -46,6 +46,7 @@ interface MarkdownFileLinkProps {
   onOpenMedia?: (() => void) | undefined;
   onReveal?: (() => Promise<AtomCommandResult<unknown, unknown>>) | undefined;
   revealLabel?: string | undefined;
+  onDownload?: (() => Promise<void>) | undefined;
 }
 
 const MARKDOWN_FILE_LINK_CLASS_NAME = "chat-markdown-file-link";
@@ -71,7 +72,31 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   onReveal,
   revealLabel,
   resolveCopyPaths,
+  onDownload,
 }: MarkdownFileLinkProps) {
+  const downloading = useRef(false);
+  const handleDownload = () => {
+    if (!onDownload || downloading.current) return;
+    downloading.current = true;
+    const progressToast = toastManager.add(
+      stackedThreadToast({ type: "loading", title: "Preparing download…" }),
+    );
+    void onDownload()
+      .then(
+        () => toastManager.update(progressToast, { type: "success", title: "Download started" }),
+        (cause: unknown) => {
+          reportMarkdownActionFailure({ operation: "download-file", target: targetPath }, cause);
+          toastManager.update(progressToast, {
+            type: "error",
+            title: "Could not download file",
+            description: cause instanceof Error ? cause.message : "An error occurred.",
+          });
+        },
+      )
+      .finally(() => {
+        downloading.current = false;
+      });
+  };
   const handleOpenInEditor = () => {
     if (!onOpen) {
       return;
@@ -259,6 +284,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
             : []),
           ...(onReveal && revealLabel ? ([{ id: "reveal", label: revealLabel }] as const) : []),
           ...copyItems.map(({ id, label }) => ({ id, label })),
+          ...(onDownload ? ([{ id: "download", label: "Download" }] as const) : []),
         ] as const,
         position,
       );
@@ -277,6 +303,10 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
       }
       if (clicked === "reveal") {
         handleRevealInFileManager();
+        return;
+      }
+      if (clicked === "download") {
+        handleDownload();
         return;
       }
       if (clicked === "copy-relative" || clicked === "copy-full") {
@@ -422,6 +452,7 @@ function areMarkdownFileLinkPropsEqual(
     previous.onOpenMedia === next.onOpenMedia &&
     previous.onReveal === next.onReveal &&
     previous.resolveCopyPaths === next.resolveCopyPaths &&
+    previous.onDownload === next.onDownload &&
     previous.revealLabel === next.revealLabel
   );
 }
