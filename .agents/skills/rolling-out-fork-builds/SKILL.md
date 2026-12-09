@@ -117,8 +117,8 @@ limactl shell agent-sandbox -- cat /home/lima.linux/.t3/runtime/deploy-server.sh
 It backs up `statev2.sqlite`, swaps the runtime, restarts the service, and rolls back on
 its own if the new server isn't healthy within 4 minutes. Rollback restores the old
 runtime but not the database, so if the new build migrated it, the log says to restore
-the backup by hand. After a successful deploy it deletes the host's older server backups,
-so only this deploy's remains. Its log ends with a `RESULT:` line.
+the backup by hand, and that must happen before the next deploy prunes it. After a
+successful deploy it deletes the host's older server backups, so only this deploy's remains. Its log ends with a `RESULT:` line.
 
 ## 4. Deploy (DISRUPTIVE: one approval per step)
 
