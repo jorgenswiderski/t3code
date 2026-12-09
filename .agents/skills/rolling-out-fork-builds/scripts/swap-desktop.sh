@@ -23,4 +23,9 @@ for _ in 1 2; do
   for _ in $(seq 1 30); do running && break; sleep 1; done
   running && break
 done
-running && echo "app relaunched" || { echo "app did NOT relaunch; old app at $BK"; exit 1; }
+running || { echo "app did NOT relaunch; old app at $BK"; exit 1; }
+echo "app relaunched"
+# Keep only this swap's backup of the old app.
+for d in "$HOME"/.t3/runtime/backups/desktop-*; do
+  [ "$d" = "$BK" ] || { rm -rf "$d" && echo "removed older app backup $d"; }
+done

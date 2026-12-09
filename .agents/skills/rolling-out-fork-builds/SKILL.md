@@ -8,10 +8,10 @@ description: Build this fork and install it on the developer's own machines - th
 This fork runs on two hosts. Both run the T3 server as a service from
 `~/.t3/runtime/versions/0.0.45`. The MBP also has the desktop app.
 
-| Host | Server | Port | Restart | Client |
-| --- | --- | --- | --- | --- |
-| MBP (macOS arm64) | launchd `com.t3tools.t3code.service` | 3773 | `launchctl kickstart -k` | `/Applications/T3 Code (Beta).app`, id `com.t3tools.t3code` |
-| VM `agent-sandbox` (Linux arm64) | `systemctl --user` unit `t3code.service` | 3780 | `systemctl --user restart` | none |
+| Host                             | Server                                   | Port | Restart                    | Client                                                      |
+| -------------------------------- | ---------------------------------------- | ---- | -------------------------- | ----------------------------------------------------------- |
+| MBP (macOS arm64)                | launchd `com.t3tools.t3code.service`     | 3773 | `launchctl kickstart -k`   | `/Applications/T3 Code (Beta).app`, id `com.t3tools.t3code` |
+| VM `agent-sandbox` (Linux arm64) | `systemctl --user` unit `t3code.service` | 3780 | `systemctl --user restart` | none                                                        |
 
 Reach the VM with `limactl shell agent-sandbox -- bash -lc '...'` and filter
 its noise with `2>&1 | grep -v linux-node-modules`. It starts in the MBP's current
@@ -117,7 +117,8 @@ limactl shell agent-sandbox -- cat /home/lima.linux/.t3/runtime/deploy-server.sh
 It backs up `statev2.sqlite`, swaps the runtime, restarts the service, and rolls back on
 its own if the new server isn't healthy within 4 minutes. Rollback restores the old
 runtime but not the database, so if the new build migrated it, the log says to restore
-the backup by hand. Its log ends with a `RESULT:` line.
+the backup by hand. After a successful deploy it deletes the host's older server backups,
+so only this deploy's remains. Its log ends with a `RESULT:` line.
 
 ## 4. Deploy (DISRUPTIVE: one approval per step)
 
@@ -136,7 +137,8 @@ limactl shell agent-sandbox -- cat /home/lima.linux/.t3/runtime/deploy-vm-<date>
 ```
 
 **Desktop app.** `scripts/swap-desktop.sh` quits the app, moves the old one to
-`~/.t3/runtime/backups/desktop-<ts>/`, installs the staged one and relaunches it.
+`~/.t3/runtime/backups/desktop-<ts>/`, installs the staged one and relaunches it. Once
+the new app is running it deletes older `desktop-*` backups.
 
 **MBP server.** This ends your session. Make it your last tool call: start the deploy
 with a 60-second delay, then write your final message straight away so it saves before
@@ -157,6 +159,11 @@ The next session can check `~/.t3/runtime/deploy-mac-<date>.log` for the `RESULT
 
 Remove the build worktree, `~/.cache/t3-runtime-build` in the VM, the build output,
 and any `/Applications/.T3-staging.app` or `~/.t3/runtime/staging-*` left by a step you
-didn't run. Each deploy leaves a
-database backup in `~/.t3/runtime/backups/` (about 1.3 GB on the MBP, up to 8 GB in the VM).
-Tell the developer how much space they take; delete old ones only when they agree.
+didn't run.
+
+Keep at most one backup of each kind per host in `~/.t3/runtime/backups/`: the newest
+server backup (a timestamp folder holding the database and the old runtime, about 1.3 GB
+on the MBP and 5 GB or more in the VM) and, on the MBP, the newest `desktop-*` app backup.
+The scripts prune older ones after each successful step. A failed or rolled-back step
+prunes nothing, because its backups may be needed to recover. Once the host is healthy
+again, delete all but the newest of each kind without asking.
