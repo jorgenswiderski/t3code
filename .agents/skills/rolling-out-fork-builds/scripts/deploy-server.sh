@@ -90,4 +90,8 @@ if ! healthy; then
   finish "new server failed AND rollback not healthy. To restore the DB: stop the service, copy $BK/statev2.sqlite over $UD/statev2.sqlite, delete its -wal and -shm files, start the service (see $LOG)" 1
 fi
 if VER=$("$V/t3" --version 2>&1); then log "installed: $VER"; else log "WARNING: installed t3 --version failed, though the server is healthy"; fi
+# Keep one server backup per host. Failed deploys keep them all.
+for d in "$RT"/backups/[0-9]*-[0-9]*; do
+  [ "${d##*/}" = "$TS" ] || { rm -rf "$d" && log "removed older backup $d"; } || log "could not remove $d"
+done
 finish "T3 $MODE server updated to $(cat "$V/.build-commit" 2>/dev/null || echo "an unrecorded commit") (backup: $BK)"
