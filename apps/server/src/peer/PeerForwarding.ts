@@ -9,6 +9,7 @@ import {
   OrchestratorMcpThreadWaitInput,
   OrchestratorMcpThreadWaitResult,
   type PeerLinkError,
+  peerLinkRuntimeMode,
   RuntimeMode,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -25,6 +26,7 @@ import { runtimeModeRank } from "../mcp/delegatedTaskModes.ts";
 import { assertNotLinked } from "../mcp/linkOrigin.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import {
+  type CallerLimits,
   DEFAULT_WAIT_TIMEOUT_MS,
   MAX_WAIT_TIMEOUT_MS,
   readCaller,
@@ -38,14 +40,22 @@ import * as PeerMcpClient from "./PeerMcpClient.ts";
 type Scope = McpInvocationContext.McpInvocationScope;
 
 /**
- * Runs T3 MCP tools in a linked environment for an agent here. The tool's own
- * declaration checks the agent here first; the linked environment then holds
- * the call to the link's access, narrowed to the agent's modes, which every
- * forwarded call carries.
+ * Runs T3 MCP tools in a linked environment. The peer enforces the link's
+ * access narrowed by `T3-Mode-Limit` (caller modes, or link access when opted in).
  */
 export class PeerForwarding extends Context.Service<
   PeerForwarding,
   {
+    /**
+     * Effective mode limits for a forwarded call to `environmentId`. Local
+     * threads follow the link's `runtimeModePolicy`; outside OAuth clients
+     * always keep their own limits.
+     */
+    readonly resolveLimits: (
+      scope: Scope,
+      environmentId: EnvironmentId,
+      limits: CallerLimits,
+    ) => Effect.Effect<CallerLimits>;
     /**
      * Runs `tool` in the linked environment `environmentId` with `params`. A
      * `t3_thread_wait` goes in pieces short enough to survive any route.
@@ -131,6 +141,23 @@ const make = Effect.gen(function* () {
       Effect.provideService(ThreadManagement.ThreadManagementService, threads),
     );
 
+  const resolveLimits: PeerForwarding["Service"]["resolveLimits"] = Effect.fn(
+    "PeerForwarding.resolveLimits",
+  )(function* (scope, environmentId, limits) {
+    // Only local threads follow a link's `link-access` policy; outside OAuth
+    // clients (including transitive peer calls) keep their own approved/narrowed limits.
+    if (scope.thread === undefined) return limits;
+    const link = yield* links.get(environmentId).pipe(
+      Effect.map(Option.getOrUndefined),
+      Effect.orElseSucceed(() => undefined),
+    );
+    if (link === undefined) return limits;
+    return {
+      runtimeMode: peerLinkRuntimeMode(link, limits.runtimeMode),
+      interactionMode: limits.interactionMode,
+    };
+  });
+
   /**
    * Every caller here reaches the peer as the one link session, so a retry
    * key is scoped to its caller before it leaves: two agents here reusing a
@@ -173,7 +200,8 @@ const make = Effect.gen(function* () {
     environmentId: EnvironmentId,
     params: unknown,
   ) {
-    const { caller, limits } = yield* forwardingCaller(scope);
+    const { caller, limits: callerLimits } = yield* forwardingCaller(scope);
+    const limits = yield* resolveLimits(scope, environmentId, callerLimits);
     const encoded = (yield* Schema.encodeUnknownEffect(parameters as Schema.Encoder<unknown>)(
       params,
     ).pipe(Effect.mapError(unavailable))) as Record<string, unknown>;
@@ -314,6 +342,7 @@ const make = Effect.gen(function* () {
   );
 
   return PeerForwarding.of({
+    resolveLimits,
     call,
     readThread,
     interruptThread,

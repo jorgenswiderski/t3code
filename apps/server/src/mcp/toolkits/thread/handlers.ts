@@ -19,6 +19,7 @@ import { topOfPinnedRunOrderKey } from "@t3tools/shared/pinOrderKey";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import {
+  assertTargetWithinLimits,
   dispatchFailure,
   newCommandId,
   readCaller,
@@ -554,47 +555,91 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       }),
     ),
   ),
-  t3_thread_organize: writesThread((input) =>
-    Effect.gen(function* () {
-      const { threads, projection, caller } = yield* readThread(input.threadId);
-      const common = { commandId: yield* newCommandId(), threadId: projection.thread.id };
-      if (input.action === "settle") {
-        return yield* threads
-          .settleThread({ ...common, byOwnAgent: caller?.id === projection.thread.id })
-          .pipe(Effect.mapError(dispatchFailure));
-      }
-      let command: OrchestrationV2Command;
-      switch (input.action) {
-        case "snooze":
-          if (input.snoozedUntil === undefined) {
-            return yield* new OrchestratorMcpFailure({
-              code: "invalid_request",
-              message: "snooze requires snoozedUntil.",
-            });
+  t3_thread_organize: McpToolAccess.either(
+    (input) =>
+      input.action === "pin" ||
+      input.action === "unpin" ||
+      input.action === "snooze" ||
+      input.action === "unsnooze" ||
+      input.action === "mark_unread",
+    McpToolAccess.writesThreads(
+      (input) => [input.threadId],
+      (input) =>
+        Effect.gen(function* () {
+          const context = yield* readThread(input.threadId);
+          const { threads, projection } = context;
+          const common = { commandId: yield* newCommandId(), threadId: projection.thread.id };
+          let command: OrchestrationV2Command;
+          switch (input.action) {
+            case "snooze":
+              if (input.snoozedUntil === undefined) {
+                return yield* new OrchestratorMcpFailure({
+                  code: "invalid_request",
+                  message: "snooze requires snoozedUntil.",
+                });
+              }
+              command = { ...common, type: "thread.snooze", snoozedUntil: input.snoozedUntil };
+              break;
+            case "unsnooze":
+              command = { ...common, type: "thread.unsnooze", reason: "user" };
+              break;
+            case "mark_unread":
+              command = { ...common, type: "thread.mark-unread" };
+              break;
+            case "pin": {
+              if (
+                projection.thread.id !== context.scope.thread?.threadId &&
+                projection.thread.settledOverride === "settled"
+              ) {
+                yield* assertTargetWithinLimits(
+                  context.limits,
+                  projection.thread,
+                  context.scope.client,
+                );
+              }
+              // Always send a key, as the client does: the reducer ignores it for a
+              // thread that is already pinned, and a projection read before this
+              // command can be stale if an unpin commits in between.
+              const orderKey = yield* topOfPinnedRunKey(threads);
+              command = { ...common, type: "thread.pin", ...(orderKey ? { orderKey } : {}) };
+              break;
+            }
+            case "unpin":
+              command = { ...common, type: "thread.unpin" };
+              break;
+            default:
+              return yield* new OrchestratorMcpFailure({
+                code: "invalid_request",
+                message: `Unsupported organize action: ${input.action}.`,
+              });
           }
-          command = { ...common, type: "thread.snooze", snoozedUntil: input.snoozedUntil };
-          break;
-        case "unsnooze":
-        case "unsettle":
-          command = { ...common, type: `thread.${input.action}`, reason: "user" };
-          break;
-        case "mark_unread":
-          command = { ...common, type: "thread.mark-unread" };
-          break;
-        case "pin": {
-          // Always send a key, as the client does: the reducer ignores it for a
-          // thread that is already pinned, and a projection read before this
-          // command can be stale if an unpin commits in between.
-          const orderKey = yield* topOfPinnedRunKey(threads);
-          command = { ...common, type: "thread.pin", ...(orderKey ? { orderKey } : {}) };
-          break;
+          const result = yield* threads.dispatch(command).pipe(Effect.mapError(dispatchFailure));
+          return { sequence: result.sequence };
+        }),
+      { skipRuntimeModeCheck: true },
+    ),
+    writesThread((input) =>
+      Effect.gen(function* () {
+        const { threads, projection, caller } = yield* readThread(input.threadId);
+        const common = { commandId: yield* newCommandId(), threadId: projection.thread.id };
+        if (input.action === "settle") {
+          return yield* threads
+            .settleThread({ ...common, byOwnAgent: caller?.id === projection.thread.id })
+            .pipe(Effect.mapError(dispatchFailure));
         }
-        default:
-          command = { ...common, type: `thread.${input.action}` };
-      }
-      const result = yield* threads.dispatch(command).pipe(Effect.mapError(dispatchFailure));
-      return { sequence: result.sequence };
-    }),
+        const command: OrchestrationV2Command =
+          input.action === "unsettle"
+            ? { ...common, type: "thread.unsettle", reason: "user" }
+            : input.action === "archive" || input.action === "unarchive"
+              ? { ...common, type: `thread.${input.action}` }
+              : yield* new OrchestratorMcpFailure({
+                  code: "invalid_request",
+                  message: `Unsupported organize action: ${input.action}.`,
+                });
+        const result = yield* threads.dispatch(command).pipe(Effect.mapError(dispatchFailure));
+        return { sequence: result.sequence };
+      }),
+    ),
   ),
   t3_thread_group: writesThread((input) =>
     Effect.gen(function* () {

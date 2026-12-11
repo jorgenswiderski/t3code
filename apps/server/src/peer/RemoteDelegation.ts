@@ -326,12 +326,19 @@ const make = Effect.gen(function* () {
         instanceId === inherited.instanceId && model === inherited.model
           ? inherited.options
           : undefined;
+      // Modes asked for are checked against this thread's effective limits for
+      // the target link. Omitted ones are left to the other side, which inherits
+      // those limits capped by the link's access, so a narrower link still takes the task.
+      const effectiveLimits = yield* forwarding.resolveLimits(scope, target.environmentId, {
+        runtimeMode: parent.thread.runtimeMode,
+        interactionMode: parent.thread.interactionMode,
+      });
       // Only full access may pick an agent's own mode there, and the other side cannot see
       // that this thread already runs in one. Below that the task starts in the agent's default.
       const options =
         target.options ??
         (inheritedOptions === undefined ||
-        (parent.thread.runtimeMode === "full-access" &&
+        (effectiveLimits.runtimeMode === "full-access" &&
           (yield* links.get(target.environmentId).pipe(
             Effect.map((link) => Option.getOrUndefined(link)?.access === "full-access"),
             Effect.orElseSucceed(() => false),
@@ -345,17 +352,14 @@ const make = Effect.gen(function* () {
                 ),
               ),
             ));
-      // Modes asked for are checked against this thread. Omitted ones are left
-      // to the other side, which inherits this thread's modes capped by the
-      // link's access, so a narrower link still takes the task.
       const runtimeMode =
         input.runtimeMode === undefined || input.runtimeMode === "inherit"
           ? undefined
-          : yield* resolveRuntimeMode(parent.thread.runtimeMode, input.runtimeMode);
+          : yield* resolveRuntimeMode(effectiveLimits.runtimeMode, input.runtimeMode);
       const interactionMode =
         input.interactionMode === undefined || input.interactionMode === "inherit"
           ? undefined
-          : yield* resolveInteractionMode(parent.thread.interactionMode, input.interactionMode);
+          : yield* resolveInteractionMode(effectiveLimits.interactionMode, input.interactionMode);
       const projectId = yield* resolveRemoteProject(
         scope,
         target.environmentId,

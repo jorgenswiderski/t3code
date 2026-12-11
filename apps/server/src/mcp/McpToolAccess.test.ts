@@ -358,6 +358,7 @@ const LinkedProbeToolkit = Toolkit.make(
   Tool.make("writes", linkedProbe),
   Tool.make("writes_with_capability", linkedProbe),
   Tool.make("writes_threads", linkedProbe),
+  Tool.make("writes_threads_metadata", linkedProbe),
   Tool.make("starts_threads", linkedProbe),
   Tool.make("writes_environment", linkedProbe),
 );
@@ -372,6 +373,9 @@ const linkedProbeServer = McpHttpServer.toolkitRegistration(
     writes: McpToolAccess.writes(ranHere),
     writes_with_capability: McpToolAccess.writesWithCapability(ranHere),
     writes_threads: McpToolAccess.writesThreads((input) => [input.threadId], ranHere),
+    writes_threads_metadata: McpToolAccess.writesThreads((input) => [input.threadId], ranHere, {
+      skipRuntimeModeCheck: true,
+    }),
     starts_threads: McpToolAccess.startsThreads((input) => input, ranHere, "stamped"),
     writes_environment: McpToolAccess.writesEnvironment(ranHere),
   }),
@@ -385,6 +389,7 @@ const linkedProbeServer = McpHttpServer.toolkitRegistration(
   // Stands in for the linked environment, answering with where the call went.
   Layer.provide(
     Layer.mock(PeerForwarding.PeerForwarding)({
+      resolveLimits: (_scope, _environmentId, limits) => Effect.succeed(limits),
       call: (_scope, tool, environmentId) =>
         Effect.succeed({ ran: `${tool.name} in ${environmentId}` } as never),
     }),
@@ -427,6 +432,31 @@ it.effect.each([
     supervised,
     { environmentId: here, threadId: fullAccessThreadId },
     "runtime_mode_escalation_denied",
+  ],
+  // Metadata writes skip the runtime-mode check while still enforcing interaction mode, read-only and live caller.
+  [
+    "writes_threads_metadata",
+    supervised,
+    { environmentId: here, threadId: fullAccessThreadId },
+    "here",
+  ],
+  [
+    "writes_threads_metadata",
+    plan,
+    { environmentId: here, threadId: fullAccessThreadId },
+    "interaction_mode_escalation_denied",
+  ],
+  [
+    "writes_threads_metadata",
+    readOnlyClient,
+    { environmentId: here, threadId: fullAccessThreadId },
+    "capability_denied",
+  ],
+  [
+    "writes_threads_metadata",
+    ended,
+    { environmentId: here, threadId: fullAccessThreadId },
+    "parent_not_active",
   ],
 ] as const)("a linked %s from %o with %o: %s", ([tool, scope, args, expected]) =>
   call(tool, scope, args).pipe(

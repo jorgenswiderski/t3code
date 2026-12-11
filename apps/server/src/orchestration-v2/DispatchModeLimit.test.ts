@@ -271,6 +271,40 @@ it.layer(layerWithCeiling)("runtime mode ceiling", (it) => {
         .pipe(Effect.provideService(DispatchModeLimit, fullAccessCaller), Effect.flip);
       assert.equal(rename._tag, "OrchestratorThreadAboveModeLimitError");
       assert.equal((yield* projections.getThreadShell(raisedThreadId))?.title, "Before");
+
+      // Display-only actions omit runtimeMode so they succeed even above the ceiling,
+      // while plan interactionMode still refuses default-mode threads under the lock.
+      yield* orchestrator
+        .dispatch({
+          type: "thread.pin",
+          commandId: CommandId.make("pin:ceiling-mcp"),
+          threadId: raisedThreadId,
+        })
+        .pipe(
+          Effect.provideService(DispatchModeLimit, {
+            runtimeMode: undefined,
+            interactionMode: "default",
+          }),
+        );
+      assert.isNotNull((yield* projections.getThreadShell(raisedThreadId))?.pinnedAt);
+
+      const plannedPin = yield* orchestrator
+        .dispatch({
+          type: "thread.unpin",
+          commandId: CommandId.make("unpin:ceiling-mcp-plan"),
+          threadId: raisedThreadId,
+        })
+        .pipe(
+          Effect.provideService(DispatchModeLimit, {
+            runtimeMode: undefined,
+            interactionMode: "plan",
+          }),
+          Effect.flip,
+        );
+      assert.equal(plannedPin._tag, "OrchestratorThreadAboveModeLimitError");
+      if (plannedPin._tag === "OrchestratorThreadAboveModeLimitError") {
+        assert.equal(plannedPin.mode, "interaction");
+      }
     }),
   );
 

@@ -2,6 +2,27 @@ import * as Schema from "effect/Schema";
 
 import { AuthEnvironmentScope, AuthMcpClientAccess } from "./auth.ts";
 import { EnvironmentId, ThreadId, TrimmedNonEmptyString, TurnItemId } from "./baseSchemas.ts";
+import type { RuntimeMode } from "./providerPolicy.ts";
+
+/**
+ * `narrow-to-caller` (default) narrows outgoing calls by the calling thread's runtime mode;
+ * `link-access` carries the link's access instead (for contained targets; `plan` still narrows).
+ */
+export const PeerLinkRuntimeModePolicy = Schema.Literals(["narrow-to-caller", "link-access"]);
+export type PeerLinkRuntimeModePolicy = typeof PeerLinkRuntimeModePolicy.Type;
+
+/**
+ * The runtime mode ceiling forwarded over `link` for a caller running in `callerRuntimeMode`.
+ */
+export const peerLinkRuntimeMode = (
+  link: Pick<PeerLink, "access" | "runtimeModePolicy">,
+  callerRuntimeMode: RuntimeMode,
+): RuntimeMode =>
+  link.runtimeModePolicy === "link-access"
+    ? link.access === "read-only"
+      ? "approval-required"
+      : link.access
+    : callerRuntimeMode;
 
 /**
  * A link from this environment to another one (the peer). This environment
@@ -15,6 +36,7 @@ export const PeerLink = Schema.Struct({
   /** Addresses the peer was linked at, tried in order. */
   urls: Schema.Array(TrimmedNonEmptyString),
   access: AuthMcpClientAccess,
+  runtimeModePolicy: PeerLinkRuntimeModePolicy,
   linkedAt: Schema.DateTimeUtc,
   expiresAt: Schema.DateTimeUtc,
   lastReachedAt: Schema.NullOr(Schema.DateTimeUtc),
@@ -50,6 +72,7 @@ export const PeerLinkCreateInput = Schema.Struct({
   /** A pairing code from the peer (`t3 pair` there, or its Connections settings). */
   pairingCode: TrimmedNonEmptyString,
   access: AuthMcpClientAccess,
+  runtimeModePolicy: Schema.optionalKey(PeerLinkRuntimeModePolicy),
   /**
    * The environment the user means. Addresses that answer as another one are
    * skipped, and only those that answer as this one are kept.
@@ -59,6 +82,12 @@ export const PeerLinkCreateInput = Schema.Struct({
   expectedLabel: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type PeerLinkCreateInput = typeof PeerLinkCreateInput.Type;
+
+export const PeerLinkUpdateInput = Schema.Struct({
+  environmentId: EnvironmentId,
+  runtimeModePolicy: PeerLinkRuntimeModePolicy,
+});
+export type PeerLinkUpdateInput = typeof PeerLinkUpdateInput.Type;
 
 export const PeerLinkRemoveInput = Schema.Struct({ environmentId: EnvironmentId });
 export type PeerLinkRemoveInput = typeof PeerLinkRemoveInput.Type;
@@ -80,6 +109,7 @@ export class PeerLinkError extends Schema.TaggedError<PeerLinkError>()("PeerLink
     "pairing_rejected",
     "expired",
     "unknown_link",
+    "invalid_policy",
     "storage",
     "disabled",
   ]),
@@ -257,6 +287,7 @@ export const PeerLinkRequestAnswerInput = Schema.Struct({
       /** The addresses the client knows for that machine, most preferred first. */
       urls: Schema.NonEmptyArray(TrimmedNonEmptyString),
       access: AuthMcpClientAccess,
+      runtimeModePolicy: Schema.optionalKey(PeerLinkRuntimeModePolicy),
       pairingCode: TrimmedNonEmptyString,
     }),
     /** Answers with a machine this environment is already linked to, as it is. */

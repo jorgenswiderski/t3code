@@ -18160,7 +18160,10 @@
     ". Recurso alfa que pode mudar ou quebrar. O T3 Code nunca instala o Simlock."
   ],
   "3836976622328d61": "O que os agentes daqui podem fazer lá",
+  "35ffa2607febc67f": "Threads locais daqui podem usar lá todo o acesso aprovado deste vínculo, mesmo quando executam aqui em um modo mais restrito. O modo de planejamento continua restringindo. Abaixo de acesso total, só podem alterar threads iniciadas por este vínculo, não as threads, projetos ou configurações próprias daquela máquina.",
   "b20c269e7ad96f42": "Um agente nunca recebe lá mais acesso do que o próprio modo dele aqui. Abaixo do acesso total, ele só pode alterar threads iniciadas por este vínculo, não as threads, projetos ou configurações daquela máquina.",
+  "7fcd104f1abe9ca3": "Usar o acesso do vínculo para threads locais mais restritas",
+  "36533472500d85b8": "Ative apenas para destinos isolados (como uma VM sandbox) para que threads locais mais restritas possam agir lá até o nível de acesso deste vínculo.",
   "3aea27773d2ebc38": "Outro endereço…",
   "9cab5bd6475291cf": "Verifique este endereço",
   "03ce9bea5f88ddbd": "Este app não pode confirmar que esta é uma das suas máquinas. O código de pareamento que você colar será enviado para lá.",
@@ -18246,6 +18249,8 @@
   "6ae265d3fb660da8": "Não foi possível carregar os ambientes vinculados",
   "0b6c86f601844b68": "Nenhum ambiente vinculado",
   "d50466100b38d76a": "Vincule outra máquina que rode o T3 Code, como uma VPS, para que os agentes daqui possam iniciar e conduzir threads lá.",
+  "cce91c97db20ac37": "Não foi possível atualizar o vínculo",
+  "5d6e9dbc00d63f08": [["access"], " · Usa o acesso do vínculo · ", ["status"]],
   "193ef0f7d070bed2": [["via"], " não conseguiu obter um código de pareamento de ", ["target"]],
   "bd3cdefd7c725f7f": "Informe o endereço e um código de pareamento dessa máquina.",
   "0e731b3862330fb5": "Não foi possível vincular o ambiente",
@@ -18282,6 +18287,8 @@
     " para encerrar a sessão lá também."
   ],
   "135dc50eb50cd920": "Não foi possível esquecer o vínculo",
+  "a322313fb66c9f8f": "Usar o acesso do vínculo",
+  "099004f91839ba7d": "Permitir que threads locais mais restritas daqui ajam até o acesso aprovado deste vínculo neste destino (use apenas para destinos isolados/sandbox).",
   "130e51beb6cf5aad": "Vincular um ambiente",
   "122c3e355699e69d": "Os agentes daqui poderão então iniciar threads lá, enviar mensagens e aguardá-las. Ele aparece em Clientes autorizados em Compartilhamento e acesso daquele ambiente, onde pode ser revogado.",
   "dc9a0b68d101e904": "Já vinculado. Vincular novamente renova o vínculo com o acesso escolhido.",

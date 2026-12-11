@@ -152,6 +152,7 @@ const link = (target: string, overrides: Partial<PeerLinkSummary> = {}): PeerLin
   label: target,
   urls: [`https://${target}.example`],
   access: "full-access",
+  runtimeModePolicy: "narrow-to-caller",
   status: "reachable",
   linkedAt: now,
   lastReachedAt: now,

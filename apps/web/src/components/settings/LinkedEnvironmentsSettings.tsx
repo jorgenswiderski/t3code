@@ -15,6 +15,7 @@ import {
   AuthAccessWriteScope,
   type AuthMcpClientAccess,
   type EnvironmentId,
+  type PeerLinkRuntimeModePolicy,
   type PeerLinkSummary,
 } from "@t3tools/contracts";
 import {
@@ -62,7 +63,9 @@ import {
   DialogTrigger,
 } from "../ui/dialog";
 import { Input } from "../ui/input";
+import { Switch } from "../ui/switch";
 import { stackedThreadToast, toastManager } from "../ui/toast";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ITEM_ROW_CLASSNAME, ITEM_ROW_INNER_CLASSNAME } from "./itemRows";
 import { LinkAccessPicker } from "./LinkAccessPicker";
 import { LinkAddressWarning, LinkMachineSelect, LinkPairingWait } from "./LinkMachineSelect";
@@ -178,10 +181,29 @@ function LinkedEnvironmentRow({
   const gt = useGT();
   const m = useMessages();
   const nowMinute = useNowMinute();
+  const policyId = useId();
   const health = peerLinkHealth(link, DateTime.makeUnsafe(nowMinute));
+  const update = useAtomCommand(peerLinkEnvironment.update, { label: "update linked environment" });
   const canUnlink = useAtomValue(peerLinkEnvironment.unlink.permissionAtom(environmentId));
+  const canUpdate = useAtomValue(peerLinkEnvironment.update.permissionAtom(environmentId));
   const { busy, forget } = useForgetPeerLink(environmentId, link);
+  const [updatingPolicy, setUpdatingPolicy] = useState(false);
+  const togglePolicy = async (checked: boolean) => {
+    const runtimeModePolicy: PeerLinkRuntimeModePolicy = checked
+      ? "link-access"
+      : "narrow-to-caller";
+    setUpdatingPolicy(true);
+    const result = await update({
+      environmentId,
+      input: { environmentId: link.environmentId, runtimeModePolicy },
+    });
+    setUpdatingPolicy(false);
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      failureToast(gt`Could not update the link`, String(squashAtomCommandFailure(result)));
+    }
+  };
   const status = peerLinkStatusText(health, gt);
+  const accessLabel = m(accessConfig[link.access].label);
   return (
     <div className={ITEM_ROW_CLASSNAME}>
       <div className={ITEM_ROW_INNER_CLASSNAME}>
@@ -203,20 +225,53 @@ function LinkedEnvironmentRow({
             <h3 className="text-sm font-medium text-foreground">{link.label}</h3>
           </div>
           <p className="text-xs text-muted-foreground">
-            {m(accessConfig[link.access].label)} · {status}
+            {link.access !== "read-only" && link.runtimeModePolicy === "link-access"
+              ? gt`${{ access: accessLabel }} · Uses link access · ${{ status }}`
+              : `${accessLabel} · ${status}`}
           </p>
           <p className="truncate text-xs text-muted-foreground/80">{link.urls.join(", ")}</p>
         </div>
-        {canUnlink ? (
-          <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto sm:justify-end">
-            <Button
-              size="xs"
-              variant="destructive-outline"
-              disabled={busy}
-              onClick={() => void forget()}
-            >
-              {busy ? gt`Forgetting…` : gt`Forget`}
-            </Button>
+        {canUpdate || canUnlink ? (
+          <div className="flex w-full shrink-0 flex-wrap items-center gap-3 sm:w-auto sm:justify-end">
+            {canUpdate && link.access !== "read-only" ? (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <label
+                      htmlFor={policyId}
+                      className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground"
+                    >
+                      <span>
+                        <T>Use link access</T>
+                      </span>
+                      <Switch
+                        id={policyId}
+                        size="sm"
+                        checked={link.runtimeModePolicy === "link-access"}
+                        disabled={busy || updatingPolicy}
+                        onCheckedChange={(checked) => void togglePolicy(checked)}
+                      />
+                    </label>
+                  }
+                />
+                <TooltipPopup side="top" className="max-w-xs">
+                  <T>
+                    Let narrower local threads here act up to this link's approved access on this
+                    target (use only for contained/sandbox targets).
+                  </T>
+                </TooltipPopup>
+              </Tooltip>
+            ) : null}
+            {canUnlink ? (
+              <Button
+                size="xs"
+                variant="destructive-outline"
+                disabled={busy || updatingPolicy}
+                onClick={() => void forget()}
+              >
+                {busy ? gt`Forgetting…` : gt`Forget`}
+              </Button>
+            ) : null}
           </div>
         ) : null}
       </div>
@@ -317,6 +372,8 @@ export function LinkEnvironmentDialog({
   // The target the user chose to paste a code for while this app could not create one.
   const [manualFor, setManualFor] = useState<string | null>(null);
   const [access, setAccess] = useState<AuthMcpClientAccess>("approval-required");
+  const [runtimeModePolicy, setRuntimeModePolicy] =
+    useState<PeerLinkRuntimeModePolicy>("narrow-to-caller");
   const [busy, setBusy] = useState(false);
   // Machines whose minting already failed, so the dialog asks for a code instead.
   const [mintFailed, setMintFailed] = useState<ReadonlySet<EnvironmentId>>(new Set());
@@ -413,6 +470,7 @@ export function LinkEnvironmentDialog({
       setPasted({ key: "", code: "" });
       setManualFor(null);
       setAccess("approval-required");
+      setRuntimeModePolicy("narrow-to-caller");
       setMintFailed(new Set());
       setThroughFailed(new Set());
       setAlsoLinkBack(false);
@@ -478,11 +536,20 @@ export function LinkEnvironmentDialog({
             prefilledAddress && prefill?.saved ? [url, ...alternateUrls] : null,
           );
     const code = through === null ? await resolvePairingCode() : null;
+    const effectiveRuntimeModePolicy: PeerLinkRuntimeModePolicy =
+      access === "read-only" ? "narrow-to-caller" : runtimeModePolicy;
     const result =
       through !== null
         ? throughInput === null
           ? null
-          : await link({ environmentId, input: { ...throughInput, access } })
+          : await link({
+              environmentId,
+              input: {
+                ...throughInput,
+                access,
+                runtimeModePolicy: effectiveRuntimeModePolicy,
+              },
+            })
         : code === null
           ? null
           : await link({
@@ -502,6 +569,7 @@ export function LinkEnvironmentDialog({
                     : {}),
                 pairingCode: code,
                 access,
+                runtimeModePolicy: effectiveRuntimeModePolicy,
               },
             });
     // The link back is its own link, made on the other machine: it never undoes this one.
@@ -683,7 +751,13 @@ export function LinkEnvironmentDialog({
                 ) : null}
               </label>
             )}
-            <LinkAccessPicker value={access} onChange={setAccess} disabled={busy} />
+            <LinkAccessPicker
+              value={access}
+              onChange={setAccess}
+              runtimeModePolicy={runtimeModePolicy}
+              onRuntimeModePolicyChange={setRuntimeModePolicy}
+              disabled={busy}
+            />
             {machine === null || source === null ? null : backOffer.kind === "offered" ? (
               <label className="flex cursor-pointer items-start gap-2.5 text-sm has-data-disabled:cursor-default">
                 <Checkbox

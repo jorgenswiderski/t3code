@@ -11,7 +11,9 @@ import {
   type PeerLinkCreateInput,
   PeerLinkError,
   type PeerLinkName,
+  PeerLinkRuntimeModePolicy,
   type PeerLinkSummary,
+  type PeerLinkUpdateInput,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Cause from "effect/Cause";
@@ -110,6 +112,7 @@ export class PeerLinks extends Context.Service<
     readonly linkUnlessLinked: (
       input: PeerLinkCreateInput,
     ) => Effect.Effect<{ readonly link: PeerLink; readonly alreadyLinked: boolean }, PeerLinkError>;
+    readonly update: (input: PeerLinkUpdateInput) => Effect.Effect<PeerLink, PeerLinkError>;
     readonly list: Effect.Effect<ReadonlyArray<PeerLinkSummary>, PeerLinkError>;
     /** The unexpired links' names, from what is stored, without asking any peer. */
     readonly names: Effect.Effect<ReadonlyArray<PeerLinkName>, PeerLinkError>;
@@ -144,6 +147,7 @@ interface PeerLinkRow {
   readonly label: string;
   readonly urls_json: string;
   readonly access: string;
+  readonly runtime_mode_policy: string;
   readonly linked_at: string;
   readonly expires_at: string;
   readonly last_reached_at: string | null;
@@ -154,6 +158,7 @@ interface PeerLinkRow {
 const decodeUrls = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
 const encodeUrls = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
 const decodeAccess = Schema.decodeUnknownEffect(AuthMcpClientAccess);
+const decodeRuntimeModePolicy = Schema.decodeUnknownEffect(PeerLinkRuntimeModePolicy);
 
 /** Fails with a fixed storage error that keeps its cause; the log gets the details. */
 const failStorage = (cause: unknown) =>
@@ -325,6 +330,7 @@ const make = Effect.gen(function* () {
       label: row.label,
       urls: yield* decodeUrls(row.urls_json),
       access: yield* decodeAccess(row.access),
+      runtimeModePolicy: yield* decodeRuntimeModePolicy(row.runtime_mode_policy),
       linkedAt: DateTime.makeUnsafe(row.linked_at),
       // Its token predates link fencing, so the peer would not fence its work:
       // like an expired link, only a new pairing code brings it back.
@@ -577,6 +583,13 @@ const make = Effect.gen(function* () {
         message: `${peer.label} runs a T3 Code version that cannot keep a linked agent's limits. Update it, then link again.`,
       });
     }
+    const runtimeModePolicy = input.runtimeModePolicy ?? "narrow-to-caller";
+    if (input.access === "read-only" && runtimeModePolicy === "link-access") {
+      return yield* new PeerLinkError({
+        reason: "invalid_policy",
+        message: 'Read-only links cannot use the "link-access" runtime mode policy.',
+      });
+    }
     const issued = yield* signIn(primary, input, `${LINK_CLIENT_NAME_PREFIX}${self.label}`);
     const now = yield* DateTime.now;
     const linked: PeerLink = {
@@ -584,6 +597,7 @@ const make = Effect.gen(function* () {
       label: peer.label,
       urls: origins,
       access: input.access,
+      runtimeModePolicy,
       linkedAt: now,
       expiresAt: DateTime.add(now, { seconds: issued.expires_in }),
       lastReachedAt: now,
@@ -601,12 +615,12 @@ const make = Effect.gen(function* () {
       const previous = yield* readRow(peer.environmentId);
       yield* sql`
         INSERT INTO peer_environment_links (
-          environment_id, secret_name, label, urls_json, access, linked_at, expires_at,
-          last_reached_at, last_error, fenced
+          environment_id, secret_name, label, urls_json, access, runtime_mode_policy,
+          linked_at, expires_at, last_reached_at, last_error, fenced
         ) VALUES (
           ${linked.environmentId}, ${secretName}, ${linked.label}, ${urlsJson}, ${linked.access},
-          ${DateTime.formatIso(linked.linkedAt)}, ${DateTime.formatIso(linked.expiresAt)},
-          ${DateTime.formatIso(now)}, NULL, 1
+          ${linked.runtimeModePolicy}, ${DateTime.formatIso(linked.linkedAt)},
+          ${DateTime.formatIso(linked.expiresAt)}, ${DateTime.formatIso(now)}, NULL, 1
         )
         ON CONFLICT (environment_id) DO UPDATE SET
           secret_name = excluded.secret_name,
@@ -614,6 +628,7 @@ const make = Effect.gen(function* () {
           label = excluded.label,
           urls_json = excluded.urls_json,
           access = excluded.access,
+          runtime_mode_policy = excluded.runtime_mode_policy,
           linked_at = excluded.linked_at,
           expires_at = excluded.expires_at,
           last_reached_at = excluded.last_reached_at,
@@ -633,6 +648,39 @@ const make = Effect.gen(function* () {
     linkWith(input, false).pipe(Effect.map((result) => result.link));
   const linkUnlessLinked: PeerLinks["Service"]["linkUnlessLinked"] = (input) =>
     linkWith(input, true);
+
+  const update: PeerLinks["Service"]["update"] = Effect.fn("PeerLinks.update")(function* (input) {
+    if (disabled !== undefined) {
+      return yield* new PeerLinkError({ reason: "disabled", message: disabled });
+    }
+    const existing = yield* readRow(input.environmentId);
+    if (Option.isNone(existing)) {
+      return yield* new PeerLinkError({
+        reason: "unknown_link",
+        message: `This environment is not linked to ${input.environmentId}.`,
+      });
+    }
+    if (existing.value.access === "read-only" && input.runtimeModePolicy === "link-access") {
+      return yield* new PeerLinkError({
+        reason: "invalid_policy",
+        message: 'Read-only links cannot use the "link-access" runtime mode policy.',
+      });
+    }
+    const updated = yield* sql<PeerLinkRow>`
+      UPDATE peer_environment_links
+      SET runtime_mode_policy = ${input.runtimeModePolicy}
+      WHERE environment_id = ${input.environmentId}
+      RETURNING *
+    `.pipe(Effect.catch(failStorage));
+    const row = updated[0];
+    if (row === undefined) {
+      return yield* new PeerLinkError({
+        reason: "unknown_link",
+        message: `This environment is not linked to ${input.environmentId}.`,
+      });
+    }
+    return yield* toLink(row);
+  });
 
   /** A peer's label follows its machine name, so the link takes the one its own address answers with. */
   const withLabel = (link: PeerLink, label: string) =>
@@ -862,6 +910,7 @@ const make = Effect.gen(function* () {
     disabled,
     link,
     linkUnlessLinked,
+    update,
     list,
     names,
     get,

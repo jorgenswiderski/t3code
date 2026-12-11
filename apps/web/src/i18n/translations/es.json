@@ -18124,7 +18124,10 @@
     ". Es una versión alfa que puede cambiar o fallar. T3 Code nunca instala Simlock."
   ],
   "3836976622328d61": "Qué pueden hacer allí los agentes de aquí",
+  "35ffa2607febc67f": "Los hilos locales de aquí pueden usar allí todo el acceso aprobado de este vínculo, incluso si aquí se ejecutan en un modo más restringido. El modo de planificación sigue restringiendo. Por debajo de acceso completo, solo puede modificar los hilos iniciados por este vínculo, no los hilos, proyectos ni ajustes propios de esa máquina.",
   "b20c269e7ad96f42": "Un agente nunca tiene allí más acceso que su propio modo aquí. Por debajo del acceso total, solo puede cambiar los hilos que inició este vínculo, no los hilos, proyectos ni ajustes propios de esa máquina.",
+  "7fcd104f1abe9ca3": "Usar el acceso del vínculo para hilos locales más restringidos",
+  "36533472500d85b8": "Actívalo solo para destinos aislados (como una VM sandbox) para que los hilos locales más restringidos puedan actuar allí hasta el nivel de acceso de este vínculo.",
   "3aea27773d2ebc38": "Otra dirección…",
   "9cab5bd6475291cf": "Comprobar esta dirección",
   "03ce9bea5f88ddbd": "Esta app no puede confirmar que sea una de tus máquinas. El código de emparejamiento que pegues se envía allí.",
@@ -18217,6 +18220,8 @@
   "6ae265d3fb660da8": "No se pudieron cargar los entornos vinculados",
   "0b6c86f601844b68": "No hay entornos vinculados",
   "d50466100b38d76a": "Vincula otra máquina que ejecute T3 Code, como un VPS, para que los agentes de aquí puedan iniciar y controlar hilos allí.",
+  "cce91c97db20ac37": "No se pudo actualizar el vínculo",
+  "5d6e9dbc00d63f08": [["access"], " · Usa el acceso del vínculo · ", ["status"]],
   "193ef0f7d070bed2": [["via"], " no pudo obtener un código de emparejamiento de ", ["target"]],
   "bd3cdefd7c725f7f": "Introduce su dirección y un código de emparejamiento de esa máquina.",
   "0e731b3862330fb5": "No se pudo vincular el entorno",
@@ -18253,6 +18258,8 @@
     " para cerrar también la sesión allí."
   ],
   "135dc50eb50cd920": "No se pudo olvidar el vínculo",
+  "a322313fb66c9f8f": "Usar el acceso del vínculo",
+  "099004f91839ba7d": "Permite que los hilos locales más restringidos de aquí actúen hasta el acceso aprobado de este vínculo en este destino (úsalo solo para destinos aislados o sandbox).",
   "130e51beb6cf5aad": "Vincular un entorno",
   "122c3e355699e69d": "Así los agentes de aquí podrán iniciar hilos allí, enviarles mensajes y esperarlos. Aparece en Clientes autorizados, en Compartir y acceso de ese entorno, donde se puede revocar.",
   "dc9a0b68d101e904": "Ya está vinculado. Vincularlo de nuevo lo renueva con el acceso que elijas.",

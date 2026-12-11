@@ -4,6 +4,7 @@ import {
   EnvironmentId,
   PeerLinkError,
   peerLinkFailureKind,
+  PeerLinkRuntimeModePolicy,
   type PeerLinkSummary,
 } from "@t3tools/contracts";
 import * as Console from "effect/Console";
@@ -96,7 +97,7 @@ const formatLinks = (links: ReadonlyArray<PeerLinkSummary>) =>
     : `${links
         .map(
           (link) =>
-            `${link.label} (${link.environmentId})\n  ${link.status}, access ${link.access}, expires ${DateTime.formatIso(link.expiresAt)}\n  ${link.urls.join(", ")}${link.lastError === null ? "" : `\n  last error: ${link.lastError}`}`,
+            `${link.label} (${link.environmentId})\n  ${link.status}, access ${link.access}${link.runtimeModePolicy === "link-access" ? " (link-access policy)" : ""}, expires ${DateTime.formatIso(link.expiresAt)}\n  ${link.urls.join(", ")}${link.lastError === null ? "" : `\n  last error: ${link.lastError}`}`,
         )
         .join("\n\n")}\n`;
 
@@ -156,6 +157,7 @@ const linkBatch = Effect.fn("environment.linkBatch")(function* (
   links: PeerLinks.PeerLinks["Service"],
   text: string,
   access: AuthMcpClientAccess,
+  runtimeModePolicy: PeerLinkRuntimeModePolicy,
 ) {
   const entries = parseLinkBatch(text);
   if (entries.length === 0) {
@@ -172,20 +174,27 @@ const linkBatch = Effect.fn("environment.linkBatch")(function* (
             linked: false,
             text: `line ${entry.line}: failed: expected \`<url> <pairing-code>\``,
           })
-        : links.linkUnlessLinked({ url: entry.url, pairingCode: entry.pairingCode, access }).pipe(
-            Effect.map(({ link, alreadyLinked }) => ({
-              linked: true,
-              text: alreadyLinked
-                ? `${linkBatchEntryName(entry)}: already linked as ${link.label} (${link.environmentId}), left as it is`
-                : `${linkBatchEntryName(entry)}: linked ${link.label} (${link.environmentId}) with ${link.access} access`,
-            })),
-            Effect.catch((error) =>
-              Effect.succeed({
-                linked: false,
-                text: `${linkBatchEntryName(entry)}: ${FAILURE_KIND_LABELS[peerLinkFailureKind(error)]}: ${error.message}`,
-              }),
+        : links
+            .linkUnlessLinked({
+              url: entry.url,
+              pairingCode: entry.pairingCode,
+              access,
+              runtimeModePolicy,
+            })
+            .pipe(
+              Effect.map(({ link, alreadyLinked }) => ({
+                linked: true,
+                text: alreadyLinked
+                  ? `${linkBatchEntryName(entry)}: already linked as ${link.label} (${link.environmentId}), left as it is`
+                  : `${linkBatchEntryName(entry)}: linked ${link.label} (${link.environmentId}) with ${link.access} access${link.runtimeModePolicy === "link-access" ? " (link-access policy)" : ""}`,
+              })),
+              Effect.catch((error) =>
+                Effect.succeed({
+                  linked: false,
+                  text: `${linkBatchEntryName(entry)}: ${FAILURE_KIND_LABELS[peerLinkFailureKind(error)]}: ${error.message}`,
+                }),
+              ),
             ),
-          ),
     { concurrency: LINK_BATCH_CONCURRENCY },
   );
   const failed = outcomes.filter((outcome) => !outcome.linked).length;
@@ -206,6 +215,15 @@ const readLinkBatch = Effect.fn("environment.readLinkBatch")(function* (from: st
   const fs = yield* FileSystem.FileSystem;
   return yield* fs.readFileString(yield* expandHomePath(from));
 });
+
+const runtimeModePolicyFlag = Flag.Literals(
+  "runtime-mode-policy",
+  PeerLinkRuntimeModePolicy.literals,
+).pipe(
+  Flag.withDescription(
+    "Whether local threads narrow forwarded calls to their own runtime mode (narrow-to-caller, default) or use the link's access (link-access, for contained/sandbox targets).",
+  ),
+);
 
 const environmentLinkCommand = Command.make("link", {
   ...authLocationFlags,
@@ -235,6 +253,7 @@ const environmentLinkCommand = Command.make("link", {
     ),
     Flag.withDefault("approval-required" as const),
   ),
+  runtimeModePolicy: runtimeModePolicyFlag.pipe(Flag.withDefault("narrow-to-caller" as const)),
 }).pipe(
   Command.withDescription(
     "Link another T3 Code environment, so agents here can work there. It shows up there under Authorized clients in Settings → Sharing & access, where it can be revoked.",
@@ -252,7 +271,9 @@ const environmentLinkCommand = Command.make("link", {
           });
         }
         const text = yield* readLinkBatch(flags.from.value);
-        return yield* runWithPeerLinks(flags, (links) => linkBatch(links, text, flags.access));
+        return yield* runWithPeerLinks(flags, (links) =>
+          linkBatch(links, text, flags.access, flags.runtimeModePolicy),
+        );
       }
       if (Option.isNone(flags.url) || Option.isNone(flags.pairingCode)) {
         return yield* new EnvironmentLinkUsageError({
@@ -268,13 +289,40 @@ const environmentLinkCommand = Command.make("link", {
             alternateUrls: flags.alternateUrl,
             pairingCode,
             access: flags.access,
+            runtimeModePolicy: flags.runtimeModePolicy,
           });
           yield* Console.log(
-            `Linked ${linked.label} (${linked.environmentId}) with ${linked.access} access, until ${DateTime.formatIso(linked.expiresAt)}.\n`,
+            `Linked ${linked.label} (${linked.environmentId}) with ${linked.access} access${linked.runtimeModePolicy === "link-access" ? " (link-access policy)" : ""}, until ${DateTime.formatIso(linked.expiresAt)}.\n`,
           );
         }),
       );
     }),
+  ),
+);
+
+const environmentUpdateCommand = Command.make("update", {
+  ...authLocationFlags,
+  environmentId: Argument.String("environment-id").pipe(
+    Argument.withDescription("The linked environment's id, from `t3 environment list`."),
+    Argument.withSchema(Schema.String.pipe(Schema.decodeTo(Schema.toType(EnvironmentId)))),
+  ),
+  runtimeModePolicy: runtimeModePolicyFlag,
+}).pipe(
+  Command.withDescription(
+    "Update local settings on an existing linked environment (such as its runtime-mode policy).",
+  ),
+  Command.withHandler((flags) =>
+    runWithPeerLinks(flags, (links) =>
+      Effect.gen(function* () {
+        const updated = yield* links.update({
+          environmentId: flags.environmentId,
+          runtimeModePolicy: flags.runtimeModePolicy,
+        });
+        yield* Console.log(
+          `Updated ${updated.label} (${updated.environmentId}): runtime-mode policy is now ${updated.runtimeModePolicy}.\n`,
+        );
+      }),
+    ),
   ),
 );
 
@@ -393,6 +441,7 @@ export const environmentCommand = Command.make("environment").pipe(
   Command.withSubcommands([
     environmentNameCommand,
     environmentLinkCommand,
+    environmentUpdateCommand,
     environmentListCommand,
     environmentUnlinkCommand,
   ]),

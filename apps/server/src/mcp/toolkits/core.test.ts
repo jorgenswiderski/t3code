@@ -495,13 +495,59 @@ it.effect("a client caller targets any thread within its ceiling and cannot act 
     expect(pinned.isError).toBe(false);
     expect(pinned.structuredContent).toMatchObject({ sequence: 7 });
 
-    const aboveCeiling = yield* call(
-      "t3_thread_organize",
+    // Display-only organize actions skip the runtime-mode check.
+    for (const args of [
       { action: "pin", threadId: "other-project-thread" },
+      { action: "unpin", threadId: "other-project-thread" },
+      {
+        action: "snooze",
+        threadId: "other-project-thread",
+        snoozedUntil: "2027-01-01T00:00:00.000Z",
+      },
+      { action: "unsnooze", threadId: "other-project-thread" },
+      { action: "mark_unread", threadId: "other-project-thread" },
+    ]) {
+      const allowed = yield* call("t3_thread_organize", args, clientScope("approval-required"));
+      expect(allowed.isError, args.action).toBe(false);
+    }
+
+    // Lifecycle organize actions (settle/unsettle/archive/unarchive) remain gated by runtime mode.
+    for (const action of ["settle", "unsettle", "archive", "unarchive"] as const) {
+      const aboveCeiling = yield* call(
+        "t3_thread_organize",
+        { action, threadId: "other-project-thread" },
+        clientScope("approval-required"),
+      );
+      expect(declaredFailure(aboveCeiling), action).toMatchObject({
+        code: "runtime_mode_escalation_denied",
+      });
+    }
+
+    // Pinning a settled thread unsettles it, so narrower callers cannot bypass unsettle via pin.
+    const settledPin = yield* call(
+      "t3_thread_organize",
+      { action: "pin", threadId: "settled-auto-thread" },
       clientScope("approval-required"),
     );
-    expect(declaredFailure(aboveCeiling)).toMatchObject({
+    expect(declaredFailure(settledPin)).toMatchObject({
       code: "runtime_mode_escalation_denied",
+    });
+
+    // Plan mode still cannot organize default-mode threads, even for display-only actions.
+    const planScope: McpInvocationContext.McpInvocationScope = {
+      ...clientScope("auto"),
+      client: {
+        ...clientScope("auto").client!,
+        narrowedTo: { runtimeMode: "auto", interactionMode: "plan" },
+      },
+    };
+    const plannedPin = yield* call(
+      "t3_thread_organize",
+      { action: "pin", threadId: "other-project-thread" },
+      planScope,
+    );
+    expect(declaredFailure(plannedPin)).toMatchObject({
+      code: "interaction_mode_escalation_denied",
     });
 
     const forked = yield* call(
@@ -519,13 +565,15 @@ it.effect("a client caller targets any thread within its ceiling and cannot act 
           Layer.mock(ThreadManagement.ThreadManagementService)({
             getThreadShell: (id) =>
               Effect.succeed(McpToolAccessTestkit.liveThreadShell(id, { runtimeMode: "auto" })),
-            getProjectThreadRecords: () =>
+            getProjectThreadRecords: ({ threadId }) =>
               Effect.succeed({
                 thread: {
-                  id: ThreadId.make("other-project-thread"),
+                  id: threadId,
                   projectId: "other-project",
                   runtimeMode: "auto",
                   interactionMode: "default",
+                  settledOverride:
+                    threadId === ThreadId.make("settled-auto-thread") ? "settled" : "auto",
                   deletedAt: null,
                 },
               } as never),

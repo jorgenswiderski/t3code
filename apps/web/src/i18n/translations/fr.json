@@ -18213,7 +18213,10 @@
     ". Une version alpha susceptible de changer ou de casser. T3 Code n’installe jamais Simlock."
   ],
   "3836976622328d61": "Ce que les agents d’ici peuvent faire là-bas",
+  "35ffa2607febc67f": "Les fils locaux ici peuvent utiliser là-bas tout l’accès approuvé de ce lien, même s’ils s’exécutent ici dans un mode plus restreint. Le mode Plan continue de restreindre. En dessous de l’accès complet, ils ne peuvent modifier que les fils lancés par ce lien, pas les fils, projets ou réglages propres à cette machine.",
   "b20c269e7ad96f42": "Un agent n’a jamais plus d’accès là-bas que son propre mode ici. Sans accès complet, il ne peut modifier que les fils lancés par cette association, pas les fils, projets ou paramètres propres à cette machine.",
+  "7fcd104f1abe9ca3": "Utiliser l’accès du lien pour les fils locaux plus restreints",
+  "36533472500d85b8": "À activer uniquement pour des cibles isolées (comme une VM sandbox) afin que les fils locaux plus restreints puissent agir là-bas jusqu’à l’accès de ce lien.",
   "3aea27773d2ebc38": "Autre adresse…",
   "9cab5bd6475291cf": "Vérifier cette adresse",
   "03ce9bea5f88ddbd": "Cette app ne peut pas confirmer qu’il s’agit de l’une de vos machines. Le code d’appairage que vous collez y est envoyé.",
@@ -18303,6 +18306,8 @@
   "6ae265d3fb660da8": "Impossible de charger les environnements associés",
   "0b6c86f601844b68": "Aucun environnement associé",
   "d50466100b38d76a": "Associez une autre machine qui exécute T3 Code, comme un VPS, pour que les agents d’ici puissent y lancer et piloter des fils.",
+  "cce91c97db20ac37": "Impossible de mettre à jour le lien",
+  "5d6e9dbc00d63f08": [["access"], " · Utilise l’accès du lien · ", ["status"]],
   "193ef0f7d070bed2": [["via"], " n’a pas pu obtenir de code d’appairage auprès de ", ["target"]],
   "bd3cdefd7c725f7f": "Saisissez plutôt son adresse et un code d’appairage fourni par cette machine.",
   "0e731b3862330fb5": "Impossible d’associer l’environnement",
@@ -18339,6 +18344,8 @@
     " pour y fermer aussi la session."
   ],
   "135dc50eb50cd920": "Impossible d’oublier l’association",
+  "a322313fb66c9f8f": "Utiliser l’accès du lien",
+  "099004f91839ba7d": "Autoriser les fils locaux plus restreints ici à agir jusqu’à l’accès approuvé de ce lien sur cette cible (à utiliser uniquement pour des cibles isolées/sandbox).",
   "130e51beb6cf5aad": "Associer un environnement",
   "122c3e355699e69d": "Les agents d’ici pourront alors lancer des fils là-bas, leur envoyer des messages et les attendre. L’association apparaît sous Clients autorisés dans Partage et accès de cet environnement, où elle peut être révoquée.",
   "dc9a0b68d101e904": "Déjà associé. Associer à nouveau renouvelle l’association avec l’accès que vous choisissez.",

@@ -1,5 +1,6 @@
 import {
   type EnvironmentId,
+  linkOriginIsFenced,
   type OrchestrationV2LinkOrigin,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
@@ -39,6 +40,7 @@ import {
   assertLiveCaller,
   assertTargetWithinLimits,
   type Caller,
+  type CallerLimits,
   loadCaller,
   readCaller,
   unavailable,
@@ -59,6 +61,8 @@ let declare: <P, A, E, R>(
   forwarded?: Forwarded<P, A, E, R>,
 ) => Declaration<(params: P) => Effect.Effect<A, E, R>>;
 
+type ResolveRemoteLimits = (caller: Caller) => Effect.Effect<CallerLimits>;
+
 /**
  * What a call bound for a linked environment checks here before it goes: the
  * caller, not the thread or project it names, which live there and are
@@ -66,6 +70,7 @@ let declare: <P, A, E, R>(
  */
 type RemoteCheck<P> = (
   params: P,
+  resolveLimits: ResolveRemoteLimits,
 ) => Effect.Effect<unknown, OrchestratorMcpFailure, Effect.Services<typeof writingCaller>>;
 let remoteCheckOf: <Handler>(declaration: Declaration<Handler>) => RemoteCheck<never> | undefined;
 
@@ -233,6 +238,14 @@ export const writesWithCapability = <P, A, E, R>(handle: (params: P) => Effect.E
 export const writesThreads = <P, A, E, R>(
   threads: (params: P) => ReadonlyArray<ThreadId | undefined>,
   handle: (params: P) => Effect.Effect<A, E, R>,
+  options?: {
+    /**
+     * Skip the runtime-mode check while still enforcing write access, live caller,
+     * link fencing, and interaction mode (`plan` still cannot change `default` threads).
+     * Reserved for display-only metadata actions that cannot execute code or steer runs.
+     */
+    readonly skipRuntimeModeCheck?: boolean;
+  },
 ) =>
   declare(
     (params: P) =>
@@ -244,14 +257,22 @@ export const writesThreads = <P, A, E, R>(
             .getThreadShell(threadId)
             .pipe(Effect.mapError(unavailable));
           if (target !== null && target.deletedAt === null) {
-            yield* assertTargetWithinLimits(caller.limits, target, caller.scope.client);
+            if (options?.skipRuntimeModeCheck === true) {
+              yield* resolveInteractionMode(caller.limits.interactionMode, target.interactionMode);
+            } else {
+              yield* assertTargetWithinLimits(caller.limits, target, caller.scope.client);
+            }
             yield* assertSameLink(caller, target);
           }
         }
         // Modes can rise after this check; the orchestrator rechecks under lock and records refusal before handlers wrap errors.
         const refused = yield* Ref.make<DispatchModeRefusal | undefined>(undefined);
+        const dispatchLimit =
+          options?.skipRuntimeModeCheck === true
+            ? { runtimeMode: undefined, interactionMode: caller.limits.interactionMode, refused }
+            : { ...caller.limits, refused };
         return yield* handle(params).pipe(
-          Effect.provideService(DispatchModeLimit, { ...caller.limits, refused }),
+          Effect.provideService(DispatchModeLimit, dispatchLimit),
           Effect.catch((error) =>
             Effect.flatMap(Ref.get(refused), (refusal) =>
               Effect.fail<E | OrchestratorMcpFailure>(
@@ -293,12 +314,16 @@ export const startsThreads = <P, A, E, R>(
   handle: (params: P, modes: StartedModes) => Effect.Effect<A, E, R>,
   linked: "stamped" | { readonly refused: string },
 ) => {
-  const started = Effect.fn("McpToolAccess.started")(function* (caller: Caller, params: P) {
+  const started = Effect.fn("McpToolAccess.started")(function* (
+    caller: Caller,
+    params: P,
+    limits: CallerLimits = caller.limits,
+  ) {
     const requested = modes(params);
     return {
-      runtimeMode: yield* resolveRuntimeMode(caller.limits.runtimeMode, requested.runtimeMode),
+      runtimeMode: yield* resolveRuntimeMode(limits.runtimeMode, requested.runtimeMode),
       interactionMode: yield* resolveInteractionMode(
-        caller.limits.interactionMode,
+        limits.interactionMode,
         requested.interactionMode,
       ),
       linkOrigin: callerLinkOrigin(caller),
@@ -311,7 +336,12 @@ export const startsThreads = <P, A, E, R>(
         if (linked !== "stamped") yield* assertNotLinked(caller, linked.refused);
         return yield* handle(params, yield* started(caller, params));
       }),
-    (params: P) => Effect.flatMap(writingCaller, (caller) => started(caller, params)),
+    (params: P, resolveLimits) =>
+      Effect.gen(function* () {
+        const caller = yield* writingCaller;
+        const limits = yield* resolveLimits(caller);
+        return yield* started(caller, params, limits);
+      }),
   );
 };
 
@@ -327,8 +357,8 @@ export const either = <P, A, E, R, A2, E2, R2>(
   return declare(
     (params: P): Effect.Effect<A | A2, E | E2, R | R2> =>
       useFirst(params) ? checkedHandler(first)(params) : checkedHandler(second)(params),
-    (params) =>
-      remotes[useFirst(params) ? 0 : 1]?.(params) ??
+    (params, resolveLimits) =>
+      remotes[useFirst(params) ? 0 : 1]?.(params, resolveLimits) ??
       Effect.fail(
         new OrchestratorMcpFailure({
           code: "invalid_request",
@@ -383,10 +413,12 @@ export const writesEnvironment = <P, A, E, R>(
   return declare(
     (params: P) => check.pipe(Effect.flatMap(() => handle(params, check))),
     // Linked work never reaches a link at all; that is checked as the call goes.
-    () =>
-      orchestratingCaller.pipe(
-        Effect.tap((caller) => assertFullAccess(caller, fullAccessRequired)),
-      ),
+    (_params, resolveLimits) =>
+      Effect.gen(function* () {
+        const caller = yield* orchestratingCaller;
+        const limits = yield* resolveLimits(caller);
+        yield* assertFullAccess({ ...caller, limits }, fullAccessRequired);
+      }),
   );
 };
 
@@ -490,7 +522,14 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
         const target = PeerForwarding.remoteTarget(scope, environmentId);
         if (target === undefined) return yield* here(params);
         if (scope.linkedEnvironments === false) return yield* PeerForwarding.linkedEnvironmentsOff;
-        yield* (remote as RemoteCheck<typeof params>)(params);
+        const resolveTargetLimits: ResolveRemoteLimits = (caller) => {
+          const origin = callerLinkOrigin(caller);
+          if ((origin !== undefined && linkOriginIsFenced(origin)) || Option.isNone(forwarding)) {
+            return Effect.succeed(caller.limits);
+          }
+          return forwarding.value.resolveLimits(caller.scope, target, caller.limits);
+        };
+        yield* (remote as RemoteCheck<typeof params>)(params, resolveTargetLimits);
         if (Option.isNone(forwarding)) return yield* linksUnavailable;
         const result = yield* forwarding.value.call(scope, tool, target, {
           ...params,
