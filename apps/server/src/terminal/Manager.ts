@@ -297,6 +297,7 @@ interface TerminalSessionState {
   updatedAt: string;
   eventSequence: number;
   inputCount: number;
+  hasSubmittedInput: boolean;
   cols: number;
   rows: number;
   process: PtyAdapter.PtyProcess | null;
@@ -416,6 +417,7 @@ function summary(session: TerminalSessionState): TerminalSummary {
     exitCode: session.exitCode,
     exitSignal: session.exitSignal,
     hasRunningSubprocess: session.hasRunningSubprocess,
+    hasSubmittedInput: session.hasSubmittedInput,
     label: terminalWireLabel(session),
     updatedAt: session.updatedAt,
   };
@@ -2841,10 +2843,11 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     if (Option.isNone(existing)) {
       yield* flushPersist(input.threadId, terminalId);
       const inherited = yield* readHistory(input.threadId, terminalId);
+      const inheritedHistory = inherited.value();
       const history = new BoundedTerminalHistory(
         historyLineLimit,
         neutralizeInheritedHistory(
-          inherited.value(),
+          inheritedHistory,
           historyLineLimit,
           Math.min(historyByteLimit, DEFAULT_MAX_TERMINAL_BUFFER_BYTES),
         ),
@@ -2869,6 +2872,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         updatedAt: yield* nowIso,
         eventSequence: 0,
         inputCount: 0,
+        // Restored history may hold earlier commands, so only a brand-new session starts unused.
+        hasSubmittedInput: inheritedHistory.length > 0,
         cols,
         rows,
         process: null,
@@ -3343,6 +3348,19 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           cause,
         }),
     });
+    // Terminal query replies arrive as input too, but never carry a line break.
+    if (!session.hasSubmittedInput && /[\r\n]/.test(input.data)) {
+      session.hasSubmittedInput = true;
+      const eventStamp = advanceEventSequence(session);
+      yield* publishEvent({
+        type: "activity",
+        threadId: session.threadId,
+        terminalId,
+        sequence: eventStamp.sequence,
+        hasRunningSubprocess: session.hasRunningSubprocess,
+        label: terminalWireLabel(session),
+      });
+    }
   });
 
   const resizeLocked = Effect.fn("terminal.resize")(function* (

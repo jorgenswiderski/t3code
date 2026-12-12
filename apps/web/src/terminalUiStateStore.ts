@@ -409,6 +409,42 @@ function newThreadTerminal(
   return upsertTerminalIntoGroups(state, terminalId, "new", "horizontal", environmentId);
 }
 
+/** Puts terminalId in replacedTerminalId's slot, keeping its group and split position. */
+function replaceThreadTerminal(
+  state: ThreadTerminalUiState,
+  replacedTerminalId: string,
+  terminalId: string,
+  environmentId: EnvironmentId | null = null,
+): ThreadTerminalUiState {
+  const normalized = normalizeThreadTerminalUiState(state);
+  if (
+    !isValidTerminalId(terminalId) ||
+    !normalized.terminalIds.includes(replacedTerminalId) ||
+    normalized.terminalIds.includes(terminalId)
+  ) {
+    return newThreadTerminal(normalized, terminalId, environmentId);
+  }
+  const swap = (id: string) => (id === replacedTerminalId ? terminalId : id);
+  const { [replacedTerminalId]: _replaced, ...otherEnvironmentIds } =
+    normalized.terminalEnvironmentIdById;
+  return normalizeThreadTerminalUiState({
+    ...normalized,
+    terminalOpen: true,
+    terminalIds: normalized.terminalIds.map(swap),
+    activeTerminalId: terminalId,
+    terminalGroups: normalized.terminalGroups.map((group) => ({
+      ...group,
+      terminalIds: group.terminalIds.map(swap),
+    })),
+    activeTerminalGroupId:
+      normalized.terminalGroups.find((group) => group.terminalIds.includes(replacedTerminalId))
+        ?.id ?? normalized.activeTerminalGroupId,
+    terminalEnvironmentIdById: environmentId
+      ? { ...otherEnvironmentIds, [terminalId]: environmentId }
+      : otherEnvironmentIds,
+  });
+}
+
 function setThreadActiveTerminal(
   state: ThreadTerminalUiState,
   terminalId: string,
@@ -629,6 +665,12 @@ interface TerminalUiStateStoreState {
     terminalId: string,
     environmentId?: EnvironmentId,
   ) => void;
+  replaceTerminal: (
+    threadRef: ScopedThreadRef,
+    replacedTerminalId: string,
+    terminalId: string,
+    environmentId?: EnvironmentId,
+  ) => void;
   ensureTerminal: (
     threadRef: ScopedThreadRef,
     terminalId: string,
@@ -651,7 +693,9 @@ export const useTerminalUiStateStore = create<TerminalUiStateStoreState>()(
           state: ThreadTerminalUiState,
           suppressedTerminalIds: readonly string[],
         ) => ThreadTerminalUiState,
-        suppression?: { terminalId: string; suppressed: boolean },
+        suppression?:
+          | { terminalId: string; suppressed: boolean }
+          | ReadonlyArray<{ terminalId: string; suppressed: boolean }>,
       ) => {
         set((state) => {
           const threadKey = terminalThreadKey(threadRef);
@@ -661,14 +705,12 @@ export const useTerminalUiStateStore = create<TerminalUiStateStoreState>()(
             threadRef,
             (terminalState) => updater(terminalState, suppressedTerminalIds),
           );
-          const nextSuppressedTerminalIdsByThreadKey = suppression
-            ? updateSuppressedTerminalId(
-                state.suppressedTerminalIdsByThreadKey,
-                threadRef,
-                suppression.terminalId,
-                suppression.suppressed,
-              )
-            : state.suppressedTerminalIdsByThreadKey;
+          const suppressions = suppression === undefined ? [] : [suppression].flat();
+          const nextSuppressedTerminalIdsByThreadKey = suppressions.reduce(
+            (suppressed, entry) =>
+              updateSuppressedTerminalId(suppressed, threadRef, entry.terminalId, entry.suppressed),
+            state.suppressedTerminalIdsByThreadKey,
+          );
           if (
             nextTerminalUiStateByThreadKey === state.terminalUiStateByThreadKey &&
             nextSuppressedTerminalIdsByThreadKey === state.suppressedTerminalIdsByThreadKey
@@ -734,6 +776,21 @@ export const useTerminalUiStateStore = create<TerminalUiStateStoreState>()(
                 nonThreadEnvironmentId(threadRef, environmentId),
               ),
             { terminalId, suppressed: false },
+          ),
+        replaceTerminal: (threadRef, replacedTerminalId, terminalId, environmentId) =>
+          updateTerminal(
+            threadRef,
+            (state) =>
+              replaceThreadTerminal(
+                state,
+                replacedTerminalId,
+                terminalId,
+                nonThreadEnvironmentId(threadRef, environmentId),
+              ),
+            [
+              { terminalId: replacedTerminalId, suppressed: true },
+              { terminalId, suppressed: false },
+            ],
           ),
         ensureTerminal: (threadRef, terminalId, options) =>
           updateTerminal(
