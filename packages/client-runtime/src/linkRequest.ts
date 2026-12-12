@@ -6,6 +6,7 @@ import {
   type OrchestrationV2TurnItem,
   type PeerLinkRequestAnswerInput,
   type PeerLinkName,
+  type PeerLinkRuntimeModePolicy,
   type PeerLinkSummary,
   resolveEnvironmentMachineKind,
   type ServerConfig,
@@ -494,6 +495,7 @@ export function linkRequestAnswerInput(
           | Pick<LinkableMachine, "environmentId" | "label" | "urls">
           | { readonly url: string };
         readonly access: AuthMcpClientAccess;
+        readonly runtimeModePolicy?: PeerLinkRuntimeModePolicy;
         readonly pairingCode: string;
       }
     | { readonly type: "use-existing"; readonly environmentId: EnvironmentId }
@@ -504,10 +506,21 @@ export function linkRequestAnswerInput(
   const pairingCode = answer.pairingCode.trim();
   if (pairingCode.length === 0) return null;
   const { target } = answer;
+  const runtimeModePolicy =
+    answer.runtimeModePolicy === undefined ? {} : { runtimeModePolicy: answer.runtimeModePolicy };
   if ("url" in target) {
     const url = target.url.trim();
     if (url.length === 0) return null;
-    return { ...base, answer: { type: "link", urls: [url], access: answer.access, pairingCode } };
+    return {
+      ...base,
+      answer: {
+        type: "link",
+        urls: [url],
+        access: answer.access,
+        ...runtimeModePolicy,
+        pairingCode,
+      },
+    };
   }
   const [first, ...rest] = target.urls;
   if (first === undefined) return null;
@@ -519,6 +532,7 @@ export function linkRequestAnswerInput(
       label: target.label,
       urls: [first, ...rest],
       access: answer.access,
+      ...runtimeModePolicy,
       pairingCode,
     },
   };

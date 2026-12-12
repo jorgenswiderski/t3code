@@ -114,25 +114,28 @@ const make = Effect.gen(function* () {
         return { key: target.key, wasLinked: unlinked };
       }),
     ),
-    set_thread_priority: writesThread((input) =>
-      Effect.gen(function* () {
-        const threadId = yield* requireThread(TicketPriorityFailedError, input.threadId);
-        const scale = yield* jira.priorityScale;
-        const scaleNames = scale.map((entry) => entry.name);
-        const match = input.priority === null ? null : findPriorityInScale(scale, input.priority);
-        if (input.priority !== null && match === null) {
-          return yield* new TicketPriorityUnknownError({
-            priority: input.priority,
-            scale: scaleNames,
-          });
-        }
-        const source = input.userRequested === true ? ("user" as const) : ("agent" as const);
-        const priority = match ? { id: match.ref.id, name: match.ref.name } : null;
-        const { changed } = yield* tickets
-          .setThreadPriority({ threadId, source, priority })
-          .pipe(serviceFailure(TicketPriorityFailedError));
-        return { source, priority, changed, scale: scaleNames };
-      }),
+    set_thread_priority: McpToolAccess.writesThreads(
+      (input) => [input.threadId],
+      (input) =>
+        Effect.gen(function* () {
+          const threadId = yield* requireThread(TicketPriorityFailedError, input.threadId);
+          const scale = yield* jira.priorityScale;
+          const scaleNames = scale.map((entry) => entry.name);
+          const match = input.priority === null ? null : findPriorityInScale(scale, input.priority);
+          if (input.priority !== null && match === null) {
+            return yield* new TicketPriorityUnknownError({
+              priority: input.priority,
+              scale: scaleNames,
+            });
+          }
+          const source = input.userRequested === true ? ("user" as const) : ("agent" as const);
+          const priority = match ? { id: match.ref.id, name: match.ref.name } : null;
+          const { changed } = yield* tickets
+            .setThreadPriority({ threadId, source, priority })
+            .pipe(serviceFailure(TicketPriorityFailedError));
+          return { source, priority, changed, scale: scaleNames };
+        }),
+      { skipRuntimeModeCheck: true },
     ),
   } satisfies McpToolAccess.Handlers<typeof TicketsToolkit.tools>;
 });

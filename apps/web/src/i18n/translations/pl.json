@@ -19548,7 +19548,10 @@
     ". Wersja alfa, która może się zmienić lub zepsuć. T3 Code nigdy nie instaluje Simlock."
   ],
   "3836976622328d61": "Co agenci tutaj mogą robić tam",
+  "35ffa2607febc67f": "Lokalne wątki tutaj mogą korzystać tam z pełnego zatwierdzonego dostępu tego powiązania, nawet gdy działają tutaj w węższym trybie. Tryb planu nadal zawęża uprawnienia. Poniżej pełnego dostępu mogą zmieniać tylko wątki uruchomione przez to powiązanie, a nie własne wątki, projekty ani ustawienia tej maszyny.",
   "b20c269e7ad96f42": "Agent nigdy nie uzyska tam więcej dostępu niż wynika z jego trybu tutaj. Poniżej pełnego dostępu może zmieniać tylko wątki rozpoczęte przez to powiązanie, a nie własne wątki, projekty ani ustawienia tamtego komputera.",
+  "7fcd104f1abe9ca3": "Używaj dostępu powiązania dla węższych wątków lokalnych",
+  "36533472500d85b8": "Włącz tylko dla odizolowanych celów (np. maszyny wirtualnej typu sandbox), aby węższe wątki lokalne mogły tam działać w ramach dostępu tego powiązania.",
   "3aea27773d2ebc38": "Inny adres…",
   "9cab5bd6475291cf": "Sprawdź ten adres",
   "03ce9bea5f88ddbd": "Ta aplikacja nie może potwierdzić, że to jeden z Twoich komputerów. Wklejany kod parowania jest tam wysyłany.",
@@ -19645,6 +19648,8 @@
   "6ae265d3fb660da8": "Nie udało się wczytać powiązanych środowisk",
   "0b6c86f601844b68": "Brak powiązanych środowisk",
   "d50466100b38d76a": "Powiąż inny komputer z uruchomionym T3 Code, np. VPS, aby agenci tutaj mogli tam uruchamiać wątki i sterować nimi.",
+  "cce91c97db20ac37": "Nie udało się zaktualizować powiązania",
+  "5d6e9dbc00d63f08": [["access"], " · Używa dostępu powiązania · ", ["status"]],
   "193ef0f7d070bed2": [["via"], " nie udało się pobrać kodu parowania z ", ["target"]],
   "bd3cdefd7c725f7f": "Zamiast tego podaj jego adres i kod parowania z niego.",
   "0e731b3862330fb5": "Nie udało się powiązać środowiska",
@@ -19681,6 +19686,8 @@
     "'s, aby tam też zakończyć sesję."
   ],
   "135dc50eb50cd920": "Nie udało się zapomnieć powiązania",
+  "a322313fb66c9f8f": "Używaj dostępu powiązania",
+  "099004f91839ba7d": "Pozwól węższym wątkom lokalnym tutaj działać na tym celu w ramach zatwierdzonego dostępu tego powiązania (używaj tylko dla celów odizolowanych/sandbox).",
   "130e51beb6cf5aad": "Powiąż środowisko",
   "122c3e355699e69d": "Agenci tutaj będą wtedy mogli uruchamiać wątki tam, wysyłać wiadomości i czekać na nie. Pojawi się w sekcji Autoryzowani klienci w Udostępnianiu i dostępie tamtego środowiska, gdzie można to unieważnić.",
   "dc9a0b68d101e904": "Już powiązane. Ponowne powiązanie odnawia go z wybranym dostępem.",

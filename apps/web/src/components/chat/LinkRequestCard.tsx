@@ -25,6 +25,7 @@ import {
   type AuthMcpClientAccess,
   type EnvironmentId,
   type OrchestrationV2ProjectedTurnItem,
+  type PeerLinkRuntimeModePolicy,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
@@ -202,6 +203,8 @@ function LinkRequestDialog(props: {
   const [choice, setChoice] = useState<string | null>(null);
   const [address, setAddress] = useState(item.url ?? "");
   const [access, setAccess] = useState<AuthMcpClientAccess>(() => linkRequestDefaultAccess(item));
+  const [runtimeModePolicy, setRuntimeModePolicy] =
+    useState<PeerLinkRuntimeModePolicy>("narrow-to-caller");
   // Kept with the target it was pasted for, so it never goes to another machine or address.
   const [pasted, setPasted] = useState({ key: "", code: "" });
   // The target the user chose to paste a code for while this app could not create one.
@@ -274,6 +277,7 @@ function LinkRequestDialog(props: {
     setChoice(null);
     setAddress(item.url ?? "");
     setAccess(linkRequestDefaultAccess(item));
+    setRuntimeModePolicy("narrow-to-caller");
     setPasted({ key: "", code: "" });
     setManualFor(null);
     setMintFailed(new Set());
@@ -310,6 +314,7 @@ function LinkRequestDialog(props: {
       type: "link",
       target: target.kind === "machine" && target.urls.length > 0 ? target : { url: address },
       access,
+      runtimeModePolicy: access === "read-only" ? "narrow-to-caller" : runtimeModePolicy,
       pairingCode: code,
     });
   };
@@ -484,7 +489,13 @@ function LinkRequestDialog(props: {
                         </span>
                       </label>
                     )}
-                    <LinkAccessPicker value={access} onChange={setAccess} disabled={busy} />
+                    <LinkAccessPicker
+                      value={access}
+                      onChange={setAccess}
+                      runtimeModePolicy={runtimeModePolicy}
+                      onRuntimeModePolicyChange={setRuntimeModePolicy}
+                      disabled={busy}
+                    />
                   </>
                 )}
               </>

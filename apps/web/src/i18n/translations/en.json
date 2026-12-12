@@ -17923,7 +17923,10 @@
     ". An alpha that may change or break. T3 Code never installs Simlock."
   ],
   "3836976622328d61": "What agents here may do there",
+  "35ffa2607febc67f": "Local threads here can use this link's full approved access there, even when running in a narrower mode here. Plan mode still narrows. Below full access, it can change only threads this link started, not that machine's own threads, projects or settings.",
   "b20c269e7ad96f42": "An agent never gets more access there than its own mode here. Below full access, it can change only threads this link started, not that machine's own threads, projects or settings.",
+  "7fcd104f1abe9ca3": "Use link access for narrower local threads",
+  "36533472500d85b8": "Turn on only for contained targets (like a sandbox VM) so narrower local threads can act up to this link's access there.",
   "3aea27773d2ebc38": "Another address…",
   "9cab5bd6475291cf": "Check this address",
   "03ce9bea5f88ddbd": "This app cannot confirm it is one of your machines. The pairing code you paste is sent there.",
@@ -18010,6 +18013,8 @@
   "6ae265d3fb660da8": "Could not load linked environments",
   "0b6c86f601844b68": "No linked environments",
   "d50466100b38d76a": "Link another machine running T3 Code, such as a VPS, so agents here can launch and drive threads there.",
+  "cce91c97db20ac37": "Could not update the link",
+  "5d6e9dbc00d63f08": [["access"], " · Uses link access · ", ["status"]],
   "193ef0f7d070bed2": [["via"], " could not get a pairing code from ", ["target"]],
   "bd3cdefd7c725f7f": "Enter its address and a pairing code from it instead.",
   "0e731b3862330fb5": "Could not link the environment",
@@ -18040,6 +18045,8 @@
     "'s Sharing & access to end the session there too."
   ],
   "135dc50eb50cd920": "Could not forget the link",
+  "a322313fb66c9f8f": "Use link access",
+  "099004f91839ba7d": "Let narrower local threads here act up to this link's approved access on this target (use only for contained/sandbox targets).",
   "130e51beb6cf5aad": "Link an environment",
   "122c3e355699e69d": "Agents here can then launch, message and wait on threads there. It appears under Authorized clients in that environment's Sharing & access, where it can be revoked.",
   "dc9a0b68d101e904": "Already linked. Linking again renews it with the access you pick.",

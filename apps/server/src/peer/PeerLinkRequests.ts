@@ -331,6 +331,9 @@ const make = Effect.gen(function* () {
             ...(alternateUrls.length === 0 ? {} : { alternateUrls }),
             pairingCode: answer.pairingCode,
             access: answer.access,
+            ...(answer.runtimeModePolicy === undefined
+              ? {}
+              : { runtimeModePolicy: answer.runtimeModePolicy }),
             ...(answer.environmentId === undefined
               ? {}
               : { expectedEnvironmentId: answer.environmentId }),

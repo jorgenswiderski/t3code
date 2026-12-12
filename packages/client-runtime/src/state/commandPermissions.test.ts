@@ -325,12 +325,14 @@ it.effect(
         label: "Box",
         urls: ["https://box.example.test"],
         access: "auto",
+        runtimeModePolicy: "narrow-to-caller",
         linkedAt: DateTime.makeUnsafe("2026-10-01T12:00:00Z"),
         expiresAt: DateTime.makeUnsafe("2026-10-31T12:00:00Z"),
         lastReachedAt: null,
         lastError: null,
         status: "reachable",
       };
+      const updatedPeer: PeerLinkSummary = { ...peer, runtimeModePolicy: "link-access" };
       let links: ReadonlyArray<PeerLinkSummary> = [];
       const client = {
         [WS_METHODS.peerLinksList]: () => Effect.sync(() => ({ links })),
@@ -338,6 +340,12 @@ it.effect(
           Effect.sync(() => {
             links = [peer];
             return peer;
+          }),
+        ),
+        [WS_METHODS.peerLinksUpdate]: vi.fn(() =>
+          Effect.sync(() => {
+            links = [updatedPeer];
+            return updatedPeer;
           }),
         ),
         [WS_METHODS.peerLinksUnlink]: vi.fn(() =>
@@ -396,8 +404,15 @@ it.effect(
       setAccess(false);
       expect(yield* readLinks).toEqual({ links: [] });
       const linkInput = { url: peer.urls[0]!, pairingCode: "test-code", access: peer.access };
+      const updateInput = {
+        environmentId: peer.environmentId,
+        runtimeModePolicy: "link-access" as const,
+      };
       const link = Effect.exit(
         peerLinks.link.run(registry, { environmentId: env, input: linkInput }),
+      );
+      const update = Effect.exit(
+        peerLinks.update.run(registry, { environmentId: env, input: updateInput }),
       );
       const unlink = Effect.exit(
         peerLinks.unlink.run(registry, {
@@ -422,6 +437,23 @@ it.effect(
       expect(yield* readLinks).toEqual({ links: [peer] });
 
       setAccess(false);
+      expect(registry.get(peerLinks.update.permissionAtom(env))).toBe(false);
+      const deniedUpdate = yield* update;
+      expect(deniedUpdate._tag).toBe("Failure");
+      if (deniedUpdate._tag === "Failure") {
+        expect(Cause.squash(deniedUpdate.cause)).toMatchObject({
+          _tag: "EnvironmentAuthorizationError",
+          requiredPermission: AuthAccessWriteScope,
+        });
+      }
+      expect(client[WS_METHODS.peerLinksUpdate]).not.toHaveBeenCalled();
+      setAccess(true);
+      expect(registry.get(peerLinks.update.permissionAtom(env))).toBe(true);
+      expect((yield* update)._tag).toBe("Success");
+      expect(client[WS_METHODS.peerLinksUpdate]).toHaveBeenCalledExactlyOnceWith(updateInput);
+      expect(yield* readLinks).toEqual({ links: [updatedPeer] });
+
+      setAccess(false);
       expect(registry.get(peerLinks.unlink.permissionAtom(env))).toBe(false);
       const deniedUnlink = yield* unlink;
       expect(deniedUnlink._tag).toBe("Failure");
@@ -432,7 +464,7 @@ it.effect(
         });
       }
       expect(client[WS_METHODS.peerLinksUnlink]).not.toHaveBeenCalled();
-      expect(yield* readLinks).toEqual({ links: [peer] });
+      expect(yield* readLinks).toEqual({ links: [updatedPeer] });
       setAccess(true);
       expect(registry.get(peerLinks.unlink.permissionAtom(env))).toBe(true);
       expect((yield* unlink)._tag).toBe("Success");

@@ -1,5 +1,9 @@
 import { NodeHttpServer } from "@effect/platform-node";
-import { type ExecutionEnvironmentDescriptor, OrchestratorMcpFailure } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  type ExecutionEnvironmentDescriptor,
+  OrchestratorMcpFailure,
+} from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -636,4 +640,86 @@ it.effect(
         ).toMatchObject({ urls: [b.url] });
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("stores, updates, and resets runtimeModePolicy on a link", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* serveB(box);
+      const a = yield* makeA(laptop);
+
+      // Default policy is narrow-to-caller.
+      const first = yield* a.links.link({
+        url: b.url,
+        pairingCode: (yield* b.auth.issuePairingCredential()).credential,
+        access: "full-access",
+      });
+      expect(first.runtimeModePolicy).toBe("narrow-to-caller");
+      expect(
+        Option.map(yield* a.links.get(box.environmentId), (link) => link.runtimeModePolicy),
+      ).toEqual(Option.some("narrow-to-caller"));
+
+      // Updating toggles the policy in place and persists across reads.
+      const optedIn = yield* a.links.update({
+        environmentId: box.environmentId,
+        runtimeModePolicy: "link-access",
+      });
+      expect(optedIn.runtimeModePolicy).toBe("link-access");
+      expect((yield* a.links.list).map((link) => link.runtimeModePolicy)).toEqual(["link-access"]);
+
+      const reverted = yield* a.links.update({
+        environmentId: box.environmentId,
+        runtimeModePolicy: "narrow-to-caller",
+      });
+      expect(reverted.runtimeModePolicy).toBe("narrow-to-caller");
+
+      // Updating an unknown environment fails with unknown_link.
+      const missing = yield* a.links
+        .update({
+          environmentId: EnvironmentId.make("environment-missing"),
+          runtimeModePolicy: "link-access",
+        })
+        .pipe(Effect.flip);
+      expect(missing.reason).toBe("unknown_link");
+
+      // Linking directly with link-access stores it; re-linking without it resets to narrow-to-caller.
+      const direct = yield* a.links.link({
+        url: b.url,
+        pairingCode: (yield* b.auth.issuePairingCredential()).credential,
+        access: "full-access",
+        runtimeModePolicy: "link-access",
+      });
+      expect(direct.runtimeModePolicy).toBe("link-access");
+      const relinked = yield* a.links.link({
+        url: b.url,
+        pairingCode: (yield* b.auth.issuePairingCredential()).credential,
+        access: "full-access",
+      });
+      expect(relinked.runtimeModePolicy).toBe("narrow-to-caller");
+
+      // Read-only links reject runtimeModePolicy "link-access" on create and update.
+      const invalidCreate = yield* a.links
+        .link({
+          url: b.url,
+          pairingCode: (yield* b.auth.issuePairingCredential()).credential,
+          access: "read-only",
+          runtimeModePolicy: "link-access",
+        })
+        .pipe(Effect.flip);
+      expect(invalidCreate.reason).toBe("invalid_policy");
+
+      yield* a.links.link({
+        url: b.url,
+        pairingCode: (yield* b.auth.issuePairingCredential()).credential,
+        access: "read-only",
+      });
+      const invalidUpdate = yield* a.links
+        .update({
+          environmentId: box.environmentId,
+          runtimeModePolicy: "link-access",
+        })
+        .pipe(Effect.flip);
+      expect(invalidUpdate.reason).toBe("invalid_policy");
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

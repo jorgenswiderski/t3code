@@ -1059,3 +1059,33 @@ it.live("a link ends older cards that asked for the same machine by hint, id or 
     }),
   ),
 );
+
+it.live("answering a link request with runtimeModePolicy persists it on the link", () =>
+  withBoth((a, b) =>
+    Effect.gen(function* () {
+      yield* seedThread(a);
+      yield* a.call({ url: b.url });
+      const card = yield* pendingCard(a);
+      const pairing = yield* b.auth.issuePairingCredential();
+      yield* a.requests.answer({
+        threadId,
+        turnItemId: card.id,
+        answer: {
+          type: "link",
+          urls: [b.url],
+          access: "full-access",
+          runtimeModePolicy: "link-access",
+          pairingCode: pairing.credential,
+        },
+      });
+      expect(Option.getOrUndefined(yield* a.links.get(box.environmentId))).toMatchObject({
+        access: "full-access",
+        runtimeModePolicy: "link-access",
+      });
+      expect(yield* cardOf(a)).toMatchObject({
+        linkStatus: "linked",
+        linkedAccess: "full-access",
+      });
+    }),
+  ),
+);

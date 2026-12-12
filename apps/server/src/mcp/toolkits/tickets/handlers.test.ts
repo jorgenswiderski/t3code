@@ -412,5 +412,82 @@ describe("ticket toolkit handlers", () => {
         });
       }),
     );
+
+    it.effect(
+      "allows a narrower runtime-mode caller to set priority on a full-access thread while gating link/unlink and plan mode",
+      () =>
+        Effect.gen(function* () {
+          const harness = yield* makeHarness();
+          const autoClient: McpInvocationContext.McpInvocationScope = {
+            ...invocation,
+            thread: undefined,
+            client: {
+              sessionId: "client-auto",
+              label: "Auto client",
+              access: "auto",
+            },
+          };
+          const planClient: McpInvocationContext.McpInvocationScope = {
+            ...autoClient,
+            client: {
+              ...autoClient.client!,
+              narrowedTo: { runtimeMode: "auto", interactionMode: "plan" },
+            },
+          };
+          const readOnlyClient: McpInvocationContext.McpInvocationScope = {
+            ...invocation,
+            thread: undefined,
+            client: {
+              sessionId: "client-ro",
+              label: "Read-only client",
+              access: "read-only",
+            },
+          };
+
+          // set_thread_priority skips runtime-mode check: auto client can prioritize a full-access thread.
+          const prioritized = yield* harness.call(
+            "set_thread_priority",
+            { threadId: OTHER_THREAD_ID, priority: "High" },
+            autoClient,
+          );
+          expect(prioritized).toMatchObject({ priority: { name: "High" } });
+
+          // link_ticket and unlink_ticket remain gated by runtime mode.
+          const linkRefused = yield* harness
+            .call("link_ticket", { threadId: OTHER_THREAD_ID, ticket: "ACME-1" }, autoClient)
+            .pipe(Effect.flip);
+          expect(linkRefused).toMatchObject({
+            _tag: "OrchestratorMcpFailure",
+            code: "runtime_mode_escalation_denied",
+          });
+          const unlinkRefused = yield* harness
+            .call("unlink_ticket", { threadId: OTHER_THREAD_ID, ticket: "ACME-1" }, autoClient)
+            .pipe(Effect.flip);
+          expect(unlinkRefused).toMatchObject({
+            _tag: "OrchestratorMcpFailure",
+            code: "runtime_mode_escalation_denied",
+          });
+
+          // Plan mode and read-only clients are still refused on set_thread_priority.
+          const planRefused = yield* harness
+            .call("set_thread_priority", { threadId: OTHER_THREAD_ID, priority: "Low" }, planClient)
+            .pipe(Effect.flip);
+          expect(planRefused).toMatchObject({
+            _tag: "OrchestratorMcpFailure",
+            code: "interaction_mode_escalation_denied",
+          });
+          const readOnlyRefused = yield* harness
+            .call(
+              "set_thread_priority",
+              { threadId: OTHER_THREAD_ID, priority: "Low" },
+              readOnlyClient,
+            )
+            .pipe(Effect.flip);
+          expect(readOnlyRefused).toMatchObject({
+            _tag: "OrchestratorMcpFailure",
+            code: "capability_denied",
+          });
+        }),
+    );
   });
 });

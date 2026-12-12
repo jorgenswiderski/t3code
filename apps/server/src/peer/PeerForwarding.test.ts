@@ -53,6 +53,7 @@ const laptop = descriptorOf("environment-laptop", "Laptop");
 const box = descriptorOf("environment-box", "Box");
 const boxProject = ProjectId.make("project:box");
 const boxThread = ThreadId.make("thread:box-auto");
+const boxFullThread = ThreadId.make("thread:box-full");
 const boxRun = RunId.make("run:box-auto");
 
 /** What B's thread service was asked to do. */
@@ -81,14 +82,18 @@ const usersThread = ThreadId.make("thread:box-users-own");
 
 /**
  * B's threads: one `auto` thread in `boxProject` that the laptop's link
- * started, whose run finishes on the third wait, and the box user's own.
- * Every send and wait is recorded.
+ * started, whose run finishes on the third wait, a `full-access` thread on
+ * Box, and the box user's own. Every send and wait is recorded.
  */
 const boxThreads = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) => {
   const base = { ...liveThreadShell(boxThread, { runtimeMode: "auto" }), projectId: boxProject };
   const linked = Ref.get(linkSession).pipe(
     Effect.map((sessionId) => ({ ...base, linkOrigin: { sessionId, label: "T3 Code · Laptop" } })),
   );
+  const full = {
+    ...liveThreadShell(boxFullThread, { runtimeMode: "full-access" }),
+    projectId: boxProject,
+  };
   const users = { ...liveThreadShell(usersThread, { runtimeMode: "auto" }), projectId: boxProject };
   const run = (status: OrchestrationV2Run["status"]) =>
     ({
@@ -101,7 +106,9 @@ const boxThreads = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) => {
       completedAt: null,
     }) as unknown as OrchestrationV2Run;
   const shellOf = (threadId: ThreadId): Effect.Effect<OrchestrationV2ThreadShell | null> =>
-    threadId === boxThread ? linked : Effect.succeed(threadId === usersThread ? users : null);
+    threadId === boxThread
+      ? linked
+      : Effect.succeed(threadId === boxFullThread ? full : threadId === usersThread ? users : null);
   const projectionOf = (threadId: ThreadId) =>
     shellOf(threadId).pipe(
       Effect.map(
@@ -119,6 +126,7 @@ const boxThreads = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) => {
         Effect.as({ items: [], totalItems: 0, hasMore: false, hasEarlier: false }),
       ),
     listProjectThreads: () => linked.pipe(Effect.map((shell) => [shell] as never)),
+    listActiveShellIndex: () => Effect.succeed([]),
     getShellSnapshot: () => linked.pipe(Effect.map((shell) => ({ threads: [shell] }) as never)),
     sendToThread: (input) =>
       Ref.update(seen, (current) => ({ ...current, sends: [...current.sends, input] })).pipe(
@@ -336,12 +344,23 @@ const makeLaptop = Effect.gen(function* () {
                   // Work another environment's link started on this laptop.
                   linkOrigin: { sessionId: "session:desk", label: "T3 Code · Desk" },
                 }
-              : liveThreadShell(
-                  threadId,
-                  threadId === ThreadId.make("thread:laptop-plan")
-                    ? { runtimeMode: "full-access", interactionMode: "plan" }
-                    : { runtimeMode: "full-access" },
-                ),
+              : threadId === ThreadId.make("thread:laptop-from-desk-auto")
+                ? {
+                    ...liveThreadShell(threadId, { runtimeMode: "auto" }),
+                    linkOrigin: {
+                      sessionId: "session:desk",
+                      label: "T3 Code · Desk",
+                      access: "auto",
+                    },
+                  }
+                : liveThreadShell(
+                    threadId,
+                    threadId === ThreadId.make("thread:laptop-plan")
+                      ? { runtimeMode: "full-access", interactionMode: "plan" }
+                      : threadId === ThreadId.make("thread:laptop-auto")
+                        ? { runtimeMode: "auto" }
+                        : { runtimeMode: "full-access" },
+                  ),
           ),
         getProjectThreadRecords: ({ threadId }) =>
           Effect.succeed({
@@ -403,13 +422,21 @@ const makeLaptop = Effect.gen(function* () {
         ),
         Effect.provideService(McpSchema.McpServerClient, mcpClient),
       );
-  const callAsClient = (name: string, args: Record<string, unknown>) =>
+  const callAsClient = (
+    name: string,
+    args: Record<string, unknown>,
+    client: NonNullable<McpInvocationContext.McpInvocationScope["client"]> = {
+      sessionId: "session-1",
+      label: "claude.ai",
+      access: "read-only",
+    },
+  ) =>
     server.callTool({ name, arguments: args }).pipe(
       Effect.provideService(McpInvocationContext.McpInvocationContext, {
         ...scopeOf("outside-client"),
-        requestNamespace: "client:session-1",
+        requestNamespace: `client:${client.sessionId}`,
         thread: undefined,
-        client: { sessionId: "session-1", label: "claude.ai", access: "read-only" },
+        client,
       }),
       Effect.provideService(McpSchema.McpServerClient, mcpClient),
     );
@@ -845,4 +872,255 @@ it.effect("refuses what a linked environment cannot take before anything leaves"
       expect(yield* Ref.get(b.bearers)).toEqual([]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "runtimeModePolicy link-access lets narrower local threads use link access while keeping plan and outside OAuth clients narrowed, and display-only organize works cross-machine",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const seen = yield* Ref.make<Seen>(nothingSeen);
+        const linkSession = yield* Ref.make("");
+        const b = yield* serveBox(seen, linkSession);
+        const a = yield* makeLaptop;
+        yield* linkTo(a.links, b, "full-access");
+        yield* Ref.set(linkSession, (yield* b.linkedSessions)[0]!.sessionId);
+
+        const codex = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" };
+        const register = { title: "t3code", workspaceRoot: "/home/box/t3code" };
+
+        // Under default narrow-to-caller, a narrower local `auto` thread cannot
+        // steer, archive, launch full-access, or register projects on Box.
+        const narrowedSend = yield* a.call("thread:laptop-auto", "t3_thread_send", {
+          environmentId: box.environmentId,
+          threadId: boxFullThread,
+          message: "Return leg while narrowed.",
+        });
+        expect(failureOf(narrowedSend)).toMatchObject({ code: "runtime_mode_escalation_denied" });
+
+        const narrowedLaunch = yield* a.call("thread:laptop-auto", "t3_thread_launch", {
+          environmentId: box.environmentId,
+          projectId: boxProject,
+          title: "Needs full-access",
+          modelSelection: codex,
+          message: "Go.",
+          runtimeMode: "full-access",
+        });
+        expect(failureOf(narrowedLaunch)).toMatchObject({
+          code: "runtime_mode_escalation_denied",
+        });
+
+        const narrowedProject = yield* a.call("thread:laptop-auto", "t3_project_create", {
+          environmentId: box.environmentId,
+          ...register,
+        });
+        expect(failureOf(narrowedProject)).toMatchObject({ code: "capability_denied" });
+
+        const narrowedArchive = yield* a.call("thread:laptop-auto", "t3_thread_organize", {
+          environmentId: box.environmentId,
+          threadId: boxFullThread,
+          action: "archive",
+        });
+        expect(failureOf(narrowedArchive)).toMatchObject({
+          code: "runtime_mode_escalation_denied",
+        });
+
+        // Display-only organize actions (snooze, pin) still succeed cross-machine
+        // from an `auto` caller to a `full-access` thread under narrow-to-caller.
+        const snoozed = yield* a.call("thread:laptop-auto", "t3_thread_organize", {
+          environmentId: box.environmentId,
+          threadId: boxFullThread,
+          action: "snooze",
+          snoozedUntil: "2099-01-01T00:00:00.000Z",
+        });
+        expect(snoozed.isError).toBe(false);
+        const pinned = yield* a.call("thread:laptop-auto", "t3_thread_organize", {
+          environmentId: box.environmentId,
+          threadId: boxFullThread,
+          action: "pin",
+        });
+        expect(pinned.isError).toBe(false);
+        expect((yield* Ref.get(seen)).stops).toEqual([
+          `thread.snooze ${boxFullThread}`,
+          `thread.pin ${boxFullThread}`,
+        ]);
+
+        // Plan mode is still refused even for display-only organize actions.
+        const plannedSnooze = yield* a.call("thread:laptop-plan", "t3_thread_organize", {
+          environmentId: box.environmentId,
+          threadId: boxFullThread,
+          action: "snooze",
+          snoozedUntil: "2099-01-01T00:00:00.000Z",
+        });
+        expect(failureOf(plannedSnooze)).toMatchObject({
+          code: "interaction_mode_escalation_denied",
+        });
+
+        // Opt the link into `link-access` (e.g. Mac -> contained sandbox VM).
+        const updated = yield* a.links.update({
+          environmentId: box.environmentId,
+          runtimeModePolicy: "link-access",
+        });
+        expect(updated.runtimeModePolicy).toBe("link-access");
+
+        // Now Laptop's `auto` thread can send to Box's `full-access` thread,
+        // launch `full-access` threads, create projects, and archive.
+        const sent = yield* a.call("thread:laptop-auto", "t3_thread_send", {
+          environmentId: box.environmentId,
+          threadId: boxFullThread,
+          message: "Return leg with link-access.",
+          clientRequestId: "return-leg-1",
+        });
+        expect(sent.isError).toBe(false);
+        expect(sent.structuredContent).toMatchObject({
+          threadId: boxFullThread,
+          delivery: "started",
+        });
+
+        const launchedOmitted = yield* a.call("thread:laptop-auto", "t3_thread_launch", {
+          environmentId: box.environmentId,
+          projectId: boxProject,
+          title: "Auto caller omitted mode",
+          modelSelection: codex,
+          message: "Run.",
+          clientRequestId: "launch-link-access-1",
+        });
+        expect(launchedOmitted.isError).toBe(false);
+
+        const launchedExplicit = yield* a.call("thread:laptop-auto", "t3_thread_launch", {
+          environmentId: box.environmentId,
+          projectId: boxProject,
+          title: "Auto caller explicit full-access",
+          modelSelection: codex,
+          message: "Run.",
+          runtimeMode: "full-access",
+          clientRequestId: "launch-link-access-2",
+        });
+        expect(launchedExplicit.isError).toBe(false);
+        expect((yield* Ref.get(seen)).launches).toMatchObject([
+          { runtimeMode: "full-access", interactionMode: "default" },
+          { runtimeMode: "full-access", interactionMode: "default" },
+        ]);
+
+        const created = yield* a.call("thread:laptop-auto", "t3_project_create", {
+          environmentId: box.environmentId,
+          ...register,
+        });
+        expect(created.isError).toBe(false);
+        expect(created.structuredContent).toMatchObject(register);
+
+        const archived = yield* a.call("thread:laptop-auto", "t3_thread_organize", {
+          environmentId: box.environmentId,
+          threadId: boxFullThread,
+          action: "archive",
+        });
+        expect(archived.isError).toBe(false);
+
+        // `plan` interaction mode ALWAYS still narrows under `link-access`.
+        const plannedSend = yield* a.call("thread:laptop-plan", "t3_thread_send", {
+          environmentId: box.environmentId,
+          threadId: boxFullThread,
+          message: "Plan should not steer.",
+        });
+        expect(failureOf(plannedSend)).toMatchObject({
+          code: "interaction_mode_escalation_denied",
+        });
+        const plannedProject = yield* a.call("thread:laptop-plan", "t3_project_create", {
+          environmentId: box.environmentId,
+          ...register,
+        });
+        expect(failureOf(plannedProject)).toMatchObject({ code: "capability_denied" });
+        const plannedLaunchDefault = yield* a.call("thread:laptop-plan", "t3_thread_launch", {
+          environmentId: box.environmentId,
+          projectId: boxProject,
+          title: "Plan asks for default",
+          modelSelection: codex,
+          message: "No.",
+          interactionMode: "default",
+        });
+        expect(failureOf(plannedLaunchDefault)).toMatchObject({
+          code: "interaction_mode_escalation_denied",
+        });
+
+        // An outside OAuth client (`scope.thread === undefined`) never inherits
+        // Laptop's `link-access` policy — its own approved access stays narrowed.
+        const outsideSend = yield* a.callAsClient(
+          "t3_thread_send",
+          {
+            environmentId: box.environmentId,
+            threadId: boxFullThread,
+            message: "Outside client should not elevate.",
+          },
+          {
+            sessionId: "session:outside-mcp",
+            label: "Outside MCP",
+            access: "approval-required",
+          },
+        );
+        expect(failureOf(outsideSend)).toMatchObject({
+          code: "runtime_mode_escalation_denied",
+        });
+
+        // A fenced thread (started by another environment's link) cannot probe
+        // Box's link-access policy through pre-forward error codes.
+        const fencedProbe = yield* a.call("thread:laptop-from-desk-auto", "t3_thread_launch", {
+          environmentId: box.environmentId,
+          projectId: boxProject,
+          title: "Probe",
+          modelSelection: codex,
+          message: "No.",
+          runtimeMode: "full-access",
+        });
+        expect(failureOf(fencedProbe)).toMatchObject({ code: "runtime_mode_escalation_denied" });
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "a read-only link rejects link-access policy and blocks writes, launches, and sends",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const seen = yield* Ref.make<Seen>(nothingSeen);
+        const linkSession = yield* Ref.make("");
+        const b = yield* serveBox(seen, linkSession);
+        const a = yield* makeLaptop;
+        yield* linkTo(a.links, b, "read-only");
+        yield* Ref.set(linkSession, (yield* b.linkedSessions)[0]!.sessionId);
+        const invalid = yield* a.links
+          .update({
+            environmentId: box.environmentId,
+            runtimeModePolicy: "link-access",
+          })
+          .pipe(Effect.flip);
+        expect(invalid.reason).toBe("invalid_policy");
+
+        const project = yield* a.call("thread:laptop-full", "t3_project_create", {
+          environmentId: box.environmentId,
+          title: "t3code",
+          workspaceRoot: "/home/box/t3code",
+        });
+        expect(failureOf(project)).toMatchObject({ code: "capability_denied" });
+
+        const launch = yield* a.call("thread:laptop-full", "t3_thread_launch", {
+          environmentId: box.environmentId,
+          projectId: boxProject,
+          title: "Should fail",
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+          message: "No.",
+          runtimeMode: "auto",
+        });
+        expect(failureOf(launch)).toMatchObject({ code: "capability_denied" });
+
+        const send = yield* a.call("thread:laptop-full", "t3_thread_send", {
+          environmentId: box.environmentId,
+          threadId: boxThread,
+          message: "Should fail on read-only link.",
+        });
+        expect(failureOf(send)).toMatchObject({ code: "capability_denied" });
+        expect((yield* Ref.get(seen)).sends).toEqual([]);
+        expect((yield* Ref.get(seen)).launches).toEqual([]);
+        expect((yield* Ref.get(seen)).projects).toEqual([]);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

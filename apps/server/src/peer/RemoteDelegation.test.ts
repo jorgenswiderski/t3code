@@ -913,6 +913,10 @@ const parentScope: McpInvocationContext.McpInvocationScope = {
 const seedParent = (
   laptopEnv: Effect.Success<ReturnType<typeof makeLaptop>>,
   parentModelSelection: ModelSelection = modelSelection,
+  modes?: {
+    readonly runtimeMode?: "approval-required" | "auto" | "full-access";
+    readonly interactionMode?: "default" | "plan";
+  },
 ) =>
   Effect.gen(function* () {
     const now = yield* DateTime.now;
@@ -926,8 +930,8 @@ const seedParent = (
       projectId: ProjectId.make("project:laptop"),
       title: "Laptop parent",
       modelSelection: parentModelSelection,
-      runtimeMode: "full-access",
-      interactionMode: "default",
+      runtimeMode: modes?.runtimeMode ?? "full-access",
+      interactionMode: modes?.interactionMode ?? "default",
       branch: null,
       worktreePath: null,
     });
@@ -2635,6 +2639,119 @@ it.effect("a task cancelled while the box is unreachable is stopped there after 
       expect(yield* Ref.get(thread.stops)).toEqual(["thread.stop", "delegated-tasks"]);
       // The result here is still the cancel's.
       expect(yield* taskResult(after, delegated.taskId)).toMatchObject({ status: "cancelled" });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "an auto parent delegates full-access work to a link-access target and can cancel it there",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const thread = yield* makeBoxThread;
+        const b = yield* serveBox(thread);
+        const offers = yield* SubscriptionRef.make<
+          ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+        >([]);
+        const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+        const a = yield* makeLaptop(database, offers);
+        yield* linkTo(a.links, b, "full-access");
+        yield* seedParent(a, modelSelection, { runtimeMode: "auto" });
+
+        // Under default narrow-to-caller, explicit full-access is refused.
+        const refused = yield* a.call("delegate_task", {
+          task: "Try full-access while narrowed.",
+          target: {
+            environmentId: box.environmentId,
+            providerInstanceId: instanceId,
+            model: "gpt-5.4",
+          },
+          runtimeMode: "full-access",
+          mode: "async",
+          clientRequestId: "narrowed-full",
+        });
+        expect(refused.isError).toBe(true);
+        expect(JSON.stringify(refused.content)).toContain("runtime_mode_escalation_denied");
+        expect(yield* Ref.get(thread.launched)).toBeNull();
+
+        // Opt the link into link-access: now the auto parent can delegate
+        // full-access work (explicit and omitted) and cancel it there.
+        yield* a.links.update({
+          environmentId: box.environmentId,
+          runtimeModePolicy: "link-access",
+        });
+
+        const delegated = yield* a.call("delegate_task", {
+          task: "Run full-access in the sandbox.",
+          target: {
+            environmentId: box.environmentId,
+            providerInstanceId: instanceId,
+            model: "gpt-5.4",
+          },
+          runtimeMode: "full-access",
+          mode: "async",
+          clientRequestId: "link-access-full",
+        });
+        expect(delegated.isError, JSON.stringify(delegated.content)).toBe(false);
+        expect(yield* Ref.get(thread.launchedWith)).toMatchObject({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        });
+
+        // Cancelling the task stops the full-access thread on Box even though
+        // the parent here is `auto`.
+        const taskId = (delegated.structuredContent as { taskId: NodeId }).taskId;
+        const cancelled = yield* a.call("task_cancel", { taskId });
+        expect(cancelled.isError, JSON.stringify(cancelled.content)).toBe(false);
+        yield* Deferred.await(thread.interruptedOnce);
+        expect(yield* Ref.get(thread.stops)).toEqual(["thread.stop", "delegated-tasks"]);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a plan-mode parent stays bound to plan interaction mode on a link-access target", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const thread = yield* makeBoxThread;
+      const b = yield* serveBox(thread);
+      const offers = yield* SubscriptionRef.make<
+        ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+      >([]);
+      const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+      const a = yield* makeLaptop(database, offers);
+      yield* linkTo(a.links, b, "full-access");
+      yield* a.links.update({
+        environmentId: box.environmentId,
+        runtimeModePolicy: "link-access",
+      });
+      yield* seedParent(a, modelSelection, { runtimeMode: "auto", interactionMode: "plan" });
+
+      // Explicit default interaction mode is still refused.
+      const refused = yield* a.call("delegate_task", {
+        task: "Try default interaction mode from plan.",
+        target: {
+          environmentId: box.environmentId,
+          providerInstanceId: instanceId,
+          model: "gpt-5.4",
+        },
+        interactionMode: "default",
+        mode: "async",
+        clientRequestId: "plan-asks-default",
+      });
+      expect(refused.isError).toBe(true);
+      expect(JSON.stringify(refused.content)).toContain("interaction_mode_escalation_denied");
+      expect(yield* Ref.get(thread.launched)).toBeNull();
+
+      // Omitted modes take the link's runtimeMode (`full-access`) while keeping
+      // the caller's `plan` interactionMode.
+      yield* Ref.set(thread.status, "completed");
+      yield* Deferred.succeed(thread.finished, undefined);
+      const delegated = yield* delegateToBox(a);
+      expect(yield* Ref.get(thread.launchedWith)).toMatchObject({
+        runtimeMode: "full-access",
+        interactionMode: "plan",
+      });
+      expect(yield* taskResult(a, delegated.taskId)).toMatchObject({ status: "completed" });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

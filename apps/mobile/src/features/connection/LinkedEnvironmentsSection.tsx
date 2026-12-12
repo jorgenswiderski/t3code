@@ -94,7 +94,9 @@ export function LinkedEnvironmentsSection(props: {
                 }
                 numberOfLines={2}
               >
-                {status}
+                {link.access !== "read-only" && link.runtimeModePolicy === "link-access"
+                  ? gt`${{ status }} · Uses link access`
+                  : status}
               </Text>
             </View>
           );

@@ -18,8 +18,14 @@ export interface DispatchModeRefusal extends DispatchModes {
   readonly mode: "runtime" | "interaction";
 }
 
+export interface DispatchModeLimitModes {
+  /** Omit to skip the runtime-mode check (e.g. display-only organize actions and priority). */
+  readonly runtimeMode: RuntimeMode | undefined;
+  readonly interactionMode: ProviderInteractionMode;
+}
+
 /** Recheck target modes under the command lock; the user can raise them after preflight. */
-export interface DispatchModeLimitValue extends DispatchModes {
+export interface DispatchModeLimitValue extends DispatchModeLimitModes {
   readonly refused?: Ref.Ref<DispatchModeRefusal | undefined>;
 }
 
@@ -31,10 +37,10 @@ export const DispatchModeLimit = Context.Reference<DispatchModeLimitValue | unde
 const interactionModeRank: Record<ProviderInteractionMode, number> = { plan: 0, default: 1 };
 
 export const exceededDispatchModeLimit = (
-  limit: DispatchModes,
+  limit: DispatchModeLimitModes,
   modes: DispatchModes,
 ): "runtime" | "interaction" | undefined =>
-  isRuntimeModeAbove(modes.runtimeMode, limit.runtimeMode)
+  limit.runtimeMode !== undefined && isRuntimeModeAbove(modes.runtimeMode, limit.runtimeMode)
     ? "runtime"
     : interactionModeRank[modes.interactionMode] > interactionModeRank[limit.interactionMode]
       ? "interaction"
@@ -47,12 +53,13 @@ export interface RuntimeModeCeiling {
 }
 
 /** A caller's limit, lowered to the ceiling when the caller may otherwise go above it. */
-export const narrowToCeiling = <Limit extends DispatchModes>(
+export const narrowToCeiling = <Limit extends DispatchModeLimitModes>(
   limit: Limit | undefined,
   ceiling: RuntimeModeCeiling | undefined,
 ): Limit | undefined =>
   limit === undefined ||
   ceiling === undefined ||
+  limit.runtimeMode === undefined ||
   !isRuntimeModeAbove(limit.runtimeMode, ceiling.maxRuntimeMode)
     ? limit
     : { ...limit, runtimeMode: ceiling.maxRuntimeMode };

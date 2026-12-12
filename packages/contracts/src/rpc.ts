@@ -40,6 +40,7 @@ import {
   PeerLinkSubscribeThreadInput,
   PeerLinkThreadItemInput,
   PeerLinkThreadReadError,
+  PeerLinkUpdateInput,
 } from "./peerLink.ts";
 import {
   ChatGptReconnectProfileInput,
@@ -646,6 +647,7 @@ export const WS_METHODS = {
   threadHandoffCancel: "threadHandoff.cancel",
   threadHandoffAdopt: "threadHandoff.adopt",
   peerLinksLink: "peerLinks.link",
+  peerLinksUpdate: "peerLinks.update",
   peerLinksUnlink: "peerLinks.unlink",
   peerLinksAnswerRequest: "peerLinks.answerRequest",
   peerLinksSubscribeThread: "peerLinks.subscribeThread",
@@ -1105,6 +1107,12 @@ const WsPeerLinksNamesRpc = Rpc.make(WS_METHODS.peerLinksNames, {
 
 const WsPeerLinksLinkRpc = Rpc.make(WS_METHODS.peerLinksLink, {
   payload: PeerLinkCreateInput,
+  success: PeerLink,
+  error: Schema.Union([PeerLinkError, EnvironmentAuthorizationError]),
+});
+
+const WsPeerLinksUpdateRpc = Rpc.make(WS_METHODS.peerLinksUpdate, {
+  payload: PeerLinkUpdateInput,
   success: PeerLink,
   error: Schema.Union([PeerLinkError, EnvironmentAuthorizationError]),
 });
@@ -2761,6 +2769,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsThreadHandoffCancelRpc,
   WsThreadHandoffAdoptRpc,
   WsPeerLinksLinkRpc,
+  WsPeerLinksUpdateRpc,
   WsPeerLinksUnlinkRpc,
   WsPeerLinksAnswerRequestRpc,
   WsPeerLinksSubscribeThreadRpc,

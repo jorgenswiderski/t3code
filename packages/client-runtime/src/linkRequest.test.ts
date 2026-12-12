@@ -48,9 +48,20 @@ describe("linkRequestAnswerInput", () => {
         type: "link",
         target: { url: " https://box.ts.net " },
         access: "auto",
+        runtimeModePolicy: "link-access",
         pairingCode: "abc",
       }),
-    ).toMatchObject({ answer: { urls: ["https://box.ts.net"] } });
+    ).toEqual({
+      threadId: item.threadId,
+      turnItemId: item.id,
+      answer: {
+        type: "link",
+        urls: ["https://box.ts.net"],
+        access: "auto",
+        runtimeModePolicy: "link-access",
+        pairingCode: "abc",
+      },
+    });
   });
 });
 

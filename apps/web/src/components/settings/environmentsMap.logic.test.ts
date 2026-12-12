@@ -29,6 +29,7 @@ const link = (target: string, overrides: Partial<PeerLinkSummary> = {}): PeerLin
   label: target,
   urls: [`https://${target}.example.ts.net`],
   access: "approval-required",
+  runtimeModePolicy: "narrow-to-caller",
   linkedAt: DateTime.makeUnsafe("2026-11-01T00:00:00.000Z"),
   expiresAt: DateTime.makeUnsafe("2027-01-01T00:00:00.000Z"),
   lastReachedAt: null,
