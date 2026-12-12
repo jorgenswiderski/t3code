@@ -14,6 +14,7 @@ const THREAD_ID = ThreadId.make("thread-1");
 const THREAD_REF = scopeThreadRef("environment-a" as never, THREAD_ID);
 const OTHER_THREAD_REF = scopeThreadRef("environment-b" as never, THREAD_ID);
 const HOST_ENV = "environment-host" as EnvironmentId;
+const OTHER_ENV = "environment-other" as EnvironmentId;
 
 function threadState() {
   return selectThreadTerminalUiState(
@@ -230,6 +231,32 @@ describe("terminalUiStateStore actions", () => {
 
     store.reconcileTerminalIds(THREAD_REF, ["terminal-1"]);
     expect(threadState().terminalEnvironmentIdById).toEqual({});
+  });
+
+  it("replaces a tab in its split slot and keeps the closed id from coming back", () => {
+    const store = useTerminalUiStateStore.getState();
+    store.newTerminal(THREAD_REF, "terminal-1");
+    store.splitTerminalVertical(THREAD_REF, "terminal-2", HOST_ENV);
+    store.splitTerminal(THREAD_REF, "terminal-3");
+    store.setActiveTerminal(THREAD_REF, "terminal-2");
+
+    store.replaceTerminal(THREAD_REF, "terminal-2", "terminal-4", OTHER_ENV);
+
+    const state = threadState();
+    expect(state.terminalIds).toEqual(["terminal-1", "terminal-4", "terminal-3"]);
+    expect(state.terminalGroups).toEqual([
+      { id: "group-terminal-1", terminalIds: ["terminal-1", "terminal-4", "terminal-3"] },
+    ]);
+    expect(state.activeTerminalId).toBe("terminal-4");
+    expect(state.terminalEnvironmentIdById).toEqual({ "terminal-4": OTHER_ENV });
+
+    store.reconcileTerminalIds(THREAD_REF, [
+      "terminal-1",
+      "terminal-2",
+      "terminal-3",
+      "terminal-4",
+    ]);
+    expect(threadState().terminalIds).not.toContain("terminal-2");
   });
 
   it("defaults the environment map when migrating state persisted before it existed", () => {

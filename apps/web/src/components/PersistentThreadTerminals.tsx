@@ -203,6 +203,7 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
     (state) => state.splitTerminalVertical,
   );
   const storeNewTerminal = useTerminalUiStateStore((state) => state.newTerminal);
+  const storeReplaceTerminal = useTerminalUiStateStore((state) => state.replaceTerminal);
   const storeSetActiveTerminal = useTerminalUiStateStore((state) => state.setActiveTerminal);
   const storeCloseTerminal = useTerminalUiStateStore((state) => state.closeTerminal);
   const reconcileTerminalIds = useTerminalUiStateStore((state) => state.reconcileTerminalIds);
@@ -280,9 +281,39 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
   const placeNewTerminal = (terminalId: string, environmentId: EnvironmentId) =>
     storeNewTerminal(threadRef, terminalId, environmentId);
   const createNewTerminal = useStableCallback(() => launchDrawerTerminal(placeNewTerminal));
-  const createTerminalOnEnvironment = useStableCallback((environmentId: EnvironmentId) =>
-    launchDrawerTerminal(placeNewTerminal, environmentId),
-  );
+  // A shell that never ran anything was likely opened just to switch, so switching replaces it.
+  const unusedActiveTerminalId = (targetEnvironmentId: EnvironmentId) => {
+    const terminalId = terminalUiState.activeTerminalId;
+    const environmentId = terminalEnvironmentIdOf(terminalId);
+    if (
+      environmentId === targetEnvironmentId ||
+      !connectedEnvironmentIds.includes(environmentId) ||
+      !terminalActions.canWrite(environmentId)
+    ) {
+      return null;
+    }
+    const summary = drawerTerminalSessions.find(
+      (session) =>
+        session.target.terminalId === terminalId && session.target.environmentId === environmentId,
+    )?.state.summary;
+    return summary?.status === "running" &&
+      summary.hasSubmittedInput === false &&
+      !summary.hasRunningSubprocess
+      ? terminalId
+      : null;
+  };
+  const createTerminalOnEnvironment = useStableCallback((environmentId: EnvironmentId) => {
+    const replacedTerminalId = unusedActiveTerminalId(environmentId);
+    if (replacedTerminalId === null) {
+      launchDrawerTerminal(placeNewTerminal, environmentId);
+      return;
+    }
+    launchDrawerTerminal((terminalId, launchEnvironmentId) => {
+      // Close first: it resolves the tab's environment from the store entry the replace removes.
+      terminalActions.closeTerminalSession(replacedTerminalId);
+      storeReplaceTerminal(threadRef, replacedTerminalId, terminalId, launchEnvironmentId);
+    }, environmentId);
+  });
 
   const activateTerminal = (terminalId: string) => {
     storeSetActiveTerminal(threadRef, terminalId);

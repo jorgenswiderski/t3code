@@ -998,6 +998,46 @@ it.layer(
     }),
   );
 
+  it.effect("reports a terminal as used once a line is entered or history is restored", () =>
+    Effect.gen(function* () {
+      const { manager, logsDir } = yield* createManager();
+      const used = yield* Ref.make(new Map<string, boolean | undefined>());
+      const unsubscribe = yield* manager.subscribeMetadata((event) =>
+        Ref.update(used, (current) => {
+          const next = new Map(current);
+          const terminals =
+            event.type === "snapshot"
+              ? event.terminals
+              : event.type === "upsert"
+                ? [event.terminal]
+                : [];
+          for (const terminal of terminals) {
+            next.set(`${terminal.threadId}/${terminal.terminalId}`, terminal.hasSubmittedInput);
+          }
+          return next;
+        }),
+      );
+      yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
+      yield* writeFileString(yield* historyLogPath(logsDir, "restored"), "$ make build\n");
+
+      yield* manager.open(openInput({ threadId: "restored" }));
+      yield* manager.open(openInput());
+      // Query replies such as a cursor report carry no line break.
+      yield* manager.write({
+        threadId: "thread-1",
+        terminalId: DEFAULT_TERMINAL_ID,
+        data: "\x1b[1;1R",
+      });
+      yield* manager.write({ threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID, data: "ls" });
+      const beforeEnter = new Map(yield* Ref.get(used));
+      yield* manager.write({ threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID, data: "\r" });
+
+      expect(beforeEnter.get(`restored/${DEFAULT_TERMINAL_ID}`)).toBe(true);
+      expect(beforeEnter.get(`thread-1/${DEFAULT_TERMINAL_ID}`)).toBe(false);
+      expect((yield* Ref.get(used)).get(`thread-1/${DEFAULT_TERMINAL_ID}`)).toBe(true);
+    }),
+  );
+
   it.effect("caps incrementally appended history without losing partial or empty lines", () =>
     Effect.gen(function* () {
       const { manager, ptyAdapter } = yield* createManager(3);
