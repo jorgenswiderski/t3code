@@ -210,3 +210,9 @@ Architecture and its constraints: `docs/internals/overview.md`. Glossary: `docs/
 ## Additional tips
 
 - Security is important, but should not be over-indexed on, especially for dev mode/maintainer-only features.
+
+## Fork: merging to main
+
+In this fork (`jorgenswiderski/t3code`), finished work lands in `main` through a local `git merge --no-ff <branch> -m "merge: <plain-language summary>"`, not a pull request; don't push the branch itself. Once the branch is rebased onto `main` and reviewed, `git pull --ff-only` on `main`, merge it and push `main` to `origin` (never `upstream`) without asking, then remove its worktree and local branch. If the push is rejected or a hook fails, fix the cause rather than forcing or skipping it. Roll out a build only when asked.
+
+Why: this is how fork branches land, and agents still stop to ask, which blocks finished work on a question whose answer is always yes.
