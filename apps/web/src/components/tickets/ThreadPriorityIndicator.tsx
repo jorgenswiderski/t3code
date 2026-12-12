@@ -1,3 +1,4 @@
+import { useMessages } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { threadPriorityIndicator } from "@t3tools/client-runtime/state/thread-ticket-presentation";
@@ -18,7 +19,8 @@ export function ThreadPriorityIndicator({
 }) {
   const scale = useAtomValue(environmentTicketPriorityScaleAtom(thread.environmentId));
   const glyphSettings = useAtomValue(environmentTicketPriorityGlyphsAtom(thread.environmentId));
-  const indicator = threadPriorityIndicator(thread, scale, glyphSettings);
+  const m = useMessages();
+  const indicator = threadPriorityIndicator(thread, scale, glyphSettings, m);
   if (indicator === null) return null;
   const glyph = indicator.kind === "resolved" ? indicator.glyph : "unresolved";
   if (glyph === null) return null;

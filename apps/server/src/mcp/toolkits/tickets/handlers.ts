@@ -53,7 +53,7 @@ const make = Effect.gen(function* () {
       Effect.mapError((cause) => new Fail({ cause })),
     );
     if (Option.isNone(thread) || thread.value.deletedAt !== null) {
-      return yield* threadNotFound(engine, threadId, `Thread ${threadId} was not found.`);
+      return yield* threadNotFound(engine, scope, threadId, `Thread ${threadId} was not found.`);
     }
     return thread.value.id;
   });
@@ -76,7 +76,9 @@ const make = Effect.gen(function* () {
         Effect.catchTags({
           ThreadTicketDispatchError: (cause) => Effect.fail(new Fail({ cause })),
           ThreadTicketThreadNotFoundError: (error) =>
-            threadNotFound(engine, error.threadId, error.message),
+            Effect.flatMap(McpInvocationContext.McpInvocationContext, (scope) =>
+              threadNotFound(engine, scope, error.threadId, error.message),
+            ),
         }),
       );
 

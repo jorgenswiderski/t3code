@@ -16,6 +16,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
+import { T, useGT, useMessages } from "gt-react-native";
 import * as Option from "effect/Option";
 import { useCallback, useMemo, useState } from "react";
 import { TextInput, View } from "react-native";
@@ -99,6 +100,7 @@ function ExistingThreadAutoCompact(props: {
     [detail.data, props.modelSelection.instanceId],
   );
   const canEdit = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const gt = useGT();
   const setAutoCompact = useAtomCommand(threadEnvironment.setAutoCompact, {
     label: "thread auto-compact update",
     reportFailure: false,
@@ -114,11 +116,11 @@ function ExistingThreadAutoCompact(props: {
       const message =
         failure instanceof Error && failure.message.length > 0
           ? failure.message
-          : "The auto-compact setting could not be changed.";
-      Dialog.alert("Could not update auto-compact", message);
+          : gt`The auto-compact setting could not be changed.`;
+      Dialog.alert(gt`Could not update auto-compact`, message);
       return message;
     },
-    [environmentId, setAutoCompact, threadId],
+    [environmentId, gt, setAutoCompact, threadId],
   );
   // A queued creation that has not reached the server has no shell yet.
   if (shell === null) return null;
@@ -166,6 +168,7 @@ function AutoCompactBody(props: {
     windowTokens,
   });
 
+  const messages = useMessages();
   const [customOpen, setCustomOpen] = useState(false);
   // The choice the user just made. It is shown while the set is in flight and, once it
   // succeeds, until the stored value first moves off what it was when the choice was made.
@@ -191,7 +194,7 @@ function AutoCompactBody(props: {
 
   if (view === null || capability === undefined) return null;
 
-  const model = presentAutoCompactControl({ view, customOpen, canEdit: props.canEdit });
+  const model = presentAutoCompactControl({ view, customOpen, canEdit: props.canEdit }, messages);
   const selected =
     inFlight !== null && (!inFlight.settled || stored === inFlight.storedBefore)
       ? inFlight.selected
@@ -204,7 +207,7 @@ function AutoCompactBody(props: {
         accessibilityRole="header"
         className="px-5 pb-2 pt-7 text-sm font-t3-medium text-foreground-muted"
       >
-        Auto-compact at
+        <T>Auto-compact at</T>
       </Text>
       <View className="mx-4 gap-2 overflow-hidden rounded-2xl bg-grouped-card p-3">
         <SegmentedControl
@@ -256,6 +259,7 @@ function CustomTokensInput(props: {
   /** Returns a validation message, or null when the value was accepted or unchanged. */
   readonly onCommit: (text: string) => string | null;
 }) {
+  const gt = useGT();
   const [text, setText] = useState(props.initialText);
   const [error, setError] = useState<string | null>(null);
   // Done fires submit and then blur; the second must not dispatch again.
@@ -275,12 +279,12 @@ function CustomTokensInput(props: {
     <View className="gap-1">
       <View className="rounded-full bg-input px-4" style={{ minHeight: 40 }}>
         <TextInput
-          accessibilityLabel="Custom auto-compact value"
+          accessibilityLabel={gt`Custom auto-compact value`}
           autoCapitalize="none"
           autoCorrect={false}
           className="min-w-0 flex-1 py-0 text-sm text-foreground"
           editable={!props.disabled}
-          placeholder="e.g. 250k"
+          placeholder={gt`e.g. 250k`}
           returnKeyType="done"
           style={{ minHeight: 40, includeFontPadding: false, textAlignVertical: "center" }}
           value={text}

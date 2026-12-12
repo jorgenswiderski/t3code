@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts";
 import { priorityGlyphSummary } from "@t3tools/client-runtime/state/thread-ticket-presentation";
 import { CheckIcon, ChevronRightIcon, CopyIcon, ExternalLinkIcon } from "lucide-react";
+import { msg, part, plural, T, useGT, useMessages } from "gt-react";
 import { Fragment, useState, type ReactNode } from "react";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
@@ -34,18 +35,21 @@ import { SecretSourceInput, useSecretSources } from "./SecretSourceInput";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { SettingsScopeNotice } from "./SettingsScopeNotice";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
-import { searchableSetting } from "./settingsSearch";
+import { useSearchableSetting } from "./settingsSearch";
 
 const API_TOKEN_URL = "https://id.atlassian.com/manage-profile/security/api-tokens";
 const ERROR_LABELS: Record<JiraErrorKind, string> = {
-  auth: "Authentication failed",
-  unavailable: "Jira unavailable",
-  response: "Unexpected reply",
+  auth: msg("Authentication failed"),
+  unavailable: msg("Jira unavailable"),
+  response: msg("Unexpected reply"),
 };
 
 export function JiraSettingsSection() {
+  const gt = useGT();
   const { scope, environment } = useSettingsScope();
+  const searchableSetting = useSearchableSetting();
   const section = (children: ReactNode) => (
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- product name
     <SettingsSection id={searchableSetting("jira-connection").id} title="Jira">
       {children}
     </SettingsSection>
@@ -53,14 +57,14 @@ export function JiraSettingsSection() {
   if (scope.kind !== "environment") {
     return section(
       <SettingsScopeNotice target="environment" inline>
-        Choose one environment to connect it to Jira.
+        {gt`Choose one environment to connect it to Jira.`}
       </SettingsScopeNotice>,
     );
   }
   if (!environment || environment.connection.phase !== "connected") {
     return section(
       <p className="px-4 py-3 text-sm text-muted-foreground">
-        Connect an environment to link its threads to Jira.
+        <T>Connect an environment to link its threads to Jira.</T>
       </p>,
     );
   }
@@ -81,27 +85,29 @@ function PriorityGlyphsRow({ environmentId }: { readonly environmentId: Environm
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
     label: "reset priority glyphs",
   });
+  const gt = useGT();
+  const searchableSetting = useSearchableSetting();
   const summary = priorityGlyphSummary(scale, glyphSettings);
   const storedIds = Object.keys(glyphSettings);
+  const { customized, sharing, total } = summary;
   return (
     <SettingsRow
-      id={searchableSetting("jira-priority-glyphs").id}
-      title="Priority glyphs"
-      description="The glyph threads show for each Jira priority."
+      {...searchableSetting("jira-priority-glyphs")}
+      description={gt`The glyph threads show for each Jira priority.`}
       status={
-        summary.customized > 0
-          ? `${summary.customized} customized`
-          : summary.sharing > 0
-            ? `${summary.sharing} of ${summary.total} priorities share a glyph with another.`
-            : "Each priority that shows a glyph has its own."
+        customized > 0
+          ? gt`${{ customized }} customized`
+          : sharing > 0
+            ? gt`${{ sharing }} of ${{ total }} priorities share a glyph with another.`
+            : gt`Each priority that shows a glyph has its own.`
       }
       serverScoped
       settingKeys={["ticketPriorityGlyphs"]}
       resetAction={
         storedIds.length > 0 ? (
           <SettingResetButton
-            label="priority glyphs"
-            tooltip="Reset all to automatic"
+            ariaLabel={gt`Reset priority glyphs to default`}
+            tooltip={gt`Reset all to automatic`}
             onClick={() =>
               void updateSettings({
                 environmentId,
@@ -122,7 +128,7 @@ function PriorityGlyphsRow({ environmentId }: { readonly environmentId: Environm
           className="w-full sm:w-auto"
           onClick={() => openPriorityGlyphsDialog(environmentId)}
         >
-          Customize…
+          <T>Customize…</T>
         </Button>
       }
     />
@@ -138,6 +144,8 @@ function JiraConnection({
   readonly environmentId: EnvironmentId;
   readonly status: JiraConnectionStatus | null;
 }) {
+  const gt = useGT();
+  const m = useMessages();
   const saved = useEnvironmentSettings(environmentId, (settings) => settings.jira);
   const canEdit = useAtomValue(serverEnvironment.testJiraConnection.permissionAtom(environmentId));
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
@@ -169,9 +177,7 @@ function JiraConnection({
       value.type === "connected"
         ? {
             ok: true,
-            message: `Connected as ${value.accountName} · ${value.priorityScale.length} ${
-              value.priorityScale.length === 1 ? "priority" : "priorities"
-            }`,
+            message: gt`Connected as ${{ accountName: value.accountName }} · ${plural({ count: value.priorityScale.length }, { one: part`${{ count: value.priorityScale.length }} priority`, other: part`${{ count: value.priorityScale.length }} priorities` })}`,
           }
         : { ok: false, message: value.message },
     );
@@ -201,22 +207,22 @@ function JiraConnection({
           <div className="grid gap-1 text-sm">
             <p>
               {status.accountName !== null
-                ? `Connected as ${status.accountName}`
+                ? gt`Connected as ${{ accountName: status.accountName }}`
                 : status.state === "connected"
-                  ? "Checking…"
-                  : "Not connected"}{" "}
+                  ? gt`Checking…`
+                  : gt`Not connected`}{" "}
               <span className="text-muted-foreground">
-                on {siteHost(status.siteUrl ?? saved.siteUrl)}
+                {gt`on ${{ site: siteHost(status.siteUrl ?? saved.siteUrl) }}`}
               </span>
             </p>
             <p className="text-xs text-muted-foreground">{saved.email}</p>
           </div>
           {status.error ? (
             <div className="flex flex-wrap items-center gap-2 text-xs">
-              <Badge variant="error">{ERROR_LABELS[status.error.kind]}</Badge>
+              <Badge variant="error">{m(ERROR_LABELS[status.error.kind])}</Badge>
               <span>{status.error.message}</span>
               <span className="text-muted-foreground">
-                since {formatRelativeTimeLabel(status.error.since)}
+                {gt`since ${{ time: formatRelativeTimeLabel(status.error.since, undefined, m) }}`}
               </span>
             </div>
           ) : null}
@@ -230,7 +236,7 @@ function JiraConnection({
                   disabled={busy}
                   onClick={() => void runTest({})}
                 >
-                  Test connection
+                  <T>Test connection</T>
                 </Button>
                 <Button
                   size="xs"
@@ -242,7 +248,7 @@ function JiraConnection({
                     setEditing(true);
                   }}
                 >
-                  Edit
+                  <T>Edit</T>
                 </Button>
                 <Button
                   size="xs"
@@ -257,7 +263,7 @@ function JiraConnection({
                     }
                   }}
                 >
-                  Disconnect
+                  <T>Disconnect</T>
                 </Button>
               </div>
             ) : null}
@@ -287,31 +293,36 @@ function JiraConnection({
     >
       <fieldset disabled={busy || !canEdit} className="contents">
         <p className="max-w-2xl text-xs leading-relaxed text-muted-foreground">
-          Link threads to Jira Cloud issues to read their status and priority. Use a scoped Jira API
-          token from the Atlassian account that can see those issues, with the read-only scopes{" "}
+          <T>
+            Link threads to Jira Cloud issues to read their status and priority. Use a scoped Jira
+            API token from the Atlassian account that can see those issues, with the read-only
+            scopes
+          </T>{" "}
           {JIRA_CLASSIC_TOKEN_SCOPES.map((scope, index) => (
             <Fragment key={scope}>
-              {index > 0 ? " and " : null}
+              {index > 0 ? gt({ context: "joins two token scopes" })` and ` : null}
               <code>{scope}</code>
             </Fragment>
           ))}
-          . These also allow reading comments and attachments, which T3 Code doesn't use.{" "}
+          <T>. These also allow reading comments and attachments, which T3 Code doesn't use.</T>{" "}
           <InlineButton
             render={<a href={API_TOKEN_URL} target="_blank" rel="noreferrer noopener" />}
           >
-            Create an API token with scopes
+            <T>Create an API token with scopes</T>
             <ExternalLinkIcon aria-hidden className="size-3" />
           </InlineButton>
         </p>
         <TokenScopes />
         {!canEdit ? (
           <p className="text-xs text-muted-foreground">
-            This connection lacks permission to change settings on this environment.
+            <T>This connection lacks permission to change settings on this environment.</T>
           </p>
         ) : null}
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="grid gap-1.5">
-            <Label htmlFor={`jira-site-${environmentId}`}>Site URL</Label>
+            <Label htmlFor={`jira-site-${environmentId}`}>
+              <T>Site URL</T>
+            </Label>
             <Input
               id={`jira-site-${environmentId}`}
               size="sm"
@@ -322,7 +333,9 @@ function JiraConnection({
             />
           </div>
           <div className="grid gap-1.5">
-            <Label htmlFor={`jira-email-${environmentId}`}>Email</Label>
+            <Label htmlFor={`jira-email-${environmentId}`}>
+              <T>Email</T>
+            </Label>
             <Input
               id={`jira-email-${environmentId}`}
               size="sm"
@@ -334,11 +347,13 @@ function JiraConnection({
           </div>
         </div>
         <div className="grid gap-1.5">
-          <Label htmlFor={`jira-token-${environmentId}`}>API token</Label>
+          <Label htmlFor={`jira-token-${environmentId}`}>
+            <T>API token</T>
+          </Label>
           <SecretSourceInput
             id={`jira-token-${environmentId}`}
             size="sm"
-            aria-label="Jira API token"
+            aria-label={gt`Jira API token`}
             configured={tokenSaved && !isSecretReference(draft.apiToken)}
             value={draft.apiToken}
             sources={secretSources}
@@ -358,14 +373,14 @@ function JiraConnection({
                   setOutcome(null);
                 }}
               >
-                Cancel
+                <T>Cancel</T>
               </Button>
             ) : null}
             <Button size="xs" variant="outline" onClick={testDraft}>
-              Test connection
+              <T>Test connection</T>
             </Button>
             <Button type="submit" size="xs">
-              {connected ? "Save" : "Connect"}
+              {connected ? <T>Save</T> : <T>Connect</T>}
             </Button>
           </div>
         </div>
@@ -389,9 +404,14 @@ function TestOutcomeText({ outcome }: { readonly outcome: TestOutcome }) {
 }
 
 function TokenScopes() {
+  const gt = useGT();
   const { copyToClipboard, isCopied } = useCopyToClipboard({
     timeout: 1500,
-    target: "granular scopes",
+    target: {
+      target: "granular scopes",
+      unavailableMessage: msg("Clipboard API is unavailable while copying granular scopes."),
+      failureMessage: msg("Failed to copy granular scopes to the clipboard."),
+    },
   });
   return (
     <div className="max-w-2xl text-xs text-muted-foreground">
@@ -399,12 +419,12 @@ function TokenScopes() {
         <div className="flex items-center gap-1">
           <CollapsibleTrigger render={<InlineButton tone="muted" />}>
             <ChevronRightIcon aria-hidden className="size-3 [[data-panel-open]_&]:rotate-90" />
-            Tighter option: granular scopes
+            <T>Tighter option: granular scopes</T>
           </CollapsibleTrigger>
           <Button
             size="icon-xs"
             variant="ghost"
-            aria-label="Copy granular scopes"
+            aria-label={gt`Copy granular scopes`}
             onClick={() => copyToClipboard(JIRA_GRANULAR_TOKEN_SCOPES.join("\n"), undefined)}
           >
             {isCopied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}

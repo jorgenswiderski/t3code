@@ -1,4 +1,5 @@
 import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
+import { T, useGT } from "gt-react";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import { Input } from "../ui/input";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
@@ -9,7 +10,7 @@ import {
   SettingsRow,
   SettingsSection,
 } from "./settingsLayout";
-import { searchableSetting } from "./settingsSearch";
+import { useSearchableSetting } from "./settingsSearch";
 import {
   snapOffHoursWeight,
   workHoursFromTimeInputs,
@@ -18,6 +19,8 @@ import {
 import { WeekdayToggleGroup } from "./WeekdayToggleGroup";
 
 export function UsagePacingSettingsPanel() {
+  const gt = useGT();
+  const searchableSetting = useSearchableSetting();
   const settings = useClientSettings();
   const workHours = workHoursToTimeInputs(settings.usagePacingWorkHours);
 
@@ -30,65 +33,67 @@ export function UsagePacingSettingsPanel() {
 
   return (
     <SettingsPageContainer>
-      <SettingsSection id="usage-pacing" title="Usage pacing">
+      <SettingsSection id="usage-pacing" title={gt`Usage pacing`}>
         <SettingsRow
           {...searchableSetting("usage-pacing-show-session")}
-          description="Show the 5-hour window in the chat header."
+          description={gt`Show the 5-hour window in the chat header.`}
           control={
             <Switch
               checked={settings.usagePacingShowSession}
               onCheckedChange={(checked) =>
                 void updateClientSettings({ usagePacingShowSession: Boolean(checked) })
               }
-              aria-label="Show session window"
+              aria-label={gt`Show session window`}
             />
           }
         />
         <SettingsRow
           {...searchableSetting("usage-pacing-show-weekly")}
-          description="Show the weekly all-models window in the chat header."
+          description={gt`Show the weekly all-models window in the chat header.`}
           control={
             <Switch
               checked={settings.usagePacingShowWeekly}
               onCheckedChange={(checked) =>
                 void updateClientSettings({ usagePacingShowWeekly: Boolean(checked) })
               }
-              aria-label="Show weekly window"
+              aria-label={gt`Show weekly window`}
             />
           }
         />
         <SettingsRow
           {...searchableSetting("usage-pacing-show-model-scoped")}
-          description="Show per-model weekly windows, such as Fable."
+          description={gt`Show per-model weekly windows, such as Fable.`}
           control={
             <Switch
               checked={settings.usagePacingShowModelScoped}
               onCheckedChange={(checked) =>
                 void updateClientSettings({ usagePacingShowModelScoped: Boolean(checked) })
               }
-              aria-label="Show model-scoped weekly windows"
+              aria-label={gt`Show model-scoped weekly windows`}
             />
           }
         />
         <SettingsRow
           {...searchableSetting("usage-pacing-work-hours")}
-          description="Weekly pace counts these hours in full. An end at or before the start runs past midnight."
+          description={gt`Weekly pace counts these hours in full. An end at or before the start runs past midnight.`}
           control={
             <div className="flex items-center gap-2">
               <Input
                 type="time"
                 nativeInput
                 className="w-32"
-                aria-label="Work hours start"
+                aria-label={gt`Work hours start`}
                 value={workHours.start}
                 onChange={(event) => commitWorkHours(event.target.value, workHours.end)}
               />
-              <span className="text-xs text-muted-foreground">to</span>
+              <span className="text-xs text-muted-foreground">
+                <T context="between a start and end time">to</T>
+              </span>
               <Input
                 type="time"
                 nativeInput
                 className="w-32"
-                aria-label="Work hours end"
+                aria-label={gt`Work hours end`}
                 value={workHours.end}
                 onChange={(event) => commitWorkHours(workHours.start, event.target.value)}
               />
@@ -97,10 +102,10 @@ export function UsagePacingSettingsPanel() {
         />
         <SettingsRow
           {...searchableSetting("usage-pacing-work-days")}
-          description="Days that count toward weekly pace. Other days do not move the pace."
+          description={gt`Days that count toward weekly pace. Other days do not move the pace.`}
           control={
             <WeekdayToggleGroup
-              aria-label="Work days"
+              aria-label={gt`Work days`}
               value={settings.usagePacingWorkDays}
               onChange={(days) => void updateClientSettings({ usagePacingWorkDays: days })}
             />
@@ -108,7 +113,7 @@ export function UsagePacingSettingsPanel() {
         />
         <SettingsRow
           {...searchableSetting("usage-pacing-off-hours-weight")}
-          description="How much an hour outside work hours counts on a work day, from 0 to 1."
+          description={gt`How much an hour outside work hours counts on a work day, from 0 to 1.`}
           control={
             <NumberField
               size="sm"
@@ -126,19 +131,19 @@ export function UsagePacingSettingsPanel() {
               }}
             >
               <NumberFieldGroup>
-                <NumberFieldInput aria-label="Off-hours weight" />
+                <NumberFieldInput aria-label={gt`Off-hours weight`} />
               </NumberFieldGroup>
             </NumberField>
           }
         />
         <SettingsRow
           {...searchableSetting("usage-pacing-context-ring")}
-          description="Shows the thread's context size and prompt-cache state as a ring next to the send button. The sidebar always shows it."
+          description={gt`Shows the thread's context size and prompt-cache state as a ring next to the send button. The sidebar always shows it.`}
           resetAction={
             settings.composerContextRingEnabled !==
             DEFAULT_UNIFIED_SETTINGS.composerContextRingEnabled ? (
               <SettingResetButton
-                label="context ring in composer"
+                ariaLabel={gt`Reset context ring in composer to default`}
                 onClick={() =>
                   void updateClientSettings({
                     composerContextRingEnabled: DEFAULT_UNIFIED_SETTINGS.composerContextRingEnabled,
@@ -153,7 +158,7 @@ export function UsagePacingSettingsPanel() {
               onCheckedChange={(checked) =>
                 void updateClientSettings({ composerContextRingEnabled: Boolean(checked) })
               }
-              aria-label="Show context ring in composer"
+              aria-label={gt`Show context ring in composer`}
             />
           }
         />

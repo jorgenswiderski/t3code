@@ -13,6 +13,9 @@ import {
   type PaceTierColor,
   type PaceWindowRole,
 } from "@t3tools/shared/usagePacing";
+import { msg } from "gt-react";
+
+import { m, type MessageResolver } from "~/i18n/messages";
 
 export interface PacingSettings {
   readonly showSession: boolean;
@@ -256,12 +259,19 @@ export function pacingRowSpacing(rowCount: number): {
   return rowCount >= 3 ? PACING_ROW_SPACING.tight : PACING_ROW_SPACING.spacious;
 }
 
-export function pacingAriaLabel(rows: ReadonlyArray<PacingRowModel>): string {
-  if (rows.length === 0) return "Usage pacing";
-  return `Usage pacing: ${rows
-    .map(
-      (row) =>
-        `${row.shortLabel} ${row.percentText}${row.burnText ? `, burn ${row.burnText}` : ""}`,
+export function pacingAriaLabel(
+  rows: ReadonlyArray<PacingRowModel>,
+  resolve: MessageResolver = m,
+): string {
+  if (rows.length === 0) return resolve(msg("Usage pacing"));
+  const summary = rows
+    .map((row) =>
+      row.burnText
+        ? resolve(
+            msg`${{ label: row.shortLabel }} ${{ percent: row.percentText }}, burn ${{ burn: row.burnText }}`,
+          )
+        : `${row.shortLabel} ${row.percentText}`,
     )
-    .join("; ")}`;
+    .join("; ");
+  return resolve(msg`Usage pacing: ${{ summary }}`);
 }

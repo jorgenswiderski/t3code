@@ -3,6 +3,7 @@ import * as Cache from "effect/Cache";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import { rollupCheckStatuses } from "@t3tools/source-control-core/server/pullRequestChecks";
 import type { PullRequestCapabilities, PullRequestViewerPermissions } from "@t3tools/contracts";
 
 import * as BitbucketApi from "./BitbucketApi.ts";
@@ -34,7 +35,7 @@ const CAPABILITIES: PullRequestCapabilities = {
     resolve: true,
     verdicts: ["comment", "approve", "request-changes"],
   },
-  reviewers: { request: true, listCandidates: true, searchCandidates: false },
+  reviewers: { request: true, listCandidates: true, searchCandidates: true },
   edit: { changeRequest: true, comment: true },
   // Bitbucket PR properties are shared, not per-reader viewed marks.
   viewedFiles: "environment",
@@ -44,9 +45,10 @@ const REVISION_DETAILS_TTL = Duration.minutes(10);
 const REVISION_DETAILS_CAPACITY = 256;
 
 const UNAVAILABLE_REQUIREMENT = {
-  missing: "Bitbucket needs API credentials on the server. Add them in Settings → Source Control.",
+  missing:
+    "Bitbucket needs API credentials on the server. Add them in Settings → Source control & issues.",
   unauthenticated:
-    "Bitbucket rejected the configured credentials. Check them in Settings → Source Control.",
+    "Bitbucket rejected the configured credentials. Check them in Settings → Source control & issues.",
 };
 
 /**
@@ -66,7 +68,7 @@ export function bitbucketViewerPermissions(input: {
   };
 }
 
-export function bitbucketProviderFailure(
+function bitbucketProviderFailure(
   error: BitbucketPullRequestApi.BitbucketPullRequestApiError,
 ): PullRequestProviderFailure {
   if (
@@ -260,7 +262,8 @@ export const make = Effect.gen(function* () {
           api.getPullRequest(target),
           api.getDiffStat(target),
           recoverRead(api.getMergeability(target), "unknown" as const),
-          recoverRead(api.listChecks(target), []),
+          // Null keeps the last known checks state; an empty list would claim no checks exist.
+          recoverRead(api.listChecks(target), null),
           recoverRead(api.getRepositoryPermission(target), true),
         ],
         { concurrency: 5 },
@@ -282,7 +285,10 @@ export const make = Effect.gen(function* () {
             body: pullRequest.body,
             ...terminalTimes(pullRequest),
             reviewers: pullRequest.reviewers,
-            checks,
+            checks: checks ?? [],
+            ...(checks === null
+              ? {}
+              : { checksState: rollupCheckStatuses(checks.map((check) => check.status)) }),
             // Bitbucket exposes no strategy permissions; unsupported strategies fail at merge.
             mergeCapabilities: { merge: true, squash: true, rebase: true },
             viewerPermissions: bitbucketViewerPermissions({ canWrite }),
@@ -375,7 +381,11 @@ export const make = Effect.gen(function* () {
     // Bitbucket supports user reviewers only.
     listReviewerCandidates: (input) =>
       api
-        .listReviewerCandidates({ repository: input.repository, number: input.number })
+        .listReviewerCandidates({
+          repository: input.repository,
+          number: input.number,
+          query: input.query,
+        })
         .pipe(Effect.mapError(fail("listReviewerCandidates"))),
 
     setReviewerRequest: (input) =>

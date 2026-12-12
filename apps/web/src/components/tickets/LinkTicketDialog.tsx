@@ -7,6 +7,7 @@ import {
   type EnvironmentId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
+import { T, useGT } from "gt-react";
 import { useRef, useState } from "react";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -59,6 +60,7 @@ function LinkTicketDialog({
   readonly onClose: () => void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const gt = useGT();
   const [reference, setReference] = useState("");
   const [dirty, setDirty] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -90,7 +92,7 @@ function LinkTicketDialog({
     setPending(false);
     if (result._tag === "Failure") {
       const error = squashAtomCommandFailure(result);
-      setSubmitError(error instanceof Error ? error.message : "Could not link the ticket.");
+      setSubmitError(error instanceof Error ? error.message : gt`Could not link the ticket.`);
       return;
     }
     onClose();
@@ -99,24 +101,26 @@ function LinkTicketDialog({
   const validation = !dirty
     ? null
     : wrongSite
-      ? "That link is for a different Jira site than the one connected to this server."
+      ? gt`That link is for a different Jira site than the one connected to this server.`
       : parsed === null
-        ? "Use a Jira link or a key like PROJ-123."
+        ? gt`Use a Jira link or a key like PROJ-123.`
         : null;
 
   return (
     <Dialog open onOpenChange={(next) => (pending || next ? undefined : onClose())}>
       <DialogPopup className="max-w-xl" initialFocus={inputRef}>
         <DialogHeader>
-          <DialogTitle>Link Jira ticket</DialogTitle>
+          <DialogTitle>
+            <T>Link Jira ticket</T>
+          </DialogTitle>
           <DialogDescription>
-            Paste a Jira link or enter a ticket key such as PROJ-123.
+            <T>Paste a Jira link or enter a ticket key such as PROJ-123.</T>
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
           <Input
             ref={inputRef}
-            placeholder="Jira URL or PROJ-123"
+            placeholder={gt`Jira URL or PROJ-123`}
             value={reference}
             onChange={(event) => {
               setDirty(true);
@@ -137,7 +141,7 @@ function LinkTicketDialog({
         </DialogPanel>
         <DialogFooter>
           <Button type="button" variant="outline" size="sm" onClick={onClose} disabled={pending}>
-            Cancel
+            <T>Cancel</T>
           </Button>
           <Button
             type="button"
@@ -145,7 +149,7 @@ function LinkTicketDialog({
             onClick={() => void submit()}
             disabled={pending || parsed === null || wrongSite}
           >
-            {pending ? "Linking..." : "Link"}
+            {pending ? <T>Linking...</T> : <T context="verb, links a ticket">Link</T>}
           </Button>
         </DialogFooter>
       </DialogPopup>

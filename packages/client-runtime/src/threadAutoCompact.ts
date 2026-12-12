@@ -10,6 +10,8 @@ import {
   resolveDesiredAppliedAutoCompactTokens,
   resolveEffectiveAutoCompactTokens,
 } from "@t3tools/shared/threadAutoCompact";
+import { mFallback, msg } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 const THREAD_AUTO_COMPACT_PRESETS = [200_000, 300_000, 400_000] as const;
 
@@ -74,25 +76,27 @@ export type ThreadAutoCompactCustomValidation =
   | { readonly ok: false; readonly message: string };
 
 /** Checks a Custom entry: it must parse, sit in the provider's range, and stay below the window. */
-export function validateCustomAutoCompactTokens(input: {
-  readonly text: string;
-  readonly capability: ServerProviderThreadAutoCompact;
-  readonly windowTokens: number | null;
-}): ThreadAutoCompactCustomValidation {
+export function validateCustomAutoCompactTokens(
+  input: {
+    readonly text: string;
+    readonly capability: ServerProviderThreadAutoCompact;
+    readonly windowTokens: number | null;
+  },
+  resolve: M = mFallback,
+): ThreadAutoCompactCustomValidation {
   const tokens = parseAutoCompactTokensInput(input.text);
-  if (tokens === null) return { ok: false, message: "Enter a number of tokens, like 250k." };
+  if (tokens === null) {
+    return { ok: false, message: resolve(msg("Enter a number of tokens, like 250k.")) };
+  }
   const { minTokens, maxTokens } = input.capability;
   if (tokens < minTokens || tokens > maxTokens) {
-    return {
-      ok: false,
-      message: `Enter a value from ${formatAutoCompactTokens(minTokens)} to ${formatAutoCompactTokens(maxTokens)}.`,
-    };
+    const min = formatAutoCompactTokens(minTokens);
+    const max = formatAutoCompactTokens(maxTokens);
+    return { ok: false, message: resolve(msg`Enter a value from ${{ min }} to ${{ max }}.`) };
   }
   if (input.windowTokens != null && input.windowTokens > 0 && tokens >= input.windowTokens) {
-    return {
-      ok: false,
-      message: `Must be below this model's ${formatAutoCompactTokens(input.windowTokens)} window.`,
-    };
+    const window = formatAutoCompactTokens(input.windowTokens);
+    return { ok: false, message: resolve(msg`Must be below this model's ${{ window }} window.`) };
   }
   return { ok: true, tokens };
 }

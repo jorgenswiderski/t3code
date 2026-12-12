@@ -10,6 +10,9 @@ import {
   validateCustomAutoCompactTokens,
   type ThreadAutoCompactView,
 } from "@t3tools/client-runtime/thread-auto-compact";
+import { msg } from "gt-react-native";
+
+import { m, type MessageResolver } from "../../i18n/messages";
 
 /** "default" clears the value, "custom" opens the free-form input, a number is a preset. */
 export type AutoCompactSegmentValue = "default" | "custom" | number;
@@ -26,13 +29,16 @@ export interface AutoCompactControlModel {
 }
 
 /** Segments, selection and custom-input state for the thread settings "Auto-compact at" row. */
-export function presentAutoCompactControl(input: {
-  readonly view: ThreadAutoCompactView;
-  /** The user tapped "Custom…" and has not committed a value yet. */
-  readonly customOpen: boolean;
-  /** The environment session holds the operate scope. */
-  readonly canEdit: boolean;
-}): AutoCompactControlModel {
+export function presentAutoCompactControl(
+  input: {
+    readonly view: ThreadAutoCompactView;
+    /** The user tapped "Custom…" and has not committed a value yet. */
+    readonly customOpen: boolean;
+    /** The environment session holds the operate scope. */
+    readonly canEdit: boolean;
+  },
+  resolve: MessageResolver = m,
+): AutoCompactControlModel {
   const { view, customOpen, canEdit } = input;
   const selected: AutoCompactSegmentValue =
     customOpen || view.choice.kind === "custom"
@@ -42,13 +48,17 @@ export function presentAutoCompactControl(input: {
         : "default";
   return {
     options: [
-      { value: "default", label: "Default", disabled: !canEdit },
+      {
+        value: "default",
+        label: resolve(msg({ context: "auto-compact threshold, provider default" })`Default`),
+        disabled: !canEdit,
+      },
       ...view.presets.map((preset) => ({
         value: preset.tokens,
         label: preset.label,
         disabled: preset.disabled || !canEdit,
       })),
-      { value: "custom", label: "Custom…", disabled: !canEdit },
+      { value: "custom", label: resolve(msg("Custom…")), disabled: !canEdit },
     ],
     selected,
     statusText: view.statusText,

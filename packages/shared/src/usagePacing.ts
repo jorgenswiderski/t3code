@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off -- Schedule weighting and clock labels read the viewer's local calendar fields.
+// oxlint-disable effecttsgo/global-date -- Schedule weighting and clock labels read the viewer's local calendar fields.
 /**
  * Pure usage-pacing maths shared by web (and later mobile): burn projection, work-schedule
  * weighting, context tiers, prompt-cache warmth and their formatters. Ported from the
@@ -14,7 +14,7 @@ import {
   getModelSelectionBooleanOptionValue,
   getModelSelectionStringOptionValue,
 } from "./model.ts";
-import { formatDuration } from "./usageLimits.ts";
+import { formatDuration } from "./usageLimitsCopy.ts";
 
 export type PaceTier = 0 | 1 | 2 | 3;
 

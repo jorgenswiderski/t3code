@@ -12,11 +12,13 @@ import {
   visibleTicketChips,
 } from "@t3tools/client-runtime/state/thread-ticket-presentation";
 import type { ScopedThreadRef, ServerConfig, ThreadTicketKey } from "@t3tools/contracts";
+import { msg } from "gt-react";
 
 import { openLinkTicketDialog } from "../components/tickets/linkTicketDialogState";
 import { openPriorityGlyphsDialog } from "../components/tickets/priorityGlyphsDialogState";
 import type { ThreadTicketMenuState } from "../components/threadActionMenu.logic";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
+import { m, type MessageResolver } from "../i18n/messages";
 import { readEnvironmentServerConfig } from "../state/threadTickets";
 import { threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
@@ -26,7 +28,7 @@ function failureToast(title: string, error: unknown) {
     stackedThreadToast({
       type: "error",
       title,
-      description: error instanceof Error ? error.message : "An error occurred.",
+      description: error instanceof Error ? error.message : m(msg("An error occurred.")),
     }),
   );
 }
@@ -38,15 +40,20 @@ export function buildTicketMenuState(
     ServerConfig,
     "environment" | "jiraStatus" | "ticketPriorityScale" | "settings"
   > | null,
+  resolve: MessageResolver = m,
 ): ThreadTicketMenuState | undefined {
   const availability = ticketUiAvailability(config);
   if (!availability.priority) return undefined;
-  const chips = visibleTicketChips(thread.ticketLinks, {
-    jiraConnected: availability.jiraConnected,
-    siteUrl: config?.settings.jira?.siteUrl ?? null,
-  });
+  const chips = visibleTicketChips(
+    thread.ticketLinks,
+    {
+      jiraConnected: availability.jiraConnected,
+      siteUrl: config?.settings.jira?.siteUrl ?? null,
+    },
+    resolve,
+  );
   return {
-    priority: threadPriorityMenu(thread, ticketPriorityScaleOf(config)),
+    priority: threadPriorityMenu(thread, ticketPriorityScaleOf(config), resolve),
     canLink: availability.linkTicket,
     canCustomizeGlyphs: availability.jiraConnected,
     links: chips.map((chip) => ({
@@ -74,7 +81,7 @@ export function useThreadTicketActions() {
   /** `priorityId` null clears the user's own priority. */
   const setThreadPriority = (threadRef: ScopedThreadRef, priorityId: string | null) => {
     if (priorityId === null) {
-      return report("Failed to clear priority", () =>
+      return report(m(msg("Failed to clear priority")), () =>
         setPriorityCommand({
           environmentId: threadRef.environmentId,
           input: { threadId: threadRef.threadId, source: "user", priority: null },
@@ -85,10 +92,13 @@ export function useThreadTicketActions() {
       readEnvironmentServerConfig(threadRef.environmentId),
     ).find((entry) => entry.id === priorityId);
     if (!priority) {
-      failureToast("Failed to set priority", new Error("That priority is no longer available."));
+      failureToast(
+        m(msg("Failed to set priority")),
+        new Error(m(msg("That priority is no longer available."))),
+      );
       return Promise.resolve();
     }
-    return report("Failed to set priority", () =>
+    return report(m(msg("Failed to set priority")), () =>
       setPriorityCommand({
         environmentId: threadRef.environmentId,
         input: {
@@ -101,7 +111,7 @@ export function useThreadTicketActions() {
   };
 
   const unlinkThreadTicket = (threadRef: ScopedThreadRef, key: string) =>
-    report("Failed to unlink ticket", () =>
+    report(m(msg("Failed to unlink ticket")), () =>
       unlinkTicketCommand({
         environmentId: threadRef.environmentId,
         input: { threadId: threadRef.threadId, key: key as ThreadTicketKey },

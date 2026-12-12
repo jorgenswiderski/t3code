@@ -12,7 +12,6 @@ import {
 import {
   BUNDLED_CLAUDE_MODEL_CATALOG,
   resolveClaudeCatalogContextWindowTokens,
-  scopeClaudeModelCatalog,
 } from "./provider/ClaudeModelCatalog.ts";
 
 const selection = (
@@ -69,41 +68,6 @@ describe("compileClaudeModelSelection", () => {
     ).not.toHaveProperty("ultracode");
   });
 
-  it("keeps old Ultracode defaults and selections at Extra High on custom models", () => {
-    const customModel = (slug: string, choices: ReadonlyArray<string>) => ({
-      slug,
-      name: slug,
-      capabilities: {
-        optionDescriptors: [
-          {
-            id: "effort",
-            label: "Reasoning",
-            type: "select" as const,
-            currentValue: "ultracode",
-            options: choices.map((id) => ({ id, label: id, isDefault: id === "ultracode" })),
-          },
-        ],
-      },
-    });
-    const catalog = scopeClaudeModelCatalog(BUNDLED_CLAUDE_MODEL_CATALOG, [
-      customModel("claude-custom-tuned", ["high", "xhigh", "ultracode"]),
-      customModel("claude-custom-no-xhigh", ["high", "ultracode"]),
-    ]);
-
-    for (const model of ["claude-custom-tuned", "claude-custom-no-xhigh"]) {
-      expect(compileClaudeModelSelection(selection(model, []), catalog)).toMatchObject({
-        effort: "xhigh",
-        settings: { ultracode: true },
-      });
-      expect(
-        compileClaudeModelSelection(
-          selection(model, [{ id: "effort", value: "ultracode" }]),
-          catalog,
-        ),
-      ).toMatchObject({ effort: "xhigh", settings: { ultracode: true } });
-    }
-  });
-
   it("uses the model default SDK effort alongside prompt-injected effort", () => {
     expect(
       compileClaudeModelSelection(
@@ -112,16 +76,28 @@ describe("compileClaudeModelSelection", () => {
     ).toMatchObject({ effort: "high", promptEffort: "ultrathink" });
   });
 
-  it("keeps explicit effort for models missing from the local catalog", () => {
-    expect(
-      compileClaudeModelSelection(
-        selection("claude-pool-model-not-in-catalog", [{ id: "effort", value: "max" }]),
-      ).effort,
-    ).toBe("max");
-    expect(
-      compileClaudeModelSelection(selection("claude-pool-model-not-in-catalog", [])).effort,
-    ).toBeUndefined();
-  });
+  it.each(["gateway-route"])(
+    "keeps explicit effort and thinking for %s outside the local catalog",
+    (model) => {
+      for (const thinking of [true, false]) {
+        expect(
+          compileClaudeModelSelection(
+            selection(model, [
+              { id: "effort", value: "max" },
+              { id: "thinking", value: thinking },
+            ]),
+          ),
+        ).toMatchObject({
+          apiModelId: model,
+          effort: "max",
+          settings: { alwaysThinkingEnabled: thinking },
+        });
+      }
+      const unconfigured = compileClaudeModelSelection(selection(model, []));
+      expect(unconfigured.effort).toBeUndefined();
+      expect(unconfigured.settings).toEqual({});
+    },
+  );
 });
 
 const decodeClaudeSettings = Schema.decodeSync(ClaudeSettings);

@@ -1,4 +1,5 @@
 import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
+import { msg, T, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon } from "lucide-react";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
@@ -6,9 +7,9 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import type { TerminalEnvironmentTarget } from "./terminalEnvironmentTargets";
 
 const UNAVAILABLE_TEXT = {
-  "no-matching-project": "Project not added here",
-  "no-permission": "No terminal access",
-} as const;
+  "no-matching-project": msg("Project not added here"),
+  "no-permission": msg("No terminal access"),
+};
 
 export function TerminalEnvironmentMenu(props: {
   readonly targets: ReadonlyArray<TerminalEnvironmentTarget>;
@@ -19,16 +20,18 @@ export function TerminalEnvironmentMenu(props: {
   /** Icon-only trigger for narrow headers; the label moves to a tooltip. */
   readonly compact?: boolean;
 }) {
+  const gt = useGT();
+  const m = useMessages();
   const activeTarget = props.targets.find(
     (target) => target.environmentId === props.activeEnvironmentId,
   );
   const machineKindOf = (environmentId: EnvironmentId) =>
     props.machineByEnvironmentId.get(environmentId) ?? "server";
-  const label = activeTarget?.label ?? "Environment";
+  const label = activeTarget?.label ?? gt`Environment`;
   const trigger = (
     <MenuTrigger
       disabled={props.disabled}
-      aria-label={`Terminal environment: ${label}`}
+      aria-label={gt`Terminal environment: ${{ label }}`}
       render={
         <button
           type="button"
@@ -56,7 +59,9 @@ export function TerminalEnvironmentMenu(props: {
       )}
       <MenuPopup align="start" width="content">
         <MenuGroup>
-          <MenuGroupLabel>Run terminal on</MenuGroupLabel>
+          <MenuGroupLabel>
+            <T>Run terminal on</T>
+          </MenuGroupLabel>
           {props.targets.map((target) => {
             const unavailable = target.location === null || target.unavailableReason !== null;
             return (
@@ -70,12 +75,14 @@ export function TerminalEnvironmentMenu(props: {
                   <span className="flex items-center gap-1.5">
                     <span className="truncate">{target.label}</span>
                     {target.environmentId === props.activeEnvironmentId ? (
-                      <span className="text-muted-foreground text-xs">current</span>
+                      <span className="text-muted-foreground text-xs">
+                        <T context="the active terminal environment">current</T>
+                      </span>
                     ) : null}
                   </span>
                   {target.unavailableReason || !target.location ? (
                     <span className="max-w-72 truncate text-muted-foreground text-xs">
-                      {UNAVAILABLE_TEXT[target.unavailableReason ?? "no-matching-project"]}
+                      {m(UNAVAILABLE_TEXT[target.unavailableReason ?? "no-matching-project"])}
                     </span>
                   ) : (
                     // Truncate from the start so the distinguishing tail of the path stays visible.

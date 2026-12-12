@@ -54,6 +54,7 @@ const sendJira = Effect.fn("Jira.send")(
       // A redirect could carry the credential to another origin.
       Effect.provideService(FetchHttpClient.RequestInit, { redirect }),
       Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+      // oxlint-disable-next-line t3code/require-error-cause -- The transport error holds the request and its Authorization header.
       Effect.mapError(() => new JiraUnavailableError({ message: "Couldn't reach Jira." })),
     );
     const status = response.status;
@@ -87,9 +88,11 @@ const sendJira = Effect.fn("Jira.send")(
       return yield* new JiraResponseError({ status, message: `Jira returned HTTP ${status}.` });
     }
     const body = yield* response.json.pipe(
+      // oxlint-disable-next-line t3code/require-error-cause -- Errors here must not carry the request's credentials or the reply body.
       Effect.mapError(() => new JiraResponseError({ message: UNREADABLE_REPLY })),
     );
     return yield* Schema.decodeEffect(schema)(body).pipe(
+      // oxlint-disable-next-line t3code/require-error-cause -- A decode issue quotes the reply body.
       Effect.mapError(() => new JiraResponseError({ message: UNREADABLE_REPLY })),
     );
   },

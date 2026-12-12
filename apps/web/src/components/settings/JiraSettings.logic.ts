@@ -5,6 +5,9 @@ import {
   type SecretReference,
   type ServerSettingsPatch,
 } from "@t3tools/contracts";
+import { msg } from "gt-react";
+
+import { m } from "../../i18n/messages";
 
 export interface JiraDraft {
   readonly siteUrl: string;
@@ -19,13 +22,13 @@ export function jiraSettingsPatch(
 ): { readonly patch: NonNullable<ServerSettingsPatch["jira"]> } | { readonly error: string } {
   const siteUrl = normalizeJiraSiteUrl(draft.siteUrl);
   if (siteUrl === null) {
-    return { error: "Enter your Jira Cloud site, like your-team.atlassian.net." };
+    return { error: m(msg("Enter your Jira Cloud site, like your-team.atlassian.net.")) };
   }
   const email = draft.email.trim();
-  if (email === "") return { error: "Enter the email of your Atlassian account." };
+  if (email === "") return { error: m(msg("Enter the email of your Atlassian account.")) };
   const token = isSecretReference(draft.apiToken) ? draft.apiToken : draft.apiToken.trim();
   if (token !== "") return { patch: { siteUrl, email, apiToken: token } };
   // A blank token keeps the saved one.
   if (saved !== null && saved.apiToken !== "") return { patch: { siteUrl, email } };
-  return { error: "Enter an API token." };
+  return { error: m(msg("Enter an API token.")) };
 }

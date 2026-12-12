@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import { useRef } from "react";
 import { ticketPriorityScaleOf } from "@t3tools/client-runtime/state/thread-priority";
 import {
@@ -78,14 +79,15 @@ function PriorityGlyphsDialog({
   readonly glyphSettings: Readonly<Record<string, string>>;
   readonly onClose: () => void;
 }) {
+  const gt = useGT();
+  const m = useMessages();
   const canEdit = useAtomValue(serverEnvironment.updateSettings.permissionAtom(environmentId));
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
     label: "save priority glyphs",
   });
   const environments = useEnvironmentLabels(true);
   const environmentLabel =
-    environments.find((environment) => environment.environmentId === environmentId)?.label ??
-    "this environment";
+    environments.find((environment) => environment.environmentId === environmentId)?.label ?? null;
   const save = (patch: Record<string, PriorityGlyphSetting | null>) =>
     void updateSettings({ environmentId, input: { patch: { ticketPriorityGlyphs: patch } } });
   const listRef = useRef<HTMLUListElement>(null);
@@ -98,22 +100,30 @@ function PriorityGlyphsDialog({
         // Not the first tabbable (Reset all): Enter on open must never wipe every choice.
         initialFocus={() =>
           listRef.current?.querySelector<HTMLElement>(
-            '[aria-label^="Glyph for"]:not([data-disabled])',
+            "[data-priority-glyph-select]:not([data-disabled])",
           ) ?? true
         }
       >
         <DialogHeader>
-          <DialogTitle>Priority glyphs</DialogTitle>
+          <DialogTitle>
+            <T>Priority glyphs</T>
+          </DialogTitle>
           <DialogDescription>
-            Pick the glyph threads
-            {environments.length > 1 ? (
-              <>
-                {" in "}
-                <span className="font-medium text-foreground">{environmentLabel}</span>
-              </>
-            ) : null}{" "}
-            show for each Jira priority. Automatic picks the glyph closest to the priority's Jira
-            icon. Changes save right away.
+            {environments.length > 1 && environmentLabel !== null ? (
+              <T>
+                Pick the glyph threads in{" "}
+                <span className="font-medium text-foreground">
+                  <Var>{environmentLabel}</Var>
+                </span>{" "}
+                show for each Jira priority. Automatic picks the glyph closest to the priority's
+                Jira icon. Changes save right away.
+              </T>
+            ) : (
+              <T>
+                Pick the glyph threads show for each Jira priority. Automatic picks the glyph
+                closest to the priority's Jira icon. Changes save right away.
+              </T>
+            )}
           </DialogDescription>
           <div className="flex justify-end">
             <Button
@@ -122,14 +132,20 @@ function PriorityGlyphsDialog({
               disabled={!canEdit || storedIds.length === 0}
               onClick={() => save(Object.fromEntries(storedIds.map((id) => [id, null])))}
             >
-              Reset all to automatic
+              <T>Reset all to automatic</T>
             </Button>
           </div>
         </DialogHeader>
         <DialogPanel>
           {canEdit ? null : (
             <p className="pb-2 text-muted-foreground text-xs">
-              This connection can't change settings on {environmentLabel}.
+              {environmentLabel === null ? (
+                <T>This connection can't change settings on this environment.</T>
+              ) : (
+                <T>
+                  This connection can't change settings on <Var>{environmentLabel}</Var>.
+                </T>
+              )}
             </p>
           )}
           <ul ref={listRef} className="divide-y divide-border/45">
@@ -153,15 +169,18 @@ function PriorityGlyphsDialog({
                     }}
                   >
                     <SelectTrigger
-                      aria-label={`Glyph for ${entry.name}`}
+                      data-priority-glyph-select=""
+                      aria-label={gt`Glyph for ${{ priority: entry.name }}`}
                       className="w-33 shrink-0"
                       size="xs"
                     >
                       <SelectValue>
                         {choice === AUTOMATIC ? (
-                          <span className="text-muted-foreground">Automatic</span>
+                          <span className="text-muted-foreground">
+                            <T context="priority glyph choice">Automatic</T>
+                          </span>
                         ) : (
-                          glyphLabel(choice)
+                          m(glyphLabel(choice))
                         )}
                       </SelectValue>
                     </SelectTrigger>
@@ -169,9 +188,9 @@ function PriorityGlyphsDialog({
                       <SelectItem value={AUTOMATIC}>
                         <span className="flex w-full items-center gap-2">
                           <GlyphIcon glyph={automatic} />
-                          Automatic
+                          <T context="priority glyph choice">Automatic</T>
                           <span className="ms-auto ps-3 text-muted-foreground text-xs">
-                            {glyphLabel(automatic)}
+                            {m(glyphLabel(automatic))}
                           </span>
                         </span>
                       </SelectItem>
@@ -186,7 +205,7 @@ function PriorityGlyphsDialog({
                             ) : (
                               <GlyphIcon glyph={glyph} />
                             )}
-                            {glyphLabel(glyph)}
+                            {m(glyphLabel(glyph))}
                           </span>
                         </SelectItem>
                       ))}

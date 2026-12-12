@@ -15,6 +15,7 @@ import {
   parseTicketReference,
   type ThreadTicketKey,
 } from "@t3tools/contracts";
+import { useGT } from "gt-react-native";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
@@ -35,6 +36,7 @@ function sameOrigin(left: string, right: string): boolean {
 export function useThreadTicketActions(
   thread: Pick<EnvironmentThreadShell, "environmentId" | "id"> | null,
 ) {
+  const gt = useGT();
   const canOperate = useEnvironmentScope(
     thread?.environmentId ?? null,
     AuthOrchestrationOperateScope,
@@ -54,7 +56,7 @@ export function useThreadTicketActions(
     const result = await pending;
     if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
     const cause = squashAtomCommandFailure(result);
-    Dialog.alert(failureTitle, cause instanceof Error ? cause.message : "Try again.");
+    Dialog.alert(failureTitle, cause instanceof Error ? cause.message : gt`Try again.`);
   };
 
   /** `priorityId` null clears the user's own priority. */
@@ -63,7 +65,7 @@ export function useThreadTicketActions(
     const { environmentId } = thread;
     if (priorityId === null) {
       void run(
-        "Couldn't clear priority",
+        gt`Couldn't clear priority`,
         setPriorityCommand({
           environmentId,
           input: { threadId: thread.id, source: "user", priority: null },
@@ -75,11 +77,11 @@ export function useThreadTicketActions(
       (entry) => entry.id === priorityId,
     );
     if (!priority) {
-      Dialog.alert("Couldn't set priority", "That priority is no longer available.");
+      Dialog.alert(gt`Couldn't set priority`, gt`That priority is no longer available.`);
       return;
     }
     void run(
-      "Couldn't set priority",
+      gt`Couldn't set priority`,
       setPriorityCommand({
         environmentId,
         input: {
@@ -94,7 +96,7 @@ export function useThreadTicketActions(
   const unlink = (key: string) => {
     if (thread === null || !canOperate) return;
     void run(
-      "Couldn't unlink ticket",
+      gt`Couldn't unlink ticket`,
       unlinkTicketCommand({
         environmentId: thread.environmentId,
         input: { threadId: thread.id, key: key as ThreadTicketKey },
@@ -106,33 +108,33 @@ export function useThreadTicketActions(
     if (thread === null || !canOperate) return;
     const { environmentId } = thread;
     Dialog.prompt({
-      title: "Link Jira ticket",
-      message: "Paste a Jira link or enter a ticket key such as PROJ-123.",
-      placeholder: "Jira URL or PROJ-123",
+      title: gt`Link Jira ticket`,
+      message: gt`Paste a Jira link or enter a ticket key such as PROJ-123.`,
+      placeholder: gt`Jira URL or PROJ-123`,
       initialValue: "",
-      confirmText: "Link",
+      confirmText: gt({ context: "verb, links a Jira ticket" })`Link`,
       onConfirm: (reference) => {
         const config = readEnvironmentServerConfig(environmentId);
         if (!ticketUiAvailability(config).linkTicket) {
-          Dialog.alert("Couldn't link this ticket", "Jira isn't connected to this server.");
+          Dialog.alert(gt`Couldn't link this ticket`, gt`Jira isn't connected to this server.`);
           return;
         }
         const parsed = parseTicketReference(reference);
         if (parsed === null) {
-          Dialog.alert("Couldn't link this ticket", "Use a Jira link or a key like PROJ-123.");
+          Dialog.alert(gt`Couldn't link this ticket`, gt`Use a Jira link or a key like PROJ-123.`);
           return;
         }
         const siteUrl = config?.settings.jira?.siteUrl ?? null;
         if (parsed.url !== null && siteUrl !== null && !sameOrigin(parsed.url, siteUrl)) {
           Dialog.alert(
-            "Couldn't link this ticket",
-            "That link is for a different Jira site than the one connected to this server.",
+            gt`Couldn't link this ticket`,
+            gt`That link is for a different Jira site than the one connected to this server.`,
           );
           return;
         }
         const url = siteUrl !== null ? jiraBrowseUrl(siteUrl, parsed.key) : parsed.url;
         void run(
-          "Couldn't link this ticket",
+          gt`Couldn't link this ticket`,
           linkTicketCommand({
             environmentId,
             input: {
@@ -149,7 +151,8 @@ export function useThreadTicketActions(
 
   const openTicket = (url: string) => {
     void tryOpenExternalUrl(url, "ticket").then((opened) => {
-      if (!opened) Dialog.alert("Unable to open Jira ticket", "The ticket could not be opened.");
+      if (!opened)
+        Dialog.alert(gt`Unable to open Jira ticket`, gt`The ticket could not be opened.`);
     });
   };
 
