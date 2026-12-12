@@ -73,6 +73,7 @@ import {
   ThreadPullRequestSnapshot,
   ThreadPullRequestStack,
   ThreadPullRequestWatch,
+  ThreadPullRequestWatchMode,
 } from "./threadPullRequest.ts";
 import {
   ProviderApprovalDecision,
@@ -3190,6 +3191,8 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     ...ThreadPullRequestKey.fields,
     watching: Schema.Boolean,
+    /** Defaults to "active" when watching is true and omitted. */
+    mode: Schema.optional(ThreadPullRequestWatchMode),
     link: Schema.optional(
       Schema.Struct({
         url: TrimmedNonEmptyString,

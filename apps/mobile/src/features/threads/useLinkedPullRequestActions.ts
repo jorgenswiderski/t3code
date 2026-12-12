@@ -16,7 +16,12 @@ import {
   capitalizeTerm,
   sourceControlClients,
 } from "@t3tools/client-runtime/source-control-clients";
-import { AuthOrchestrationOperateScope, type ThreadPullRequestLink } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  resolveThreadPullRequestWatchMode,
+  type ThreadPullRequestLink,
+  type ThreadPullRequestWatchMode,
+} from "@t3tools/contracts";
 import * as Clipboard from "expo-clipboard";
 
 import * as Dialog from "../../components/ui/Dialog";
@@ -26,6 +31,7 @@ import type { EnvironmentRuntimeState } from "../../state/remote-runtime-types";
 import { useEnvironmentScope } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 
 type MenuAction = MenuProps["actions"][number];
 
@@ -116,18 +122,18 @@ export function useLinkedPullRequestActions(input: {
 
   const menuActions = (link: ThreadPullRequestLink): MenuAction[] => {
     const open = link.snapshot === null || link.snapshot.state === "open";
-    const watching = link.watch !== undefined;
+    const watchMode = link.watch ? resolveThreadPullRequestWatchMode(link.watch) : null;
     return [
       { id: "copy", title: "Copy link", image: "link" },
       { id: "browser", title: "Open in browser", image: "safari" },
-      ...((watching ? canWatch : canStartWatch) && open
-        ? [
-            {
-              id: "watch",
-              title: watching ? "Stop watching" : "Watch for changes",
-              image: watching ? "eye.slash" : "eye",
-            },
-          ]
+      ...(open && canStartWatch && watchMode !== "active"
+        ? [{ id: "watch-active", title: "Watch for changes", image: "eye" }]
+        : []),
+      ...(open && canStartWatch && watchMode !== "merge-only"
+        ? [{ id: "watch-merge", title: "Wake on merge", image: PullRequestGlyph.merged }]
+        : []),
+      ...(open && canWatch && watchMode !== null
+        ? [{ id: "watch-stop", title: "Stop watching", image: "eye.slash" }]
         : []),
       ...(canEdit
         ? [
@@ -142,6 +148,24 @@ export function useLinkedPullRequestActions(input: {
     ];
   };
 
+  const setWatchMode = (link: ThreadPullRequestLink, mode: ThreadPullRequestWatchMode | false) => {
+    if (thread === null) return;
+    void run(
+      "Couldn't change watching",
+      watch({
+        environmentId: thread.environmentId,
+        input: {
+          threadId: thread.id,
+          host: link.host,
+          repository: link.repository,
+          number: link.number,
+          watching: mode !== false,
+          ...(mode === false ? {} : { mode }),
+        },
+      }),
+    );
+  };
+
   const onMenuAction = (link: ThreadPullRequestLink, action: string) => {
     if (action === "copy") void Clipboard.setStringAsync(link.url);
     else if (action === "browser")
@@ -154,20 +178,9 @@ export function useLinkedPullRequestActions(input: {
           Dialog.alert(`Unable to open ${shortLabel}`, `The ${singular} could not be opened.`);
         }
       });
-    else if (action === "watch" && thread !== null)
-      void run(
-        "Couldn't change watching",
-        watch({
-          environmentId: thread.environmentId,
-          input: {
-            threadId: thread.id,
-            host: link.host,
-            repository: link.repository,
-            number: link.number,
-            watching: link.watch === undefined,
-          },
-        }),
-      );
+    else if (action === "watch-active") setWatchMode(link, "active");
+    else if (action === "watch-merge") setWatchMode(link, "merge-only");
+    else if (action === "watch-stop") setWatchMode(link, false);
     else if (action === "unlink") setLinked(link, false);
   };
 

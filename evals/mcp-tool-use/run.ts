@@ -1325,15 +1325,19 @@ export const t3Default = (
     }
     case "watch_pull_request":
       sample.linked.add(pr().url);
-      return { ...pr(), watching: true, wasWatching: false };
+      return { ...pr(), watching: true, mode: "active", wasWatching: false };
     case "unwatch_pull_request":
-      return { ...pr(), watching: false, wasWatching: true };
+      if (input.stopCompletely === true) {
+        return { ...pr(), watching: false, mode: null, wasWatching: true };
+      }
+      return { ...pr(), watching: true, mode: "merge-only", wasWatching: true };
     case "list_thread_pull_requests":
       return {
         pullRequests: [...sample.linked].map((url) => ({
           ...linkedEntry(sample, url),
           source: "agent",
           watching: false,
+          watchMode: null,
         })),
         chains: [],
       };

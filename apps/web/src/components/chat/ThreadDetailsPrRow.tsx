@@ -8,7 +8,12 @@ import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { selectEnvironmentQueryData } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId, ProjectId, PullRequestRef } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  ProjectId,
+  PullRequestRef,
+  ThreadPullRequestWatchMode,
+} from "@t3tools/contracts";
 import {
   ArrowUpRightIcon,
   EyeIcon,
@@ -92,6 +97,7 @@ export function ThreadDetailsPrRow({
   openAriaLabel,
   onOpen,
   onActed,
+  watchMode,
   onStopWatching,
 }: {
   environmentId: EnvironmentId;
@@ -104,6 +110,7 @@ export function ThreadDetailsPrRow({
   openAriaLabel: string;
   onOpen: (event: ReactMouseEvent<HTMLElement>) => void;
   onActed?: () => void;
+  watchMode?: ThreadPullRequestWatchMode | undefined;
   onStopWatching?: (() => void) | undefined;
 }) {
   const serverConfigs = useServerConfigs();
@@ -363,6 +370,7 @@ export function ThreadDetailsPrRow({
 
   const watching =
     onStopWatching !== undefined && (detail?.state ?? pr?.state ?? "open") === "open";
+  const mergeOnly = watchMode === "merge-only";
   const watchControl = (part: "secondary" | "icon") =>
     watching ? (
       <Tooltip>
@@ -374,15 +382,25 @@ export function ThreadDetailsPrRow({
               size="sm"
               part={part}
               className="group/watch"
-              aria-label={`Stop watching #${number}`}
+              aria-label={mergeOnly ? `Stop merge wake for #${number}` : `Stop watching #${number}`}
               onClick={onStopWatching}
             />
           }
         >
-          <EyeIcon
-            aria-hidden
-            className={cn(part === "icon" ? "size-3.5" : "size-4", "group-hover/watch:hidden")}
-          />
+          {mergeOnly ? (
+            <PullRequestGlyph.merged
+              aria-hidden
+              className={cn(
+                part === "icon" ? "size-3.5" : "size-4",
+                "text-muted-foreground/80 group-hover/watch:hidden",
+              )}
+            />
+          ) : (
+            <EyeIcon
+              aria-hidden
+              className={cn(part === "icon" ? "size-3.5" : "size-4", "group-hover/watch:hidden")}
+            />
+          )}
           <EyeOffIcon
             aria-hidden
             className={cn(
@@ -392,8 +410,9 @@ export function ThreadDetailsPrRow({
           />
         </TooltipTrigger>
         <TooltipPopup side="top">
-          Watching: the agent wakes when checks finish, someone comments, or the branch conflicts.
-          Click to stop.
+          {mergeOnly
+            ? `Wakes agent when #${number} merges or closes. Click to stop.`
+            : "Watching: the agent wakes when checks finish, someone comments, or the branch conflicts. Click to stop."}
         </TooltipPopup>
       </Tooltip>
     ) : null;

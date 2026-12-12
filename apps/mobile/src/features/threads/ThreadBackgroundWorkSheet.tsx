@@ -5,7 +5,15 @@ import {
   presentPendingBackgroundWork,
   type PendingBackgroundWorkItem,
 } from "@t3tools/client-runtime/state/thread-execution";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import {
+  isMergeOnlyPullRequestWatchTask,
+  isPullRequestWatchTask,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import type {
+  EnvironmentId,
+  OrchestrationV2PendingBackgroundTask,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
 import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -15,6 +23,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { environmentThreadShells } from "../../state/threads";
+import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 
 const KIND_LABELS = {
   subagent: "Subagent",
@@ -32,7 +41,8 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
   const thread = useAtomValue(
     environmentThreadShells.threadShellAtom(scopeThreadRef(target.environmentId, target.threadId)),
   );
-  const presentation = presentPendingBackgroundWork(thread?.pendingBackgroundTasks ?? []);
+  const pendingTasks = thread?.pendingBackgroundTasks ?? [];
+  const presentation = presentPendingBackgroundWork(pendingTasks);
   const openThread = (threadId: ThreadId) => {
     void Haptics.selectionAsync();
     // A thread replaces the leaf sheet so workspace back navigation still works.
@@ -54,7 +64,12 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
         </Text>
       ) : (
         presentation.items.map((item) => (
-          <BackgroundWorkRow key={item.taskId} item={item} onOpen={openThread} />
+          <BackgroundWorkRow
+            key={item.taskId}
+            item={item}
+            task={pendingTasks.find((candidate) => candidate.taskId === item.taskId)}
+            onOpen={openThread}
+          />
         ))
       )}
     </ScrollView>
@@ -69,23 +84,38 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
 
 function BackgroundWorkRow(props: {
   readonly item: PendingBackgroundWorkItem;
+  readonly task: OrchestrationV2PendingBackgroundTask | undefined;
   readonly onOpen: (threadId: ThreadId) => void;
 }) {
-  const { item } = props;
+  const { item, task } = props;
   const childThreadId = item.childThreadId;
+  const mergeOnlyWatch = task !== undefined && isMergeOnlyPullRequestWatchTask(task);
+  const prWatch = task !== undefined && isPullRequestWatchTask(task);
+  const symbolName = mergeOnlyWatch
+    ? PullRequestGlyph.merged
+    : prWatch
+      ? "eye"
+      : item.kind === "subagent"
+        ? "person.2"
+        : item.kind === "monitor"
+          ? "clock"
+          : "terminal";
+  const subtitle = mergeOnlyWatch
+    ? "In inbox · Wakes on merge"
+    : prWatch
+      ? "Pull request watch"
+      : KIND_LABELS[item.kind];
   const row = (
     <View className="flex-row items-center gap-3 border-b border-border py-3.5">
       <SymbolView
-        name={
-          item.kind === "subagent" ? "person.2" : item.kind === "monitor" ? "clock" : "terminal"
-        }
+        name={symbolName}
         size={15}
         tintColorClassName="accent-foreground-muted"
         type="monochrome"
       />
       <View className="min-w-0 flex-1">
         <Text className="font-t3-medium text-sm text-foreground">{item.label}</Text>
-        <Text className="text-xs text-foreground-muted">{KIND_LABELS[item.kind]}</Text>
+        <Text className="text-xs text-foreground-muted">{subtitle}</Text>
       </View>
       {childThreadId === undefined ? null : (
         <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-subtle" />

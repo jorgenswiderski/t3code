@@ -1,10 +1,12 @@
 import {
   CommandId,
+  resolveThreadPullRequestWatchMode,
   type OrchestrationProjectShell,
   type OrchestrationV2ThreadShell,
   type SourceControlProviderKind,
   type ThreadId,
   type ThreadPullRequestLink,
+  type ThreadPullRequestWatchMode,
 } from "@t3tools/contracts";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 import * as Cause from "effect/Cause";
@@ -137,6 +139,7 @@ function entryOf(
     url: link.url,
     source: link.source,
     watching: link.watch !== undefined,
+    watchMode: link.watch ? resolveThreadPullRequestWatchMode(link.watch) : null,
     state: link.snapshot?.state ?? null,
     title: link.snapshot?.title ?? null,
     headBranch: link.snapshot?.headBranch ?? null,
@@ -261,8 +264,10 @@ const make = Effect.gen(function* () {
         : Effect.fail(new Failure({ cause }));
 
   const setWatching = Effect.fn("PullRequestsToolkit.setWatching")(function* (
-    input: PullRequestTargetInput,
-    watching: boolean,
+    input: PullRequestTargetInput & {
+      readonly stopCompletely?: boolean | undefined;
+    },
+    action: "watch" | "unwatch",
   ) {
     const thread = yield* requireThread(PullRequestWatchFailedError, input.threadId);
     const project = yield* projectOf(thread, PullRequestWatchFailedError);
@@ -271,13 +276,23 @@ const make = Effect.gen(function* () {
       threadPullRequestsOf(shell).find(
         (link) => link.source !== "stack-dismissed" && threadPullRequestKeysEqual(link, target),
       );
-    if (watching && thread.lineage.relationshipToParent === "subagent") {
+    if (action === "watch" && thread.lineage.relationshipToParent === "subagent") {
       return yield* new PullRequestWatchFromSubagentError();
     }
     const before = watchedLink(thread);
-    if (watching && before?.snapshot?.state === "merged") {
+    if (action === "watch" && before?.snapshot?.state === "merged") {
       return yield* new PullRequestNotOpenError({ state: "merged" });
     }
+    const isOpen = before?.snapshot == null || before.snapshot.state === "open";
+    const downgradeToMergeOnly =
+      action === "unwatch" &&
+      input.stopCompletely !== true &&
+      thread.lineage.relationshipToParent !== "subagent" &&
+      before?.watch !== undefined &&
+      isOpen;
+    const watching = action === "watch" || downgradeToMergeOnly;
+    const mode: ThreadPullRequestWatchMode | undefined =
+      action === "watch" ? "active" : downgradeToMergeOnly ? "merge-only" : undefined;
     yield* engine
       .dispatch({
         type: "thread.pull-request.watch",
@@ -287,17 +302,20 @@ const make = Effect.gen(function* () {
         repository: target.repository,
         number: target.number,
         watching,
+        ...(mode !== undefined ? { mode } : {}),
         ...(watching ? { link: { url: target.url, source: "agent" as const } } : {}),
       })
       .pipe(Effect.catchCause(dispatchFailure(PullRequestWatchFailedError)));
     const after = yield* requireThread(PullRequestWatchFailedError, thread.id);
+    const afterLink = watchedLink(after);
     return {
       host: target.host,
       repository: target.repository,
       number: target.number,
       url: target.url,
-      watching: watchedLink(after)?.watch !== undefined,
+      watching: afterLink?.watch !== undefined,
       wasWatching: before?.watch !== undefined,
+      mode: afterLink?.watch ? resolveThreadPullRequestWatchMode(afterLink.watch) : null,
     };
   });
 
@@ -520,8 +538,8 @@ const make = Effect.gen(function* () {
         Effect.map(listThreadPullRequests),
       ),
     ),
-    watch_pull_request: writesThread((input) => setWatching(input, true)),
-    unwatch_pull_request: writesThread((input) => setWatching(input, false)),
+    watch_pull_request: writesThread((input) => setWatching(input, "watch")),
+    unwatch_pull_request: writesThread((input) => setWatching(input, "unwatch")),
     write_pull_request_guides: McpToolAccess.writesWithCapability((input) =>
       Effect.gen(function* () {
         const located = yield* locateAll(input.pullRequests);

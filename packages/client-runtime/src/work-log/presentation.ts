@@ -25,6 +25,7 @@ import { classifyToolActivity } from "@t3tools/shared/toolActivity";
 import { toolOutputIndicatesFailure } from "@t3tools/shared/toolOutput";
 
 import {
+  readT3ToolResultData,
   summarizeT3ToolCalls,
   t3ToolResultIndicatesFailure,
   type T3ToolSummaryCall,
@@ -168,7 +169,8 @@ function workEntryToolOutput(
 function resolveT3McpToolPresentation(
   definition: T3McpToolDefinition | null,
   status: string | undefined,
-  data?: unknown,
+  rawInput?: unknown,
+  rawOutput?: unknown,
 ) {
   if (!definition) return null;
   const [action, running, completed, detail] = definition.labels;
@@ -193,12 +195,15 @@ function resolveT3McpToolPresentation(
     definition.summaryAction === "unwatch-pr"
       ? definition.summaryAction
       : undefined;
-  const payload = asRecord(data);
-  const input =
-    asRecord(payload?.arguments) ?? asRecord(payload?.input) ?? asRecord(payload?.rawInput);
+  const input = asRecord(rawInput);
+  const output = readT3ToolResultData(rawOutput);
   const urlTarget =
-    typeof input?.url === "string" ? sourceControlClients.parseChangeRequestUrl(input.url) : null;
-  const number = urlTarget?.link.number ?? input?.number;
+    typeof input?.url === "string"
+      ? sourceControlClients.parseChangeRequestUrl(input.url)
+      : typeof output?.url === "string"
+        ? sourceControlClients.parseChangeRequestUrl(output.url)
+        : null;
+  const number = urlTarget?.link.number ?? input?.number ?? output?.number;
   const { shortLabel } = (urlTarget?.definition ?? sourceControlClients.get(undefined))
     .changeRequest;
   const target =
@@ -209,8 +214,22 @@ function resolveT3McpToolPresentation(
     number > 0
       ? `${shortLabel} #${number}`
       : detail;
+  let displayName = `${verb} ${target}`;
+  if (actionKind === "watch-pr") {
+    const mergeOnly = output?.mode === "merge-only" || input?.mode === "merge-only";
+    if (mergeOnly && (status === "completed" || status === "inProgress" || status === undefined)) {
+      displayName = `Waiting for ${target} to merge`;
+    }
+  } else if (actionKind === "unwatch-pr") {
+    const mergeOnly = output?.watching === true && output?.mode === "merge-only";
+    if (mergeOnly && status === "completed") {
+      displayName = `Waiting for ${target} to merge`;
+    } else if (output === undefined && status === "inProgress" && input?.stopCompletely !== true) {
+      displayName = `Updating watch on ${target}`;
+    }
+  }
   return {
-    displayName: `${verb} ${target}`,
+    displayName,
     icon: definition.icon,
     ...(actionKind === undefined ? {} : { action: actionKind }),
   };
@@ -231,15 +250,15 @@ export function resolveWorkEntryToolPresentation(
   >,
   fallbackStatus?: "inProgress" | "completed",
 ) {
-  const definition = resolveT3McpToolDefinition(
-    workEntryToolName(entry),
-    workEntryToolInput(entry),
-  );
+  const rawInput = workEntryToolInput(entry);
+  const rawOutput = workEntryToolOutput(entry);
+  const definition = resolveT3McpToolDefinition(workEntryToolName(entry), rawInput);
   const status = entry.toolLifecycleStatus ?? fallbackStatus;
   return resolveT3McpToolPresentation(
     definition,
-    definition && t3ToolResultIndicatesFailure(workEntryToolOutput(entry)) ? "failed" : status,
-    entry.toolData,
+    definition && t3ToolResultIndicatesFailure(rawOutput) ? "failed" : status,
+    rawInput,
+    rawOutput,
   );
 }
 

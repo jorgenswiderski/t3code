@@ -203,4 +203,42 @@ describe("resolveWorkEntryToolPresentation", () => {
       }),
     ).toBeNull();
   });
+
+  it("renders truthful merge-only vs full-stop labels for watch and unwatch pull request tools", () => {
+    const url = "https://github.com/acme/web/pull/42";
+    expect(
+      resolveWorkEntryToolPresentation({
+        label: "T3-code.unwatch_pull_request",
+        toolLifecycleStatus: "completed",
+        toolData: { arguments: { url }, result: { watching: true, mode: "merge-only" } },
+      })?.displayName,
+    ).toBe("Waiting for PR #42 to merge");
+    expect(
+      resolveWorkEntryToolPresentation({
+        label: "T3-code.unwatch_pull_request",
+        toolLifecycleStatus: "completed",
+        toolData: {
+          arguments: { url, stopCompletely: true },
+          result: { watching: false, mode: null },
+        },
+      })?.displayName,
+    ).toBe("Stopped watching PR #42");
+    expect(
+      resolveWorkEntryToolPresentation({
+        label: "T3-code.unwatch_pull_request",
+        toolLifecycleStatus: "inProgress",
+        toolData: { arguments: { url } },
+      })?.displayName,
+    ).toBe("Updating watch on PR #42");
+    expect(
+      resolveWorkEntryToolPresentation({
+        label: "T3-code.watch_pull_request",
+        toolLifecycleStatus: "completed",
+        toolData: {
+          arguments: { url, mode: "merge-only" },
+          result: { watching: true, mode: "merge-only" },
+        },
+      })?.displayName,
+    ).toBe("Waiting for PR #42 to merge");
+  });
 });

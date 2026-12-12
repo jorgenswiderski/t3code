@@ -79,8 +79,26 @@ export const ThreadPullRequestKey = Schema.Struct({
 });
 export type ThreadPullRequestKey = typeof ThreadPullRequestKey.Type;
 
+/** active: full PR monitoring (holds thread in Working). merge-only: wakes only on merge/close (stays in Inbox). */
+export const ThreadPullRequestWatchMode = Schema.Literals(["active", "merge-only"]);
+export type ThreadPullRequestWatchMode = typeof ThreadPullRequestWatchMode.Type;
+
+export function resolveThreadPullRequestWatchMode(
+  watch: Pick<ThreadPullRequestWatch, "mode">,
+): ThreadPullRequestWatchMode;
+export function resolveThreadPullRequestWatchMode(
+  watch: Pick<ThreadPullRequestWatch, "mode"> | undefined,
+): ThreadPullRequestWatchMode | undefined;
+export function resolveThreadPullRequestWatchMode(
+  watch: Pick<ThreadPullRequestWatch, "mode"> | undefined,
+): ThreadPullRequestWatchMode | undefined {
+  return watch === undefined ? undefined : (watch.mode ?? "active");
+}
+
 export const ThreadPullRequestWatch = Schema.Struct({
   startedAt: IsoDateTime,
+  /** Defaults to "active" when omitted on persisted watches saved before modes existed. */
+  mode: Schema.optional(ThreadPullRequestWatchMode),
   headSha: Schema.NullOr(TrimmedNonEmptyString),
   failedChecks: Schema.Array(TrimmedNonEmptyString),
   passed: Schema.Boolean,

@@ -645,4 +645,35 @@ describe("presentPendingBackgroundWork", () => {
     ]);
     expect(presentation?.items[0]?.label).toBe("mv a.ts b.ts\ncat > b.ts <<'EOF'\nexport {};\nEOF");
   });
+
+  it("presents merge-only PR watches directly without prefixing Running", () => {
+    const single = presentPendingBackgroundWork([
+      {
+        taskId: "pull-request-watch:github.com/acme/app#42",
+        kind: "monitor",
+        description: "Wakes on merge · #42",
+      },
+    ]);
+    expect(single).toMatchObject({
+      title: "Wakes on merge · #42",
+      waiting: false,
+    });
+
+    const multiple = presentPendingBackgroundWork([
+      {
+        taskId: "pull-request-watch:github.com/acme/app#42",
+        kind: "monitor",
+        description: "Wakes on merge · #42",
+      },
+      {
+        taskId: "pull-request-watch:github.com/acme/app#43",
+        kind: "monitor",
+        description: "Wakes on merge · #43",
+      },
+    ]);
+    expect(multiple).toMatchObject({
+      title: "Wakes on merge · 2 pull requests",
+      waiting: false,
+    });
+  });
 });

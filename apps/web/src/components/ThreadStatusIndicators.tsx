@@ -10,13 +10,14 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { pullRequestDetailToVcsStatus } from "@t3tools/client-runtime/state/pull-requests";
 import {
   resolveEnvironmentMachineKind,
+  resolveThreadPullRequestWatchMode,
   type EnvironmentId,
   type ScopedThreadRef,
   type ThreadLinkedPullRequest,
   type ThreadPullRequestLink,
   type VcsStatusResult,
 } from "@t3tools/contracts";
-import { FolderGit2Icon, TerminalIcon } from "lucide-react";
+import { EyeIcon, FolderGit2Icon, TerminalIcon } from "lucide-react";
 import { useEnvironment, usePrimaryEnvironmentId } from "../state/environments";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { useProject } from "../state/entities";
@@ -336,6 +337,9 @@ export function ThreadPullRequestsMiniList({
     <ul className="flex flex-col gap-1">
       {lines.map((line) => {
         const snapshot = line.link.snapshot;
+        const open = snapshot === null || snapshot.state === "open";
+        const watchMode =
+          open && line.link.watch ? resolveThreadPullRequestWatchMode(line.link.watch) : null;
         const presentation =
           snapshot === null
             ? null
@@ -350,9 +354,26 @@ export function ThreadPullRequestsMiniList({
             depth={line.depth}
             onOpenPullRequest={onOpenPullRequest}
           >
-            {line.stack ? (
-              <span className="ml-auto shrink-0 pl-1 text-3xs">
-                {line.stack.kind === "native" ? "stack" : "chain"} · {line.stack.size}
+            {watchMode !== null || line.stack ? (
+              <span className="ml-auto inline-flex shrink-0 items-center gap-1.5 pl-1">
+                {watchMode === "merge-only" ? (
+                  <PullRequestGlyph.merged
+                    role="img"
+                    aria-label="Wakes on merge"
+                    className="size-3 text-muted-foreground"
+                  />
+                ) : watchMode === "active" ? (
+                  <EyeIcon
+                    role="img"
+                    aria-label="Watching"
+                    className="size-3 text-muted-foreground"
+                  />
+                ) : null}
+                {line.stack ? (
+                  <span className="text-3xs">
+                    {line.stack.kind === "native" ? "stack" : "chain"} · {line.stack.size}
+                  </span>
+                ) : null}
               </span>
             ) : null}
           </ThreadPullRequestMiniListItem>

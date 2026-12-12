@@ -68,6 +68,11 @@ export function t3ToolResultIndicatesFailure(output: unknown): boolean {
   return readResult(output).failed;
 }
 
+/** Unwrap provider MCP result envelopes into the structured result payload, when present. */
+export function readT3ToolResultData(output: unknown): Record<string, unknown> | undefined {
+  return readResult(output).data;
+}
+
 function countEntities(ids: ReadonlyArray<string | undefined>): number {
   return (
     new Set(ids.filter((value) => value !== undefined)).size +
@@ -426,16 +431,35 @@ export function summarizeT3ToolCalls(
     case "set-priority":
       label = phrase("Set", "set", "thread priority");
       break;
-    case "watch-pr":
-      label = phrase("Watching", "watch", quantity(selected.length, "pull request"));
-      break;
-    case "unwatch-pr":
-      label = phrase(
-        "Stopped watching",
-        "stop watching",
-        quantity(selected.length, "pull request"),
+    case "watch-pr": {
+      const mergeOnly = selected.every(
+        (call) => call.output?.mode === "merge-only" || call.input?.mode === "merge-only",
       );
+      label = mergeOnly
+        ? completed.length > 0
+          ? `Waiting for ${quantity(selected.length, "pull request")} to merge`
+          : `Tried to watch ${quantity(selected.length, "pull request")} for merge`
+        : phrase("Watching", "watch", quantity(selected.length, "pull request"));
       break;
+    }
+    case "unwatch-pr": {
+      const mergeOnlyCount = selected.filter(
+        (call) => call.output?.watching === true && call.output?.mode === "merge-only",
+      ).length;
+      const stoppedCount = selected.length - mergeOnlyCount;
+      if (completed.length > 0 && mergeOnlyCount === selected.length) {
+        label = `Waiting for ${quantity(selected.length, "pull request")} to merge`;
+      } else if (completed.length > 0 && mergeOnlyCount > 0 && stoppedCount > 0) {
+        label = `Waiting for ${quantity(mergeOnlyCount, "pull request")} to merge, stopped watching ${stoppedCount}`;
+      } else {
+        label = phrase(
+          "Stopped watching",
+          "stop watching",
+          quantity(selected.length, "pull request"),
+        );
+      }
+      break;
+    }
     case "list-prs":
       label = phrase(
         "Checked",

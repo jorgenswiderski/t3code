@@ -7,6 +7,7 @@ import {
   PullRequestReviewGuideRun,
   PullRequestState,
   ThreadPullRequestLinkSource,
+  ThreadPullRequestWatchMode,
   TrimmedNonEmptyString,
   ThreadId,
 } from "@t3tools/contracts";
@@ -256,6 +257,7 @@ export const WatchPullRequestResult = Schema.Struct({
   ...PullRequestIdentity,
   watching: Schema.Boolean,
   wasWatching: Schema.Boolean,
+  mode: Schema.NullOr(ThreadPullRequestWatchMode),
 });
 export type WatchPullRequestResult = typeof WatchPullRequestResult.Type;
 
@@ -263,6 +265,7 @@ export const ThreadPullRequestEntry = Schema.Struct({
   ...PullRequestIdentity,
   source: ThreadPullRequestLinkSource,
   watching: Schema.Boolean,
+  watchMode: Schema.NullOr(ThreadPullRequestWatchMode),
   state: Schema.NullOr(PullRequestState),
   title: Schema.NullOr(Schema.String),
   headBranch: Schema.NullOr(Schema.String),
@@ -372,6 +375,16 @@ const ListThreadPullRequestsTool = Tool.make("list_thread_pull_requests", {
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false);
 
+const UnwatchPullRequestInput = Schema.Struct({
+  ...PullRequestTargetInput.fields,
+  stopCompletely: Schema.optional(
+    Schema.Boolean.annotate({
+      description:
+        "Default false (switches an open watched PR to merge-only in Inbox). Pass true to remove the watch.",
+    }),
+  ),
+});
+
 const WatchPullRequestTool = Tool.make("watch_pull_request", {
   description:
     "Watch an open PR for this thread, linking it first if needed. T3 wakes you on failed checks, passed required checks, new comments or reviews, conflicts, or a merge or close, which ends the watch. Handle old comments first. Only later ones wake you. After this call, end your turn. The watch stays on after other wakes, so do not call this again on a wake. A wake is not a merge decision. Check readiness yourself.",
@@ -388,8 +401,9 @@ const WatchPullRequestTool = Tool.make("watch_pull_request", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromSubagents);
 
 const UnwatchPullRequestTool = Tool.make("unwatch_pull_request", {
-  description: "Stop watching a PR for this thread. It stays linked.",
-  parameters: PullRequestTargetInput,
+  description:
+    "Hand back a watched PR. On an open watched PR, switches to merge-only (returns thread to Inbox; wakes on merge or close). Pass stopCompletely: true to remove the watch. The PR stays linked.",
+  parameters: UnwatchPullRequestInput,
   success: WatchPullRequestResult,
   failure: PullRequestToolError,
   dependencies,
