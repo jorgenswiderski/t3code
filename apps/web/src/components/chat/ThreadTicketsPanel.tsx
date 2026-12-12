@@ -13,6 +13,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { ChevronDownIcon, PlusIcon, TicketIcon, XIcon } from "lucide-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import type { MouseEvent } from "react";
 
 import { useOpenLink } from "../../browser/useOpenLink";
@@ -38,15 +39,19 @@ import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import { THREAD_DETAILS_PANEL_LABEL_CLASS } from "./threadDetailsPanelStyles";
 
 function TicketTooltipBody({ chip }: { readonly chip: TicketChip }) {
-  const syncedAgo = chip.syncedAt ? formatRelativeTimeLabel(chip.syncedAt) : "";
-  const source = syncedAgo ? `${chip.sourceLabel} \u00b7 synced ${syncedAgo}` : chip.sourceLabel;
+  const gt = useGT();
+  const m = useMessages();
+  const syncedAgo = chip.syncedAt ? formatRelativeTimeLabel(chip.syncedAt, undefined, m) : "";
+  const source = syncedAgo
+    ? gt`${{ source: chip.sourceLabel }} \u00b7 synced ${{ syncedAgo }}`
+    : chip.sourceLabel;
   return (
     <div className="flex min-w-0 max-w-80 flex-col gap-1.5 px-1 py-2 text-xs leading-snug">
       <div className="min-w-0 font-medium text-foreground">{chip.title ?? chip.key}</div>
       <div className="grid gap-1 text-foreground/75">
         <div className="min-w-0 truncate">
           <span className={ticketChipIconToneClass(chip)}>{ticketChipStatusText(chip)}</span>
-          {chip.priorityName ? ` \u00b7 Priority ${chip.priorityName}` : null}
+          {chip.priorityName ? ` \u00b7 ${gt`Priority ${{ priority: chip.priorityName }}`}` : null}
         </div>
         <div className="min-w-0 truncate">{source}</div>
       </div>
@@ -66,6 +71,7 @@ function TicketRow({
   onOpen,
   onUnlink,
 }: TicketRowActions & { chip: TicketChip }) {
+  const gt = useGT();
   const fallback = ticketChipFallbackText(chip);
   return (
     <li
@@ -133,7 +139,7 @@ function TicketRow({
             size="icon-xs"
             variant="ghost"
             part="icon"
-            aria-label={`Unlink ${chip.key}`}
+            aria-label={gt`Unlink ${{ key: chip.key }}`}
             onClick={() => onUnlink(chip.key)}
           >
             <XIcon aria-hidden className="size-3" />
@@ -190,6 +196,8 @@ export function ThreadTicketsPanel(props: {
   readonly threadId: ThreadId;
 }) {
   const { environmentId, threadId } = props;
+  const gt = useGT();
+  const m = useMessages();
   const threadRef = scopeThreadRef(environmentId, threadId);
   const thread = useQuietThreadShell(threadRef);
   const config = useEnvironment(environmentId)?.serverConfig ?? null;
@@ -204,10 +212,14 @@ export function ThreadTicketsPanel(props: {
 
   const availability = ticketUiAvailability(config);
   if (!availability.priority || thread === null) return null;
-  const chips = visibleTicketChips(thread.ticketLinks, {
-    jiraConnected: availability.jiraConnected,
-    siteUrl: config?.settings.jira?.siteUrl ?? null,
-  });
+  const chips = visibleTicketChips(
+    thread.ticketLinks,
+    {
+      jiraConnected: availability.jiraConnected,
+      siteUrl: config?.settings.jira?.siteUrl ?? null,
+    },
+    m,
+  );
   const canLink = availability.linkTicket && canOperate;
   if (chips.length === 0 && !canLink) return null;
   const notice = jiraSyncNotice(config?.jiraStatus);
@@ -218,14 +230,14 @@ export function ThreadTicketsPanel(props: {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: "Unable to open ticket",
-          description: error instanceof Error ? error.message : "An error occurred.",
+          title: gt`Unable to open ticket`,
+          description: error instanceof Error ? error.message : gt`An error occurred.`,
         }),
       ),
     );
   };
 
-  const groups = groupTicketChips(chips);
+  const groups = groupTicketChips(chips, m);
   const unreachableCount = chips.filter((chip) => chip.unreachable).length;
   const rowActions = {
     canOperate,
@@ -236,7 +248,7 @@ export function ThreadTicketsPanel(props: {
   return (
     <ThreadDetailsSection
       headingId="thread-details-tickets-heading"
-      title="Jira tickets"
+      title={gt`Jira tickets`}
       data-thread-tickets-panel=""
       actions={
         <>
@@ -247,7 +259,11 @@ export function ThreadTicketsPanel(props: {
                 {!expanded && unreachableCount > 0 ? (
                   <>
                     {" \u00b7 "}
-                    <span className="text-warning-foreground">{unreachableCount} unreachable</span>
+                    <span className="text-warning-foreground">
+                      <T>
+                        <Var>{unreachableCount}</Var> unreachable
+                      </T>
+                    </span>
                   </>
                 ) : null}
               </span>
@@ -256,7 +272,7 @@ export function ThreadTicketsPanel(props: {
                 variant="ghost"
                 part="icon"
                 aria-expanded={expanded}
-                aria-label={`${expanded ? "Collapse" : "Expand"} Jira tickets`}
+                aria-label={expanded ? gt`Collapse Jira tickets` : gt`Expand Jira tickets`}
                 onClick={() => setTicketsExpanded(sectionKey, !expanded)}
               >
                 <ChevronDownIcon
@@ -277,14 +293,16 @@ export function ThreadTicketsPanel(props: {
                     size="icon-xs"
                     variant="ghost"
                     part="icon"
-                    aria-label="Link Jira ticket"
+                    aria-label={gt`Link Jira ticket`}
                     onClick={() => openLinkTicketDialog(threadRef)}
                   />
                 }
               >
                 <PlusIcon aria-hidden className="size-3.5" />
               </TooltipTrigger>
-              <TooltipPopup side="top">Link Jira ticket</TooltipPopup>
+              <TooltipPopup side="top">
+                <T>Link Jira ticket</T>
+              </TooltipPopup>
             </Tooltip>
           ) : null}
         </>
@@ -308,8 +326,7 @@ export function ThreadTicketsPanel(props: {
           )}
           {notice ? (
             <p className="px-2.5 pt-1 text-2xs text-muted-foreground">
-              Jira could not be reached since{" "}
-              {formatDayAwareTimestamp(notice.since, timestampFormat)}. Showing the last known data.
+              {gt`Jira could not be reached since ${{ since: formatDayAwareTimestamp(notice.since, timestampFormat, undefined, undefined, m) }}. Showing the last known data.`}
             </p>
           ) : null}
         </>

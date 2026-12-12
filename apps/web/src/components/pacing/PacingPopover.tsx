@@ -1,4 +1,5 @@
 import { useNavigate } from "@tanstack/react-router";
+import { T } from "gt-react";
 import { useState, type ReactNode } from "react";
 
 import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
@@ -98,7 +99,7 @@ export function PacingPopover(props: {
                 void navigate({ to: "/usage" });
               }}
             >
-              Usage details →
+              <T>Usage details →</T>
             </button>
             <button
               type="button"
@@ -108,7 +109,7 @@ export function PacingPopover(props: {
                 void navigate({ to: "/settings/usage-pacing" });
               }}
             >
-              Settings
+              <T>Settings</T>
             </button>
           </div>
         </div>

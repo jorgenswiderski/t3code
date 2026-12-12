@@ -1,12 +1,14 @@
-import { useAtomSet, useAtomValue } from "@effect/atom-react";
+import { useAtomValue } from "@effect/atom-react";
 import type { SidebarInboxSortOrder } from "@t3tools/contracts/settings";
 import { AsyncResult } from "effect/reactivity";
+import { useMemo } from "react";
 
-import { mobilePreferencesAtom, updateMobilePreferencesAtom } from "../../state/preferences";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+import { useAtomCommand } from "../../state/use-atom-command";
 
 export function useThreadListV2ShelfPreferences() {
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
-  const savePreferences = useAtomSet(updateMobilePreferencesAtom);
+  const savePreferences = useAtomCommand(saveMobilePreferences);
   const loaded = AsyncResult.isSuccess(preferencesResult);
   const snoozedShelfExpanded =
     loaded && preferencesResult.value.threadListSnoozedShelfExpanded === true;
@@ -18,11 +20,19 @@ export function useThreadListV2ShelfPreferences() {
     : "returned";
   const workingShelfExpanded =
     loaded && preferencesResult.value.threadListWorkingShelfExpanded === true;
+  const boringSidebarEnabled = loaded && preferencesResult.value.boringSidebarEnabled === true;
+  const collapsedFolders = loaded
+    ? preferencesResult.value.threadListCollapsedProjectFolders
+    : null;
+  const collapsedProjectFolderKeys = useMemo(
+    () => new Set(collapsedFolders ?? []),
+    [collapsedFolders],
+  );
 
   // Transforms read optimistic state so same-frame presses toggle twice.
   const toggleSnoozedShelf = () => {
     if (!loaded) return;
-    savePreferences({
+    void savePreferences({
       transform: (current) => ({
         threadListSnoozedShelfExpanded: current.threadListSnoozedShelfExpanded !== true,
       }),
@@ -30,7 +40,7 @@ export function useThreadListV2ShelfPreferences() {
   };
   const toggleSettledShelf = () => {
     if (!loaded) return;
-    savePreferences({
+    void savePreferences({
       transform: (current) => ({
         threadListSettledShelfExpanded: current.threadListSettledShelfExpanded !== true,
       }),
@@ -38,16 +48,26 @@ export function useThreadListV2ShelfPreferences() {
   };
   const toggleWorkingShelf = () => {
     if (!loaded) return;
-    savePreferences({
+    void savePreferences({
       transform: (current) => ({
         threadListWorkingShelfExpanded: current.threadListWorkingShelfExpanded !== true,
       }),
     });
   };
+  const toggleProjectFolder = (folderKey: string) => {
+    if (!loaded) return;
+    void savePreferences({
+      transform: (current) => {
+        const next = new Set(current.threadListCollapsedProjectFolders ?? []);
+        if (!next.delete(folderKey)) next.add(folderKey);
+        return { threadListCollapsedProjectFolders: [...next] };
+      },
+    });
+  };
 
   const setInboxSortOrder = (inboxSortOrder: SidebarInboxSortOrder) => {
     if (!loaded) return;
-    savePreferences({ inboxSortOrder });
+    void savePreferences({ inboxSortOrder });
   };
 
   return {
@@ -58,8 +78,11 @@ export function useThreadListV2ShelfPreferences() {
     inboxSortOrder,
     setInboxSortOrder,
     workingShelfExpanded,
+    boringSidebarEnabled,
+    collapsedProjectFolderKeys,
     toggleSettledShelf,
     toggleSnoozedShelf,
     toggleWorkingShelf,
+    toggleProjectFolder,
   } as const;
 }

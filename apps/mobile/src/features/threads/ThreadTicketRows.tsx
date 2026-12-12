@@ -5,6 +5,7 @@ import type {
   threadPriorityMenu,
 } from "@t3tools/client-runtime/state/thread-ticket-presentation";
 import * as Clipboard from "expo-clipboard";
+import { msg, part, plural, T, useGT, useMessages } from "gt-react-native";
 import { memo } from "react";
 import { Pressable, View } from "react-native";
 
@@ -12,6 +13,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Menu } from "../../components/ui/Menu";
 import type { MenuProps } from "../../components/ui/Menu.types";
+import { m, type MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/cn";
 import { buildPriorityMenuAction } from "./thread-ticket-menu";
 import type { ThreadTicketActions } from "./useThreadTicketActions";
@@ -56,14 +58,26 @@ function cardChipTintClass(chip: TicketChip): string | null {
 }
 
 /** Spoken form of the inbox card's ticket chip, appended to the row's accessibility label. */
-export function threadCardTicketAccessibilityLabel(card: {
-  readonly chip: TicketChip;
-  readonly others: number;
-}): string {
-  const { chip, others } = card;
+export function threadCardTicketAccessibilityLabel(
+  card: {
+    readonly chip: TicketChip;
+    readonly others: number;
+  },
+  resolve: MessageResolver = m,
+): string {
+  const { chip, others: count } = card;
+  const key = chip.key;
   const status = statusPresentation(chip).text;
-  const more = others > 0 ? ` and ${others} more ${others === 1 ? "ticket" : "tickets"}` : "";
-  return `Jira ${chip.key}, ${status}${more}`;
+  if (count === 0) return resolve(msg`Jira ${{ key }}, ${{ status }}`);
+  return resolve(
+    msg`${plural(
+      { count },
+      {
+        one: part`Jira ${{ key }}, ${{ status }} and ${{ count }} more ticket`,
+        other: part`Jira ${{ key }}, ${{ status }} and ${{ count }} more tickets`,
+      },
+    )}`,
+  );
 }
 
 /** Non-interactive: the row press opens the thread, and tiny tap targets inside rows are poor on touch. */
@@ -75,7 +89,6 @@ export function ThreadCardTicketChip(props: {
   readonly mutedTextClassName: string;
   readonly faintTextClassName: string;
   readonly selectedTintClassName: string;
-  readonly monoFontFamily: string;
 }) {
   const { chip, others, selected } = props;
   const tint = selected
@@ -84,11 +97,7 @@ export function ThreadCardTicketChip(props: {
   return (
     <View className="shrink-0 flex-row items-center gap-1" testID="thread-card-ticket">
       <SymbolView name="ticket" size={12} tintColorClassName={tint} type="monochrome" />
-      <Text
-        className={cn("text-xs", props.mutedTextClassName)}
-        style={{ fontFamily: props.monoFontFamily }}
-        numberOfLines={1}
-      >
+      <Text className={cn("font-mono text-xs", props.mutedTextClassName)} numberOfLines={1}>
         {chip.key}
       </Text>
       {others > 0 ? (
@@ -108,18 +117,19 @@ export const TicketChipRow = memo(function TicketChipRow(props: {
   readonly actions: ThreadTicketActions;
 }) {
   const { chip, actions } = props;
+  const gt = useGT();
   const status = statusPresentation(chip);
   const reasonText = chip.status.kind === "unreachable" ? chip.status.reasonText : null;
   const url = chip.url;
   const menuActions: MenuAction[] = [
-    ...(url ? [{ id: "open", title: "Open in Jira", image: "safari" }] : []),
-    ...(url ? [{ id: "copy", title: "Copy link", image: "link" }] : []),
+    ...(url ? [{ id: "open", title: gt`Open in Jira`, image: "safari" }] : []),
+    ...(url ? [{ id: "copy", title: gt`Copy link`, image: "link" }] : []),
     // Existing links stay removable whatever the Jira connection state.
     ...(actions.canOperate
       ? [
           {
             id: "unlink",
-            title: "Unlink",
+            title: gt({ context: "verb, removes a Jira ticket link" })`Unlink`,
             image: "xmark",
             attributes: { destructive: true },
           },
@@ -129,8 +139,8 @@ export const TicketChipRow = memo(function TicketChipRow(props: {
   const row = (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${chip.key}, ${chip.title ?? "no title"}, ${status.text}${reasonText ? `, ${reasonText}` : ""}, ${chip.sourceLabel}`}
-      accessibilityHint={menuActions.length > 0 ? "Touch and hold for actions." : undefined}
+      accessibilityLabel={`${chip.key}, ${chip.title ?? gt`no title`}, ${status.text}${reasonText ? `, ${reasonText}` : ""}, ${chip.sourceLabel}`}
+      accessibilityHint={menuActions.length > 0 ? gt`Touch and hold for actions.` : undefined}
       accessibilityState={{ disabled: url === null }}
       testID={`ticket-chip-${chip.key}`}
       disabled={url === null}
@@ -151,8 +161,7 @@ export const TicketChipRow = memo(function TicketChipRow(props: {
       >
         <View className="flex-row items-center gap-2">
           <Text
-            className="shrink-0 text-xs text-foreground-muted"
-            style={{ fontFamily: "Menlo" }}
+            className="shrink-0 font-mono text-xs text-foreground-muted"
             testID={chip.unreachable ? "ticket-chip-unreachable" : undefined}
           >
             {chip.key}
@@ -167,7 +176,7 @@ export const TicketChipRow = memo(function TicketChipRow(props: {
           numberOfLines={2}
           ellipsizeMode="tail"
         >
-          {chip.title ?? "Waiting for Jira"}
+          {chip.title ?? <T>Waiting for Jira</T>}
         </Text>
         <Text className="text-xs text-foreground-tertiary" numberOfLines={1}>
           {reasonText ? `${reasonText} · ${chip.sourceLabel}` : chip.sourceLabel}
@@ -197,18 +206,23 @@ export function ThreadPriorityRow(props: {
   readonly actions: ThreadTicketActions;
 }) {
   const { indicator, menu, actions } = props;
-  const current = indicator?.tooltip ?? "None";
+  const gt = useGT();
+  const messages = useMessages();
+  const current = indicator?.tooltip ?? gt({ context: "no priority set" })`None`;
+  const spokenPriority = indicator?.accessibilityLabel ?? gt({ context: "no priority set" })`none`;
   const row = (
     <View
       accessible
       accessibilityRole={actions.canOperate ? "button" : "text"}
-      accessibilityLabel={`Priority: ${indicator?.accessibilityLabel ?? "none"}`}
-      accessibilityHint={actions.canOperate ? "Opens the priority menu." : undefined}
+      accessibilityLabel={gt`Priority: ${{ spokenPriority }}`}
+      accessibilityHint={actions.canOperate ? gt`Opens the priority menu.` : undefined}
       testID="thread-priority-row"
       className="flex-row items-center gap-3 px-4 py-2.5"
     >
       <SymbolView name="flag" size={20} tintColorClassName="accent-icon-muted" />
-      <Text className="text-base font-t3-medium text-foreground">Priority</Text>
+      <Text className="text-base font-t3-medium text-foreground">
+        <T>Priority</T>
+      </Text>
       <Text className="min-w-0 flex-1 text-right text-sm text-foreground-muted" numberOfLines={1}>
         {current}
       </Text>
@@ -220,8 +234,8 @@ export function ThreadPriorityRow(props: {
   if (!actions.canOperate) return row;
   return (
     <Menu
-      title="Priority"
-      actions={buildPriorityMenuAction(menu).subactions ?? []}
+      title={gt`Priority`}
+      actions={buildPriorityMenuAction(menu, messages).subactions ?? []}
       onPressAction={({ nativeEvent }) => actions.handleTicketMenuAction(nativeEvent.event)}
     >
       {row}

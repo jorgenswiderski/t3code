@@ -4,6 +4,7 @@ import {
   ticketHoverSummary,
   visibleTicketChips,
 } from "@t3tools/client-runtime/state/thread-ticket-presentation";
+import { T, useGT, useMessages, Var } from "gt-react";
 import { TicketIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
@@ -27,8 +28,10 @@ export function ThreadTicketHoverFooter({
   readonly pullRequests: ReactNode;
   readonly className: string;
 }) {
+  const gt = useGT();
+  const m = useMessages();
   const context = useAtomValue(environmentTicketChipContextAtom(thread.environmentId));
-  const chips = context === null ? [] : visibleTicketChips(thread.ticketLinks, context);
+  const chips = context === null ? [] : visibleTicketChips(thread.ticketLinks, context, m);
   if (chips.length === 0) {
     return pullRequests === null ? null : <div className={className}>{pullRequests}</div>;
   }
@@ -36,14 +39,22 @@ export function ThreadTicketHoverFooter({
   const moreParts = [
     summary.hiddenUnreachable > 0 ? (
       <span key="unreachable" className="text-warning-foreground">
-        {summary.hiddenUnreachable} unreachable
+        <T>
+          <Var>{summary.hiddenUnreachable}</Var> unreachable
+        </T>
       </span>
     ) : null,
-    summary.hiddenDone > 0 ? <span key="done">{summary.hiddenDone} done</span> : null,
+    summary.hiddenDone > 0 ? (
+      <span key="done">
+        <T>
+          <Var>{summary.hiddenDone}</Var> done
+        </T>
+      </span>
+    ) : null,
   ].filter((part) => part !== null);
   return (
     <div className={cn(className, "flex flex-col gap-2")}>
-      <ul className="flex flex-col gap-1" aria-label="Jira tickets">
+      <ul className="flex flex-col gap-1" aria-label={gt`Jira tickets`}>
         {summary.lines.map((chip) => {
           const fallback = ticketChipFallbackText(chip);
           return (
@@ -70,7 +81,9 @@ export function ThreadTicketHoverFooter({
         })}
         {summary.hidden > 0 ? (
           <li className="ps-5">
-            +{summary.hidden} more
+            <T>
+              +<Var>{summary.hidden}</Var> more
+            </T>
             {moreParts.map((part) => (
               <span key={part.key}> · {part}</span>
             ))}

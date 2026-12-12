@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
   CommandId,
   ProjectId,
@@ -31,7 +32,10 @@ const makeAdapter = (id: ProviderInstanceId) =>
   }) as ProviderAdapter.ProviderAdapterV2["Service"];
 
 const layerDatabase = SqlitePersistence.layerMemory;
-const layerProjectionStore = ProjectionStore.layer.pipe(Layer.provide(layerDatabase));
+const layerProjectionStore = ProjectionStore.layer.pipe(
+  Layer.provide(layerDatabase),
+  Layer.provide(NodeCrypto.layerDigest),
+);
 const layerTest = Layer.mergeAll(
   layerDatabase,
   layerProjectionStore,

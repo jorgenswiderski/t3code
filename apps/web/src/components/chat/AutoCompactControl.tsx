@@ -4,6 +4,7 @@ import {
   type ThreadAutoCompactView,
 } from "@t3tools/client-runtime/thread-auto-compact";
 import type { ServerProviderThreadAutoCompact } from "@t3tools/contracts";
+import { T, useGT, useMessages } from "gt-react";
 import { useEffect, useState } from "react";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { Input } from "../ui/input";
@@ -34,6 +35,8 @@ function CustomTokensInput(props: {
   readonly onEditingChange: ((editing: boolean) => void) | undefined;
 }) {
   const { onEditingChange } = props;
+  const gt = useGT();
+  const m = useMessages();
   const [text, setText] = useState(props.initialText);
   const [error, setError] = useState<string | null>(null);
 
@@ -47,11 +50,14 @@ function CustomTokensInput(props: {
       setError(null);
       return;
     }
-    const result = validateCustomAutoCompactTokens({
-      text,
-      capability: props.capability,
-      windowTokens: props.windowTokens,
-    });
+    const result = validateCustomAutoCompactTokens(
+      {
+        text,
+        capability: props.capability,
+        windowTokens: props.windowTokens,
+      },
+      m,
+    );
     if (!result.ok) {
       setError(result.message);
       return;
@@ -66,9 +72,9 @@ function CustomTokensInput(props: {
         size="compact"
         inputMode="numeric"
         autoFocus={props.initialText.length === 0}
-        aria-label="Custom auto-compact threshold"
+        aria-label={gt`Custom auto-compact threshold`}
         aria-invalid={error !== null}
-        placeholder="e.g. 250k"
+        placeholder={gt`e.g. 250k`}
         disabled={props.disabled}
         value={text}
         onChange={(event) => {
@@ -113,15 +119,18 @@ export function AutoCompactControl(props: {
   readonly onEditingChange?: ((editing: boolean) => void) | undefined;
 }) {
   const { view } = props;
+  const gt = useGT();
   const [customOpen, setCustomOpen] = useState(view.choice.kind === "custom");
   const status = view.statusText ?? props.fallbackStatus;
 
   return (
     <>
       <Separator />
-      <div className="text-secondary-label text-2xs">Auto-compact at</div>
+      <div className="text-secondary-label text-2xs">
+        <T>Auto-compact at</T>
+      </div>
       <ToggleGroup
-        aria-label="Auto-compact at"
+        aria-label={gt`Auto-compact at`}
         className="w-full *:flex-auto"
         disabled={props.disabled}
         value={[pressedValue(view, customOpen)]}
@@ -137,13 +146,17 @@ export function AutoCompactControl(props: {
           props.onChange(next === DEFAULT_VALUE ? null : Number(next));
         }}
       >
-        <Toggle value={DEFAULT_VALUE}>Default</Toggle>
+        <Toggle value={DEFAULT_VALUE}>
+          <T context="auto-compact threshold choice">Default</T>
+        </Toggle>
         {view.presets.map((preset) => (
           <Toggle key={preset.tokens} value={String(preset.tokens)} disabled={preset.disabled}>
             {preset.label}
           </Toggle>
         ))}
-        <Toggle value={CUSTOM_VALUE}>Custom…</Toggle>
+        <Toggle value={CUSTOM_VALUE}>
+          <T>Custom…</T>
+        </Toggle>
       </ToggleGroup>
       {props.disabled && props.disabledReason ? (
         <div className="text-pretty text-secondary-label text-2xs">{props.disabledReason}</div>

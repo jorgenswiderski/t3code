@@ -68,6 +68,8 @@ const THREAD_PAYLOAD_EVENT_TYPES: Record<ThreadPayloadEvent["type"], true> = {
   "thread.marked-unread": true,
   "thread.metadata-updated": true,
   "thread.pull-request-synced": true,
+  "thread.issue-synced": true,
+  "thread.tool-overrides-updated": true,
   "thread.runtime-mode-updated": true,
   "thread.interaction-mode-updated": true,
   "thread.auto-compact-updated": true,

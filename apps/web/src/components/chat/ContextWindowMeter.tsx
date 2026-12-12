@@ -15,6 +15,8 @@ import type { ModelSelection, TimestampFormat } from "@t3tools/contracts";
 import type { RequestIdentity } from "@t3tools/shared/usagePacing";
 import { Minimize2Icon } from "lucide-react";
 import { useRef, useState } from "react";
+import { T, useGT, useMessages } from "gt-react";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { PACE_TIER_CLASSES } from "../pacing/paceTierClasses";
 import { ThreadContextGlyph, useThreadContextGlyphModel } from "../pacing/ThreadContextGlyph";
 import {
@@ -34,8 +36,6 @@ function formatPercentage(value: number | null): string | null {
   }
   return `${Math.round(value)}%`;
 }
-
-const EMPTY_USAGE_MESSAGE = "Usage appears after the first message.";
 
 /**
  * Composer context ring and its popover. `usage: null` is a thread that has not started: the ring
@@ -76,6 +76,10 @@ export function ContextWindowMeter(props: {
   const emptyWindowTokens = autoCompact?.windowTokens ?? null;
   const emptyModel = emptyThreadContextGlyphModel(emptyWindowTokens);
   const [open, setOpen] = useState(false);
+  const gt = useGT();
+  const m = useMessages();
+  const locale = useFormattingLocale();
+  const emptyUsageMessage = gt`Usage appears after the first message.`;
   const customInputFocusedRef = useRef(false);
   const onCustomInputFocusChange = (focused: boolean) => {
     customInputFocusedRef.current = focused;
@@ -92,7 +96,11 @@ export function ContextWindowMeter(props: {
   const tickFraction = autoCompact?.view.tickFraction ?? null;
   const barTickLeft = barTickLeftPercent(tickFraction);
   const compactsAutomaticallyMessage = usage?.compactsAutomatically
-    ? formatContextWindowCompactionMessage(autoCompact?.appliedTokens ?? usage.autoCompactThreshold)
+    ? formatContextWindowCompactionMessage(
+        autoCompact?.appliedTokens ?? usage.autoCompactThreshold,
+        m,
+        locale,
+      )
     : null;
 
   return (
@@ -122,7 +130,7 @@ export function ContextWindowMeter(props: {
             className="size-7"
             aria-label={
               isEmpty
-                ? `Context window. ${EMPTY_USAGE_MESSAGE}`
+                ? gt`Context window. Usage appears after the first message.`
                 : formatGlyphTooltip(model, timestampFormat)
             }
           >
@@ -150,23 +158,27 @@ export function ContextWindowMeter(props: {
       >
         <div className="flex flex-col gap-2 p-(--floating-content-inset)">
           <div className="flex items-center justify-between gap-3">
-            <div className="font-medium text-muted-foreground text-xs">Context Window</div>
+            <div className="font-medium text-muted-foreground text-xs">
+              <T>Context Window</T>
+            </div>
             {usage === null ? (
               <div className="text-secondary-label text-2xs tabular-nums">
-                {windowTokens !== null ? `0 / ${formatContextWindowTokens(windowTokens)}` : "0"}
+                {windowTokens !== null
+                  ? `0 / ${formatContextWindowTokens(windowTokens, locale)}`
+                  : "0"}
               </div>
             ) : usage.maxTokens !== null && usedPercentage ? (
               <div className="text-secondary-label text-2xs tabular-nums">
                 <span>{usedPercentage}</span>
                 <span className="mx-1">·</span>
                 <span>
-                  {formatContextWindowTokens(usage.usedTokens)}/
-                  {formatContextWindowTokens(usage.maxTokens ?? null)}
+                  {formatContextWindowTokens(usage.usedTokens, locale)}/
+                  {formatContextWindowTokens(usage.maxTokens ?? null, locale)}
                 </span>
               </div>
             ) : (
               <div className="text-secondary-label text-2xs tabular-nums">
-                {formatContextWindowTokens(usage.usedTokens)}
+                {formatContextWindowTokens(usage.usedTokens, locale)}
               </div>
             )}
           </div>
@@ -178,7 +190,7 @@ export function ContextWindowMeter(props: {
                 aria-valuemin={0}
                 aria-valuemax={100}
                 aria-valuenow={Math.round(normalizedPercentage)}
-                aria-label="Context window usage"
+                aria-label={gt`Context window usage`}
               >
                 {isEmpty ? null : (
                   <div
@@ -200,22 +212,26 @@ export function ContextWindowMeter(props: {
             </div>
           ) : null}
           {isEmpty ? (
-            <div className="text-pretty text-secondary-label text-2xs">{EMPTY_USAGE_MESSAGE}</div>
+            <div className="text-pretty text-secondary-label text-2xs">{emptyUsageMessage}</div>
           ) : null}
           {cacheClause ? (
             <div className="text-pretty text-secondary-label text-2xs">{cacheClause}</div>
           ) : null}
           {showTotalProcessed ? (
             <div className="flex items-center justify-between gap-3 text-2xs leading-4">
-              <span className="text-secondary-label">Total processed</span>
+              <span className="text-secondary-label">
+                <T>Total processed</T>
+              </span>
               <span className="font-medium tabular-nums text-secondary-label">
-                {formatContextWindowTokens(totalProcessedTokens)}
+                {formatContextWindowTokens(totalProcessedTokens, locale)}
               </span>
             </div>
           ) : null}
           {usage?.cost != null ? (
             <div className="flex items-center justify-between gap-3 text-2xs leading-4">
-              <span className="text-secondary-label">Cost</span>
+              <span className="text-secondary-label">
+                <T>Cost</T>
+              </span>
               <span className="font-medium tabular-nums text-secondary-label">
                 {formatContextWindowCost(usage.cost)}
               </span>
@@ -247,7 +263,7 @@ export function ContextWindowMeter(props: {
                 onClick={onCompact}
               >
                 <Minimize2Icon aria-hidden="true" />
-                {compactQueues ? "Queue compaction" : "Compact context"}
+                {compactQueues ? <T>Queue compaction</T> : <T>Compact context</T>}
               </Button>
               {compactDisabled && compactDisabledReason ? (
                 <div className="text-pretty text-secondary-label text-2xs">

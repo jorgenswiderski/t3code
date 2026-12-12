@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off -- Fixtures build local-time instants to exercise DST and zone handling.
+// oxlint-disable effecttsgo/global-date -- Fixtures build local-time instants to exercise DST and zone handling.
 import {
   ProviderInstanceId,
   type OrchestrationV2ProviderTurnTokenUsage,

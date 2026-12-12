@@ -9,6 +9,7 @@ import {
   visibleTicketChips,
 } from "@t3tools/client-runtime/state/thread-ticket-presentation";
 import { ticketPriorityScaleOf } from "@t3tools/client-runtime/state/thread-priority";
+import { T, useGT, Var } from "gt-react-native";
 import { useMemo } from "react";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -36,6 +37,7 @@ export function ThreadTicketsSheet(
   _props: StaticScreenProps<{ readonly environmentId: string; readonly threadId: string }>,
 ) {
   const navigation = useNavigation();
+  const gt = useGT();
   const insets = useSafeAreaInsets();
   const { selectedThread, selectedEnvironmentRuntime } = useThreadSelection();
   const config = selectedEnvironmentRuntime?.serverConfig ?? null;
@@ -89,14 +91,18 @@ export function ThreadTicketsSheet(
             ) : null}
             {notice ? (
               <Text className="px-4 pt-2 pb-1 text-xs text-foreground-muted" testID="jira-notice">
-                Jira could not be reached since {formatSince(notice.since)}. Showing the last known
-                data.
+                <T>
+                  Jira could not be reached since <Var>{formatSince(notice.since)}</Var>. Showing
+                  the last known data.
+                </T>
               </Text>
             ) : null}
           </View>
         }
         ListEmptyComponent={
-          <Text className="pt-6 text-center text-sm text-foreground-muted">No linked tickets.</Text>
+          <Text className="pt-6 text-center text-sm text-foreground-muted">
+            <T>No linked tickets.</T>
+          </Text>
         }
       />
     </View>
@@ -105,13 +111,13 @@ export function ThreadTicketsSheet(
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
       <SheetHeader
-        title="Jira tickets"
+        title={gt`Jira tickets`}
         onClose={() => navigation.goBack()}
         actions={
           availability.linkTicket && actions.canOperate
             ? [
                 {
-                  accessibilityLabel: "Link Jira ticket",
+                  accessibilityLabel: gt`Link Jira ticket`,
                   icon: "plus",
                   onPress: actions.promptLink,
                 },

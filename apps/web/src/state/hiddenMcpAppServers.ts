@@ -1,11 +1,11 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { setMcpAppServerHidden as queueMcpAppServerHidden } from "@t3tools/client-runtime/state/hidden-mcp-app-servers";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { msg } from "gt-react";
 import { toastManager } from "~/components/ui/toast";
+import { m } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { serverEnvironment } from "~/state/server";
-
-const OUTDATED_SERVER_MESSAGE = "This environment's server may need an update.";
 
 export async function setMcpAppServerHidden(
   environmentId: EnvironmentId,
@@ -30,13 +30,15 @@ export async function setMcpAppServerHidden(
   if (outcome._tag === "Interrupted") return false;
   toastManager.add({
     type: "error",
-    title: `Could not ${hidden ? "hide" : "show"} apps from ${server}`,
+    title: hidden
+      ? m(msg`Could not hide apps from ${{ server }}`)
+      : m(msg`Could not show apps from ${{ server }}`),
     description:
       outcome._tag === "Failed"
         ? outcome.error instanceof Error
           ? outcome.error.message
-          : "The save failed. Try reconnecting and saving again."
-        : OUTDATED_SERVER_MESSAGE,
+          : m(msg("The save failed. Try reconnecting and saving again."))
+        : m(msg("This environment's server may need an update.")),
   });
   return false;
 }

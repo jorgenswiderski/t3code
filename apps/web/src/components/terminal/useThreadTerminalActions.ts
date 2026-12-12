@@ -28,7 +28,9 @@ import {
   selectThreadTerminalUiState,
   useTerminalUiStateStore,
 } from "../../terminalUiStateStore";
+import { closingTerminalIds, holdTerminalIdWhileClosing } from "./closingTerminals";
 import { resolveTerminalEnvironmentTargets } from "./terminalEnvironmentTargets";
+import { terminalInputWriter } from "./terminalInputWriter";
 
 /** Where a new terminal starts. Omitted fields fall back to the thread's project and worktree. */
 export interface TerminalLaunchLocation {
@@ -109,6 +111,7 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
       ...panelSurfaces.flatMap((surface) =>
         surface.kind === "terminal" ? surface.terminalIds : [],
       ),
+      ...(threadRef ? closingTerminalIds(threadRef) : []),
     ]);
     const canReuse =
       knownSessions !== null &&
@@ -201,7 +204,7 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
     )
       return;
     const threadId = target.threadId;
-    void (async () => {
+    void holdTerminalIdWhileClosing(target, terminalId, async () => {
       const closeResult = await closeTerminalCommand({
         environmentId,
         input: { threadId, terminalId, deleteHistory: true },
@@ -213,16 +216,27 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
       ) {
         await writeTerminal({ environmentId, input: { threadId, terminalId, data: "exit\n" } });
       }
-    })();
+    });
   };
 
-  const writeToTerminal = (terminalId: string, data: string) => {
+  /** Splits input longer than one `terminal.write`, queued behind input typed into the drawer. */
+  const writeToTerminal = async (terminalId: string, data: string) => {
     const environmentId = terminalEnvironmentId(terminalId);
     if (!threadRef || environmentId === null || !canWrite(environmentId)) return null;
-    return writeTerminal({
-      environmentId,
-      input: { threadId: threadRef.threadId, terminalId, data },
-    });
+    const { threadId } = threadRef;
+    const results: Array<Awaited<ReturnType<typeof writeTerminal>>> = [];
+    await terminalInputWriter(JSON.stringify([environmentId, threadId, terminalId]))(
+      data,
+      async (chunk, framing) => {
+        const result = await writeTerminal({
+          environmentId,
+          input: { threadId, terminalId, data: chunk, ...framing },
+        });
+        results.push(result);
+        return result._tag === "Success";
+      },
+    );
+    return results.find((result) => result._tag === "Failure") ?? results.at(-1) ?? null;
   };
 
   return {

@@ -5,6 +5,7 @@ import {
   threadCardTicket,
   type TicketChip,
 } from "@t3tools/client-runtime/state/thread-ticket-presentation";
+import { part, plural, useGT, useMessages } from "gt-react";
 import { TicketIcon } from "lucide-react";
 import type { MouseEvent, ReactNode } from "react";
 
@@ -34,12 +35,10 @@ function chipSize(key: string, others: number): ChipSize {
 
 /**
  * The meta line is `@container/meta group/meta`. Thresholds are the chip's widest text in its
- * bucket plus the PR badge, provider icon and gaps; the diff needs room beyond the PR badge.
+ * bucket plus the PR badge, provider icon and gaps.
  */
 export const TICKET_CHIP_PR_HIDE_CLASS =
   "@max-[160px]/meta:group-has-[[data-ticket-chip=s]]/meta:hidden @max-[182px]/meta:group-has-[[data-ticket-chip=m]]/meta:hidden @max-[203px]/meta:group-has-[[data-ticket-chip=l]]/meta:hidden @max-[232px]/meta:group-has-[[data-ticket-chip=xl]]/meta:hidden";
-export const TICKET_CHIP_DIFF_HIDE_CLASS =
-  "@max-[216px]/meta:group-has-[[data-ticket-chip=s]]/meta:hidden @max-[238px]/meta:group-has-[[data-ticket-chip=m]]/meta:hidden @max-[259px]/meta:group-has-[[data-ticket-chip=l]]/meta:hidden @max-[288px]/meta:group-has-[[data-ticket-chip=xl]]/meta:hidden";
 
 /**
  * Mounted only for threads with visible ticket links; renders `fallback` when the environment has
@@ -58,20 +57,18 @@ export function ThreadCardTicketSlot({
   readonly fallback: ReactNode;
   readonly onOpenTicketList: (() => void) | null;
 }) {
+  const m = useMessages();
   const context = useAtomValue(environmentTicketChipContextAtom(thread.environmentId));
   const scale = useAtomValue(environmentTicketPriorityScaleAtom(thread.environmentId));
-  const cardTicket = context === null ? null : threadCardTicket(thread, scale, context);
+  const cardTicket = context === null ? null : threadCardTicket(thread, scale, context, m);
   if (cardTicket === null) return fallback;
   return (
-    <>
-      <ThreadCardTicketChip
-        thread={thread}
-        chip={cardTicket.chip}
-        others={cardTicket.others}
-        onOpenTicketList={onOpenTicketList}
-      />
-      <span className="flex-1" />
-    </>
+    <ThreadCardTicketChip
+      thread={thread}
+      chip={cardTicket.chip}
+      others={cardTicket.others}
+      onOpenTicketList={onOpenTicketList}
+    />
   );
 }
 
@@ -86,13 +83,15 @@ function ThreadCardTicketChip({
   readonly others: number;
   readonly onOpenTicketList: (() => void) | null;
 }) {
+  const gt = useGT();
   const threadRef = scopeThreadRef(thread.environmentId, thread.id);
   const openLink = useOpenLink(threadRef);
   const statusText = ticketChipStatusText(chip);
+  const key = chip.key;
   const label =
     others > 0
-      ? `Jira ${chip.key} and ${others} more ${others === 1 ? "ticket" : "tickets"}`
-      : `Jira ${chip.key}, ${statusText}`;
+      ? gt`Jira ${{ key }} and ${plural({ others }, { one: part`${{ others }} more ticket`, other: part`${{ others }} more tickets` })}`
+      : gt`Jira ${{ key }}, ${{ statusText }}`;
   const opensLink = others === 0 && chip.url !== null;
 
   const openTicket = (event: MouseEvent<HTMLElement>) => {
@@ -103,8 +102,8 @@ function ThreadCardTicketChip({
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: "Unable to open ticket",
-          description: error instanceof Error ? error.message : "An error occurred.",
+          title: gt`Unable to open ticket`,
+          description: error instanceof Error ? error.message : gt`An error occurred.`,
         }),
       ),
     );
@@ -128,7 +127,7 @@ function ThreadCardTicketChip({
       <span className="font-mono">{chip.key}</span> · {chip.title ?? fallback?.text ?? statusText}
       {others > 0 ? (
         <span className="block text-muted-foreground">
-          {others === 1 ? "1 more ticket" : `${others} more tickets`}
+          {gt`${plural({ others }, { one: part`${{ others }} more ticket`, other: part`${{ others }} more tickets` })}`}
         </span>
       ) : chip.title !== null ? (
         <span className="block text-muted-foreground">{statusText}</span>

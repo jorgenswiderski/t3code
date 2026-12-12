@@ -3,13 +3,13 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { msg, useGT } from "gt-react";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useComposerDraftStore, type ComposerThreadTarget } from "../../composerDraftStore";
 import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
+import { m } from "../../i18n/messages";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-
-const AUTO_COMPACT_NO_OPERATE_REASON = "This connection cannot change threads.";
 
 /**
  * The auto-compact value the composer shows and how it changes. Before the thread exists the value
@@ -30,6 +30,7 @@ export function useThreadAutoCompactControl(input: {
 } {
   const { isLocalDraftThread, composerDraftTarget, environmentId, threadId, canOperateThread } =
     input;
+  const gt = useGT();
   const draftStored = useComposerDraftStore(
     (store) => store.getComposerDraft(composerDraftTarget)?.autoCompactTokens ?? null,
   );
@@ -53,8 +54,8 @@ export function useThreadAutoCompactControl(input: {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: "Could not change auto-compact",
-          description: error instanceof Error ? error.message : "An error occurred.",
+          title: m(msg("Could not change auto-compact")),
+          description: error instanceof Error ? error.message : m(msg("An error occurred.")),
         }),
       );
     })();
@@ -63,7 +64,7 @@ export function useThreadAutoCompactControl(input: {
   return {
     stored: isLocalDraftThread ? draftStored : (input.serverStored ?? null),
     disabledReason:
-      !isLocalDraftThread && !canOperateThread ? AUTO_COMPACT_NO_OPERATE_REASON : null,
+      !isLocalDraftThread && !canOperateThread ? gt`This connection cannot change threads.` : null,
     onChange,
   };
 }

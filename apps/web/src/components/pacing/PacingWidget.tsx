@@ -1,4 +1,5 @@
 import type { ServerProviderUsageLimits } from "@t3tools/contracts";
+import { useMessages } from "gt-react";
 import { memo, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 import { useNowTick } from "~/hooks/useNowTick";
@@ -31,6 +32,7 @@ export const PacingWidget = memo(function PacingWidget(props: {
   readonly controlsRef?: RefObject<HTMLElement | null> | undefined;
 }) {
   const { usageLimits, headerRef, controlsRef } = props;
+  const m = useMessages();
   const nowMs = useNowTick(30_000);
   const showSession = useClientSettings((settings) => settings.usagePacingShowSession);
   const showWeekly = useClientSettings((settings) => settings.usagePacingShowWeekly);
@@ -112,7 +114,6 @@ export const PacingWidget = memo(function PacingWidget(props: {
       stop();
       header.style.removeProperty(PACING_RESERVE_CSS_VAR);
     };
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Showing or relaying out the widget replaces the root.
   }, [headerRef, controlsRef, positioned, rendered, layout]);
 
   if (!rendered) return null;
@@ -134,7 +135,7 @@ export const PacingWidget = memo(function PacingWidget(props: {
     >
       <PacingPopover
         sections={model.popoverSections}
-        triggerLabel={pacingAriaLabel(model.headerRows)}
+        triggerLabel={pacingAriaLabel(model.headerRows, m)}
       >
         <div className={cn("flex flex-col", spacing.stack)}>
           {model.headerRows.map((row) => (

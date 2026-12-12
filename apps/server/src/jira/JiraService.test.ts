@@ -355,7 +355,14 @@ const jiraLayer = (
 ) =>
   Layer.effect(JiraService, make).pipe(
     Layer.provideMerge(settingsLayer),
-    Layer.provide(Layer.mock(SecretResolver.SecretResolver)(resolver)),
+    Layer.provide(
+      Layer.succeed(SecretResolver.SecretResolver, {
+        read: (references) => Effect.succeed(references.map(() => undefined)),
+        invalidate: () => Effect.void,
+        label: (provider) => Effect.succeed(provider),
+        ...resolver,
+      }),
+    ),
     Layer.provide(FetchHttpClient.layer),
     Layer.provideMerge(Layer.succeed(FetchHttpClient.Fetch, fake.fetch)),
   );

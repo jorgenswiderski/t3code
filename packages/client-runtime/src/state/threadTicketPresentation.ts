@@ -11,6 +11,8 @@ import {
 } from "@t3tools/contracts";
 
 import * as Equal from "effect/Equal";
+import { mFallback, msg } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 import type { EnvironmentThreadShell } from "./models.ts";
 import { effectiveThreadPriority } from "./threadPriority.ts";
@@ -106,22 +108,24 @@ export function threadPriorityIndicator(
   thread: IndicatorThread,
   scale: ReadonlyArray<TicketPriorityScaleEntry>,
   glyphSettings: Readonly<Record<string, string>> = {},
+  resolve: M = mFallback,
 ): ThreadPriorityIndicator | null {
   const effective = effectiveThreadPriority(thread, scale);
   if (effective) {
     const name = effective.ref.name;
+    const ticketKey = effective.ticketKey;
     const phrase =
       effective.source === "user"
-        ? "You"
+        ? resolve(msg({ context: "who set a thread's priority" })`You`)
         : effective.source === "jira"
-          ? `Jira ${effective.ticketKey}`
-          : "Agent guess";
+          ? resolve(msg`Jira ${{ ticketKey }}`)
+          : resolve(msg("Agent guess"));
     const spoken =
       effective.source === "user"
-        ? "set by you"
+        ? resolve(msg("set by you"))
         : effective.source === "jira"
-          ? `from Jira ${effective.ticketKey}`
-          : "agent's guess";
+          ? resolve(msg`from Jira ${{ ticketKey }}`)
+          : resolve(msg("agent's guess"));
     return {
       kind: "resolved",
       source: effective.source,
@@ -129,8 +133,8 @@ export function threadPriorityIndicator(
       glyph: resolvePriorityGlyph(scale, effective.position, glyphSettings),
       name,
       ticketKey: effective.ticketKey,
-      tooltip: `${name} · ${phrase}`,
-      accessibilityLabel: `Priority ${name}, ${spoken}`,
+      tooltip: resolve(msg`${{ name }} · ${{ phrase }}`),
+      accessibilityLabel: resolve(msg`Priority ${{ name }}, ${{ spoken }}`),
     };
   }
   const stored = thread.priority.user
@@ -139,14 +143,19 @@ export function threadPriorityIndicator(
       ? ({ source: "agent", ref: thread.priority.agent } as const)
       : null;
   if (stored === null) return null;
-  const phrase = stored.source === "user" ? "You" : "Agent guess";
-  const spoken = stored.source === "user" ? "set by you" : "agent's guess";
+  const name = stored.ref.name;
+  const phrase =
+    stored.source === "user"
+      ? resolve(msg({ context: "who set a thread's priority" })`You`)
+      : resolve(msg("Agent guess"));
+  const spoken =
+    stored.source === "user" ? resolve(msg("set by you")) : resolve(msg("agent's guess"));
   return {
     kind: "unresolved",
     source: stored.source,
-    name: stored.ref.name,
-    tooltip: `${stored.ref.name} · ${phrase} · not on this scale`,
-    accessibilityLabel: `Priority ${stored.ref.name}, ${spoken}, not on this scale`,
+    name,
+    tooltip: resolve(msg`${{ name }} · ${{ phrase }} · not on this scale`),
+    accessibilityLabel: resolve(msg`Priority ${{ name }}, ${{ spoken }}, not on this scale`),
   };
 }
 
@@ -163,6 +172,7 @@ export function threadPriorityMenu(
   thread: Pick<EnvironmentThreadShell, "priority"> &
     Partial<Pick<EnvironmentThreadShell, "ticketLinks">>,
   scale: ReadonlyArray<PriorityRef>,
+  resolve: M = mFallback,
 ): {
   readonly entries: ReadonlyArray<{ readonly ref: PriorityRef; readonly checked: boolean }>;
   readonly canClear: boolean;
@@ -176,6 +186,8 @@ export function threadPriorityMenu(
       threadPriorityIndicator(
         { priority: thread.priority, ticketLinks: thread.ticketLinks ?? [] },
         scale,
+        {},
+        resolve,
       )?.tooltip ?? null,
   };
 }
@@ -214,21 +226,27 @@ export interface TicketChipContext {
 }
 
 const SOURCE_LABELS: Record<ThreadTicketLink["source"], string> = {
-  manual: "Linked by you",
-  agent: "Linked by the agent",
-  branch: "Found in the branch name",
-  "branch-dismissed": "Found in the branch name",
+  manual: msg("Linked by you"),
+  agent: msg("Linked by the agent"),
+  branch: msg("Found in the branch name"),
+  "branch-dismissed": msg("Found in the branch name"),
 };
 
-export function ticketChipModel(link: ThreadTicketLink, context: TicketChipContext): TicketChip {
+export function ticketChipModel(
+  link: ThreadTicketLink,
+  context: TicketChipContext,
+  resolve: M = mFallback,
+): TicketChip {
   const status: TicketChipStatus =
     link.syncError !== null
       ? {
           kind: "unreachable",
           reason: link.syncError,
-          label: "Unreachable",
+          label: resolve(msg({ context: "ticket status" })`Unreachable`),
           reasonText:
-            link.syncError === "forbidden" ? "No access" : "Not found, or you can't see it",
+            link.syncError === "forbidden"
+              ? resolve(msg("No access"))
+              : resolve(msg("Not found, or you can't see it")),
         }
       : link.snapshot !== null
         ? {
@@ -243,14 +261,16 @@ export function ticketChipModel(link: ThreadTicketLink, context: TicketChipConte
           }
         : {
             kind: "pending",
-            label: context.jiraConnected ? "Waiting for Jira" : "Jira not connected",
+            label: context.jiraConnected
+              ? resolve(msg("Waiting for Jira"))
+              : resolve(msg("Jira not connected")),
             tone: context.jiraConnected ? "muted" : "warning",
           };
   return {
     key: link.key,
     title: link.snapshot?.title ?? null,
     url: link.url ?? (context.siteUrl ? jiraBrowseUrl(context.siteUrl, link.key) : null),
-    sourceLabel: SOURCE_LABELS[link.source],
+    sourceLabel: resolve(SOURCE_LABELS[link.source]),
     priorityName: link.snapshot?.priority?.name ?? null,
     status,
     group: chipGroupOf(link),
@@ -275,8 +295,9 @@ function chipGroupOf(link: ThreadTicketLink): TicketChipGroup {
 export function visibleTicketChips(
   links: ReadonlyArray<ThreadTicketLink>,
   context: TicketChipContext,
+  resolve: M = mFallback,
 ): ReadonlyArray<TicketChip> {
-  return visibleThreadTicketLinks(links).map((link) => ticketChipModel(link, context));
+  return visibleThreadTicketLinks(links).map((link) => ticketChipModel(link, context, resolve));
 }
 
 export const TICKET_CHIP_GROUP_ORDER: ReadonlyArray<TicketChipGroup> = [
@@ -310,6 +331,7 @@ export interface TicketChipGroupModel {
 /** Non-empty groups only, in `TICKET_CHIP_GROUP_ORDER`. */
 export function groupTicketChips(
   chips: ReadonlyArray<TicketChip>,
+  resolve: M = mFallback,
 ): ReadonlyArray<TicketChipGroupModel> {
   const models: TicketChipGroupModel[] = [];
   for (const group of TICKET_CHIP_GROUP_ORDER) {
@@ -321,14 +343,14 @@ export function groupTicketChips(
       group,
       label:
         group === "inProgress"
-          ? "In progress"
+          ? resolve(msg({ context: "ticket status group" })`In progress`)
           : group === "toDo"
-            ? "To do"
+            ? resolve(msg({ context: "ticket status group" })`To do`)
             : group === "unreachable"
-              ? "Unreachable"
+              ? resolve(msg({ context: "ticket status" })`Unreachable`)
               : group === "done"
-                ? "Done"
-                : (pending?.label ?? "Pending"),
+                ? resolve(msg({ context: "ticket status group" })`Done`)
+                : (pending?.label ?? resolve(msg({ context: "ticket status group" })`Pending`)),
       tone:
         group === "inProgress"
           ? "info"
@@ -351,8 +373,9 @@ export function threadCardTicket(
   thread: IndicatorThread,
   scale: ReadonlyArray<PriorityRef>,
   context: TicketChipContext,
+  resolve: M = mFallback,
 ): { readonly chip: TicketChip; readonly others: number } | null {
-  const chips = visibleTicketChips(thread.ticketLinks, context);
+  const chips = visibleTicketChips(thread.ticketLinks, context, resolve);
   if (chips.length === 0) return null;
   const effective = effectiveThreadPriority(thread, scale);
   const byPriority =
