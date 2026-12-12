@@ -13,11 +13,16 @@ import {
 } from "@t3tools/client-runtime/state/thread-execution";
 import { childThreadInputsTitle } from "@t3tools/client-runtime/state/threads";
 import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
+import {
+  isMergeOnlyPullRequestWatchTask,
+  isPullRequestWatchTask,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { formatDuration } from "@t3tools/shared/orchestrationTiming";
 import * as DateTime from "effect/DateTime";
 import {
   CircleDashedIcon,
   CircleStopIcon,
+  EyeIcon,
   GitBranchIcon,
   MessageCircleIcon,
   ShieldQuestionIcon,
@@ -27,6 +32,7 @@ import {
 } from "lucide-react";
 import { Fragment } from "react";
 import { tickTextContent } from "~/lib/tickTextContent";
+import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { BackgroundWorkDetails } from "./BackgroundWorkDetails";
 import { Button, InlineButton } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -210,11 +216,21 @@ export function backgroundWorkNowItem(input: {
     .filter((row) => row.activity)
     .toSorted((left, right) => right.updatedAtMs - left.updatedAtMs)[0];
   const isCommand = (row: (typeof rows)[number]) => row.task.kind !== "subagent";
+  const allMergeOnlyPrWatches = input.tasks.every(isMergeOnlyPullRequestWatchTask);
+  const allPrWatches = input.tasks.every(isPullRequestWatchTask);
   const onlyThreadId = only?.childThreadId;
   const startedAtMs = only?.startedAtMs ?? null;
   return {
     id: `background-work:${input.threadId}`,
-    icon: rows.every(isCommand) ? <TerminalIcon /> : <CircleDashedIcon />,
+    icon: allMergeOnlyPrWatches ? (
+      <PullRequestGlyph.merged />
+    ) : allPrWatches ? (
+      <EyeIcon />
+    ) : rows.every(isCommand) ? (
+      <TerminalIcon />
+    ) : (
+      <CircleDashedIcon />
+    ),
     title:
       only && typeof only.label !== "string" && only.task.label !== only.task.kind ? (
         <>

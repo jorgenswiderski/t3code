@@ -53,10 +53,9 @@ describe("buildRuntimeInstructions", () => {
     assert.notInclude(instructions, "On a wake");
     assert.include(
       instructions,
-      "Call watch_pull_request when asked to monitor or babysit, or when work you were asked to do, such as a merge, still waits on checks or reviews, even after an earlier unwatch",
+      "Call watch_pull_request on every open PR you create or take over, when asked to monitor or babysit, or when work still waits on checks or reviews, even after an earlier unwatch",
     );
     assert.notInclude(instructions, "merge it now");
-    assert.include(instructions, "Otherwise act now or hand back.");
     assert.include(instructions, "then watch and end your turn");
     assert.include(instructions, "never watch, even if the brief says babysit");
     assert.include(
@@ -68,5 +67,7 @@ describe("buildRuntimeInstructions", () => {
       "For PR waits, no sleep, loops, gh --watch, Monitor or ScheduleWakeup.",
     );
     assert.include(instructions, "call unwatch_pull_request");
+    assert.include(instructions, "returns thread to Inbox while waking on merge");
+    assert.include(instructions, "stopCompletely: true");
   });
 });

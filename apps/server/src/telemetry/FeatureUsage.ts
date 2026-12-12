@@ -39,7 +39,10 @@ const COMMAND_FEATURES: {
   "thread.ticket.link": (command) => use("thread.ticket.link", command.source),
   "thread.priority.set": (command) => use("thread.priority.set", command.source),
   "thread.pull-request.watch": (command) =>
-    use("thread.pull_request.watch", command.watching ? "on" : "off"),
+    use(
+      "thread.pull_request.watch",
+      !command.watching ? "off" : command.mode === "merge-only" ? "merge-only" : "on",
+    ),
   "thread.runtime-mode.set": (command) => use("thread.runtime_mode.set", command.runtimeMode),
   "thread.interaction-mode.set": (command) =>
     use("thread.interaction_mode.set", command.interactionMode),

@@ -115,4 +115,23 @@ describe("summarizeT3ToolCalls", () => {
       failedCount: 0,
     });
   });
+
+  it("distinguishes merge-only waits from full stops in watch-pr and unwatch-pr summaries", () => {
+    expect(
+      summarizeT3ToolCalls("unwatch-pr", [
+        completed({ number: 12 }, { watching: true, mode: "merge-only" }),
+      ]).label,
+    ).toBe("Waiting for 1 pull request to merge");
+    expect(
+      summarizeT3ToolCalls("unwatch-pr", [
+        completed({ number: 12, stopCompletely: true }, { watching: false, mode: null }),
+      ]).label,
+    ).toBe("Stopped watching 1 pull request");
+    expect(
+      summarizeT3ToolCalls("watch-pr", [
+        completed({ number: 12, mode: "merge-only" }, { watching: true, mode: "merge-only" }),
+        completed({ number: 13, mode: "merge-only" }, { watching: true, mode: "merge-only" }),
+      ]).label,
+    ).toBe("Waiting for 2 pull requests to merge");
+  });
 });

@@ -1,4 +1,10 @@
-import type { ProjectId, ScopedThreadRef, ThreadPullRequestLink } from "@t3tools/contracts";
+import {
+  resolveThreadPullRequestWatchMode,
+  type ProjectId,
+  type ScopedThreadRef,
+  type ThreadPullRequestLink,
+  type ThreadPullRequestWatchMode,
+} from "@t3tools/contracts";
 import {
   sourceControlClients,
   UNKNOWN_SOURCE_CONTROL_CLIENT,
@@ -98,7 +104,9 @@ function LinkRowImpl({
   projectId: ProjectId | null;
   speedMode: boolean;
   onUnlink: (link: ThreadPullRequestLink) => void;
-  onSetWatching: ((link: ThreadPullRequestLink, watching: boolean) => void) | null;
+  onSetWatching:
+    | ((link: ThreadPullRequestLink, mode: ThreadPullRequestWatchMode | false) => void)
+    | null;
 }) {
   const openPrLink = useOpenPrLink(threadRef);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -109,7 +117,7 @@ function LinkRowImpl({
   const { link, depth, stack } = line;
   const snapshot = link.snapshot;
   const open = snapshot === null || snapshot.state === "open";
-  const watching = link.watch !== undefined;
+  const watchMode = link.watch ? resolveThreadPullRequestWatchMode(link.watch) : null;
   const linkHost =
     sourceControlClients.findByChangeRequestUrl(link.url) ?? UNKNOWN_SOURCE_CONTROL_CLIENT;
   const linkHostActions = linkHost.changeRequestActions;
@@ -191,7 +199,18 @@ function LinkRowImpl({
           signals={
             open ? (
               <>
-                {watching ? (
+                {watchMode === "merge-only" ? (
+                  <Tooltip>
+                    <TooltipTrigger render={<span className="inline-flex shrink-0" />}>
+                      <PullRequestGlyph.merged
+                        role="img"
+                        aria-label="Wakes on merge"
+                        className="size-3.5 text-muted-foreground"
+                      />
+                    </TooltipTrigger>
+                    <TooltipPopup>Wakes agent when #{link.number} merges or closes</TooltipPopup>
+                  </Tooltip>
+                ) : watchMode === "active" ? (
                   <Tooltip>
                     <TooltipTrigger render={<span className="inline-flex shrink-0" />}>
                       <EyeIcon role="img" aria-label="Watching" className="size-3.5" />
@@ -331,10 +350,26 @@ function LinkRowImpl({
               Open
             </MenuItem>
             {onSetWatching !== null && open ? (
-              <MenuItem onClick={() => onSetWatching(link, !watching)}>
-                {watching ? <EyeOffIcon className="size-3.5" /> : <EyeIcon className="size-3.5" />}
-                {watching ? "Stop watching" : "Watch for changes"}
-              </MenuItem>
+              <>
+                {watchMode !== "active" ? (
+                  <MenuItem onClick={() => onSetWatching(link, "active")}>
+                    <EyeIcon className="size-3.5" />
+                    Watch for changes
+                  </MenuItem>
+                ) : null}
+                {watchMode !== "merge-only" ? (
+                  <MenuItem onClick={() => onSetWatching(link, "merge-only")}>
+                    <PullRequestGlyph.merged className="size-3.5" />
+                    Wake on merge
+                  </MenuItem>
+                ) : null}
+                {watchMode !== null ? (
+                  <MenuItem onClick={() => onSetWatching(link, false)}>
+                    <EyeOffIcon className="size-3.5" />
+                    Stop watching
+                  </MenuItem>
+                ) : null}
+              </>
             ) : null}
             <MenuItem onClick={() => onUnlink(link)}>
               <PullRequestGlyph.unlink className="size-3.5" />
@@ -409,7 +444,10 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
       },
     });
   };
-  const handleSetWatching = (link: ThreadPullRequestLink, watching: boolean) => {
+  const handleSetWatching = (
+    link: ThreadPullRequestLink,
+    mode: ThreadPullRequestWatchMode | false,
+  ) => {
     void watch({
       environmentId: threadRef.environmentId,
       input: {
@@ -417,7 +455,8 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
         host: link.host,
         repository: link.repository,
         number: link.number,
-        watching,
+        watching: mode !== false,
+        ...(mode === false ? {} : { mode }),
       },
     });
   };

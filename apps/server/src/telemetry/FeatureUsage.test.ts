@@ -43,8 +43,8 @@ it("leaves thread launches to client.thread.started", () => {
   ).toBe(undefined);
 });
 
-it("tells watching a pull request apart from unwatching it", () => {
-  const watch = (watching: boolean) =>
+it("tells watching a pull request apart from merge-only and unwatching it", () => {
+  const watch = (watching: boolean, mode?: "active" | "merge-only") =>
     commandFeatureUsage(
       command({
         ...ids,
@@ -53,9 +53,15 @@ it("tells watching a pull request apart from unwatching it", () => {
         repository: "owner/private",
         number: 7,
         watching,
+        ...(mode === undefined ? {} : { mode }),
       }),
     );
   expect(watch(true)).toEqual({ feature: "thread.pull_request.watch", variant: "on" });
+  expect(watch(true, "active")).toEqual({ feature: "thread.pull_request.watch", variant: "on" });
+  expect(watch(true, "merge-only")).toEqual({
+    feature: "thread.pull_request.watch",
+    variant: "merge-only",
+  });
   expect(watch(false)).toEqual({ feature: "thread.pull_request.watch", variant: "off" });
 });
 

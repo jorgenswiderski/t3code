@@ -1,6 +1,11 @@
 import { pipe } from "effect/Function";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
-import type { EnvironmentId, ScopedThreadRef, ThreadPullRequestLink } from "@t3tools/contracts";
+import {
+  resolveThreadPullRequestWatchMode,
+  type EnvironmentId,
+  type ScopedThreadRef,
+  type ThreadPullRequestLink,
+} from "@t3tools/contracts";
 import {
   pullRequestListLines,
   resolveThreadPullRequestChains,
@@ -56,6 +61,7 @@ function ThreadDetailsPrLinkRow({
       label={`#${link.number}${link.snapshot === null ? "" : `: ${link.snapshot.title}`}`}
       openAriaLabel={link.url}
       onOpen={onOpen}
+      watchMode={link.watch ? resolveThreadPullRequestWatchMode(link.watch) : undefined}
       onStopWatching={onStopWatching}
       {...(onActed ? { onActed } : {})}
     />
@@ -90,7 +96,15 @@ export function ThreadDetailsPrRows({
               watching: false,
             },
           });
-  const currentRow = <ThreadDetailsPrRow {...row} onStopWatching={stopWatching(currentLink)} />;
+  const currentRow = (
+    <ThreadDetailsPrRow
+      {...row}
+      watchMode={
+        currentLink?.watch ? resolveThreadPullRequestWatchMode(currentLink.watch) : undefined
+      }
+      onStopWatching={stopWatching(currentLink)}
+    />
+  );
   const rest =
     currentLink === null
       ? []

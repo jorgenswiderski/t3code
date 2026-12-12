@@ -94,9 +94,12 @@ interface LastRead {
 }
 
 interface ReadPlan {
+  readonly preview: boolean;
   readonly detail: boolean;
   readonly activity: boolean;
 }
+
+const isMergeOnly = (target: WatchTarget) => target.watch.mode === "merge-only";
 
 const watchKey = ({ thread, watch }: WatchTarget) => `${thread.id} ${watch.startedAt}`;
 
@@ -145,14 +148,25 @@ function planRead(
   fingerprint: ProviderChangeRequestWatchFingerprint | null,
   now: number,
 ): ReadPlan {
+  if (group.targets.every(isMergeOnly)) {
+    if (fingerprint === null) {
+      return { preview: true, detail: false, activity: false };
+    }
+    const statusChanged =
+      last === undefined ||
+      group.targets.some((target) => !last.watches.has(watchKey(target))) ||
+      last.status !== fingerprint.status;
+    return { preview: statusChanged, detail: false, activity: false };
+  }
   if (last === undefined || group.targets.some((target) => !last.watches.has(watchKey(target)))) {
-    return { detail: true, activity: true };
+    return { preview: false, detail: true, activity: true };
   }
   // Nothing on the host changes when the no-checks deadline passes, so it alone prompts a read.
   const checksDue = group.targets.some(
-    ({ watch }) =>
-      watch.checksAwaitedSince != null &&
-      now - Date.parse(watch.checksAwaitedSince) >= PULL_REQUEST_WATCH_NO_CHECKS_MS,
+    (target) =>
+      !isMergeOnly(target) &&
+      target.watch.checksAwaitedSince != null &&
+      now - Date.parse(target.watch.checksAwaitedSince) >= PULL_REQUEST_WATCH_NO_CHECKS_MS,
   );
   if (fingerprint === null) {
     const read =
@@ -160,13 +174,14 @@ function planRead(
       !last.remarksComplete ||
       last.fingerprint !== group.fingerprint ||
       now - last.at >= QUIET_REREAD_MS;
-    return { detail: read || checksDue, activity: read };
+    return { preview: false, detail: read || checksDue, activity: read };
   }
   const activity =
     last.remarks !== fingerprint.remarks ||
     !last.remarksComplete ||
     now - last.at >= FINGERPRINT_REREAD_MS;
   return {
+    preview: false,
     detail: activity || checksDue || last.status !== fingerprint.status || last.inFlight,
     activity,
   };
@@ -175,6 +190,7 @@ function planRead(
 function watchesEqual(left: ThreadPullRequestWatch, right: ThreadPullRequestWatch): boolean {
   return (
     left.startedAt === right.startedAt &&
+    (left.mode ?? "active") === (right.mode ?? "active") &&
     left.headSha === right.headSha &&
     left.failedChecks.join("\n") === right.failedChecks.join("\n") &&
     left.passed === right.passed &&
@@ -481,6 +497,27 @@ export const make = Effect.gen(function* () {
       ),
     );
 
+  const handleReadFailure = Effect.fn("PullRequestWatchReactor.handleReadFailure")(function* (
+    group: WatchGroup,
+    cause: Cause.Cause<PullRequestService.PullRequestError>,
+  ) {
+    if (Cause.hasInterruptsOnly(cause)) return yield* Effect.failCause(cause);
+    lastReads.delete(group.key);
+    const reason = providerFailureReason(cause);
+    if (reason === "rate-limited") return;
+    // Transport and host failures can outlast the failure limit; keep the watch for recovery.
+    if (reason === "failed") {
+      readFailures.delete(group.key);
+      return yield* Effect.failCause(cause);
+    }
+    const failures = (readFailures.get(group.key) ?? 0) + 1;
+    readFailures.set(group.key, failures);
+    if (failures >= READ_FAILURE_LIMIT && (yield* eachTarget(group, giveUp))) {
+      readFailures.delete(group.key);
+    }
+    return yield* Effect.failCause(cause);
+  });
+
   const readGroup = Effect.fn("PullRequestWatchReactor.readGroup")(function* (
     group: WatchGroup,
     fingerprint: ProviderChangeRequestWatchFingerprint | null,
@@ -488,7 +525,47 @@ export const make = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
     const last = lastReads.get(group.key);
     const plan = planRead(group, last, fingerprint, now);
-    if (!plan.detail) return;
+    if (!plan.preview && !plan.detail) return;
+    const reference = referenceOf(group);
+    if (plan.preview) {
+      // Bypass cached open previews so each sweep observes merges promptly without notifying UI readers.
+      yield* pullRequests.invalidate({ reference });
+      const previewRead = yield* Effect.exit(pullRequests.preview(reference));
+      if (Exit.isFailure(previewRead)) {
+        return yield* handleReadFailure(group, previewRead.cause);
+      }
+      readFailures.delete(group.key);
+      const preview = previewRead.value;
+      for (const target of group.targets) {
+        const life = lifeOf(target);
+        lives.set(lifeKey(target), { ...life, reads: life.reads + 1 });
+      }
+      if (preview.state !== "open") {
+        lastReads.delete(group.key);
+        if (preview.state === "closed") {
+          return yield* eachTarget(group, closed);
+        }
+        const detailBaseBranch = yield* pullRequests
+          .detail({ ...reference, allowStale: false })
+          .pipe(
+            Effect.map((detail) => detail.baseBranch),
+            Effect.orElseSucceed(() => null),
+          );
+        return yield* eachTarget(group, (target) =>
+          merged(target, detailBaseBranch ?? target.link.snapshot?.baseBranch ?? "its base branch"),
+        );
+      }
+      lastReads.set(group.key, {
+        at: now,
+        fingerprint: group.fingerprint,
+        inFlight: false,
+        remarksComplete: false,
+        watches: new Set(group.targets.map(watchKey)),
+        status: fingerprint?.status ?? null,
+        remarks: fingerprint?.remarks ?? null,
+      });
+      return;
+    }
     if (
       last === undefined ||
       group.targets.some((target) => !last.watches.has(watchKey(target))) ||
@@ -497,7 +574,6 @@ export const make = Effect.gen(function* () {
       // A new watch or changed host remarks needs a fresh view of every tail.
       threadTails.delete(group.key);
     }
-    const reference = referenceOf(group);
     // Invalidate cached reads before using the newer fingerprint; clients receive no notification.
     if (fingerprint !== null) yield* pullRequests.invalidate({ reference });
     const [detailRead, activityRead] = yield* Effect.all(
@@ -518,21 +594,7 @@ export const make = Effect.gen(function* () {
         ? Exit.failCause(activityRead.cause)
         : Exit.succeed([detailRead.value, activityRead.value] as const);
     if (Exit.isFailure(read)) {
-      if (Cause.hasInterruptsOnly(read.cause)) return yield* Effect.failCause(read.cause);
-      lastReads.delete(group.key);
-      const reason = providerFailureReason(read.cause);
-      if (reason === "rate-limited") return;
-      // Transport and host failures can outlast the failure limit; keep the watch for recovery.
-      if (reason === "failed") {
-        readFailures.delete(group.key);
-        return yield* Effect.failCause(read.cause);
-      }
-      const failures = (readFailures.get(group.key) ?? 0) + 1;
-      readFailures.set(group.key, failures);
-      if (failures >= READ_FAILURE_LIMIT && (yield* eachTarget(group, giveUp))) {
-        readFailures.delete(group.key);
-      }
-      return yield* Effect.failCause(read.cause);
+      return yield* handleReadFailure(group, read.cause);
     }
     readFailures.delete(group.key);
     const [detail, activity] = read.value;
@@ -581,6 +643,7 @@ export const make = Effect.gen(function* () {
       remarks: fingerprint?.remarks ?? null,
     });
     yield* eachTarget(group, (target) => {
+      if (isMergeOnly(target)) return Effect.void;
       const report = evaluatePullRequestWatch(target.watch, detail, remarks, now);
       if (report.changes.length > 0) {
         const wake = pullRequestWatchMessage({

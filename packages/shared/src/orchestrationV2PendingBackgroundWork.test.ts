@@ -444,5 +444,26 @@ describe("derivePendingBackgroundWork kinds", () => {
         }),
       ).toEqual([]);
     });
+
+    it("keeps merge-only watches visible without holding completion (thread returns to Inbox)", () => {
+      const mergeOnlyLink = {
+        ...link(7, { state: "open" }),
+        watch: { ...watch, mode: "merge-only" as const },
+      };
+      const tasks = derivePendingBackgroundWork({
+        latestRun: { id: "run-1" as never, ordinal: 1, status: "completed" },
+        providerThreads: [],
+        turnItems: [],
+        pullRequests: [mergeOnlyLink],
+      });
+      expect(tasks).toEqual([
+        {
+          taskId: "pull-request-watch:github.com/acme/app#7",
+          description: "Wakes on merge · #7",
+          kind: "monitor",
+        },
+      ]);
+      expect(backgroundWorkHoldsCompletion(tasks)).toBe(false);
+    });
   });
 });

@@ -108,13 +108,27 @@ function backgroundWorkKindHoldsCompletion(kind: PendingBackgroundWorkTask["kind
   }
 }
 
+export function isPullRequestWatchTask(
+  task: Pick<PendingBackgroundWorkTask, "taskId" | "kind">,
+): boolean {
+  return task.kind === "monitor" && task.taskId.startsWith("pull-request-watch:");
+}
+
+export function isMergeOnlyPullRequestWatchTask(
+  task: Pick<PendingBackgroundWorkTask, "taskId" | "kind" | "awaited">,
+): boolean {
+  return isPullRequestWatchTask(task) && task.awaited !== true;
+}
+
 /** A monitor wakes the agent once per line, so a progress wake run's completion waits for the monitor to end. */
 export function monitorHoldsWakeCompletion(
   thread: Pick<OrchestrationV2ThreadShell, "latestRunBackgroundWake" | "pendingBackgroundTasks">,
 ): boolean {
   return (
     thread.latestRunBackgroundWake === true &&
-    (thread.pendingBackgroundTasks ?? []).some((task) => task.kind === "monitor")
+    (thread.pendingBackgroundTasks ?? []).some(
+      (task) => task.kind === "monitor" && !isMergeOnlyPullRequestWatchTask(task),
+    )
   );
 }
 
@@ -303,21 +317,27 @@ export function derivePendingBackgroundWork(input: {
 function pullRequestWatchTasks(
   pullRequests: ReadonlyArray<PendingBackgroundWorkPullRequest> | undefined,
 ): Array<PendingBackgroundWorkTask> {
-  return (pullRequests ?? []).flatMap((link) =>
-    // The watch reactor ends a merged PR's watch without waking the agent, so it holds nothing.
-    link.watch === undefined ||
-    link.source === "stack-dismissed" ||
-    link.snapshot?.state === "merged"
-      ? []
-      : [
-          {
-            // Links store their normalized identity, and this id only has to be unique within the
-            // thread, so it reads those fields instead of parsing the URL.
-            taskId: `pull-request-watch:${link.host.toLowerCase()}/${link.repository.toLowerCase()}#${link.number}`,
-            description: `Watching pull request #${link.number}`,
-            kind: "monitor" as const,
-            awaited: true as const,
-          },
-        ],
-  );
+  return (pullRequests ?? []).flatMap((link) => {
+    // Once merged, the watch reactor wakes the thread one last time and clears the watch.
+    if (
+      link.watch === undefined ||
+      link.source === "stack-dismissed" ||
+      link.snapshot?.state === "merged"
+    ) {
+      return [];
+    }
+    const mergeOnly = link.watch.mode === "merge-only";
+    return [
+      {
+        // Links store their normalized identity, and this id only has to be unique within the
+        // thread, so it reads those fields instead of parsing the URL.
+        taskId: `pull-request-watch:${link.host.toLowerCase()}/${link.repository.toLowerCase()}#${link.number}`,
+        description: mergeOnly
+          ? `Wakes on merge · #${link.number}`
+          : `Watching pull request #${link.number}`,
+        kind: "monitor" as const,
+        ...(mergeOnly ? {} : { awaited: true as const }),
+      },
+    ];
+  });
 }

@@ -278,6 +278,74 @@ describe("resolveAutoSettlementAt", () => {
     ).toBeNull();
   });
 
+  it("blocks auto-settle on merge while a merge-only PR watch is still pending", () => {
+    const mergedLink = {
+      ...persistedLink("open", at(-2 * DAY_MS)),
+      snapshot: {
+        state: "merged" as const,
+        title: "Pull request",
+        headBranch: "feature",
+        baseBranch: "main",
+        isDraft: false,
+        updatedAt: DateTime.formatIso(at(-1)),
+        syncedAt: DateTime.formatIso(at(-1)),
+        mergedAt: DateTime.formatIso(at(-1)),
+      },
+      watch: {
+        mode: "merge-only" as const,
+        startedAt: DateTime.formatIso(at(-2 * DAY_MS)),
+        headSha: null,
+        failedChecks: [],
+        passed: false,
+        passedChecks: [],
+        remarksThrough: DateTime.formatIso(at(-2 * DAY_MS)),
+        remarkIds: [],
+        conflicting: false,
+        wakes: 0,
+      },
+    };
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({
+        thread: shell({
+          latestUserMessageAt: at(-2 * DAY_MS),
+          pullRequests: [mergedLink],
+        }),
+        pullRequest: null,
+        nowMs: NOW_MS,
+        autoSettleAfterDays: null,
+        autoSettleOnMerge: true,
+        autoSettleKeepPullRequests: false,
+      }),
+    ).toBeNull();
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({
+        thread: shell({
+          latestUserMessageAt: at(-2 * DAY_MS),
+          pullRequests: [{ ...mergedLink, watch: undefined }],
+        }),
+        pullRequest: null,
+        nowMs: NOW_MS,
+        autoSettleAfterDays: null,
+        autoSettleOnMerge: true,
+        autoSettleKeepPullRequests: false,
+      }),
+    ).toEqual(at(-2 * DAY_MS));
+    // Inactivity must not settle it either: settling would end the watch without its merge wake.
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({
+        thread: shell({
+          latestUserMessageAt: at(-30 * DAY_MS),
+          pullRequests: [{ ...mergedLink, snapshot: { ...mergedLink.snapshot, state: "open" } }],
+        }),
+        pullRequest: null,
+        nowMs: NOW_MS,
+        autoSettleAfterDays: 7,
+        autoSettleOnMerge: true,
+        autoSettleKeepPullRequests: false,
+      }),
+    ).toBeNull();
+  });
+
   it("uses the latest activity time when the inactivity window elapses", () => {
     const idle = shell({
       latestUserMessageAt: at(-4 * DAY_MS),

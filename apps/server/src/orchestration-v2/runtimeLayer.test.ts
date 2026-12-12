@@ -4818,6 +4818,453 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
+  it.effect(
+    "merge-only watch ignores checks/comments, polls via lightweight preview, and wakes once merged",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const projectId = ProjectId.make("pr-watch-merge-only-project");
+        const threadId = ThreadId.make("runtime-pull-request-watch-merge-only");
+        yield* seedProject({
+          projectId,
+          title: "Merge-only watch",
+          workspaceRoot: "/workspace/merge-only",
+          defaultModelSelection: null,
+          createdAt: "2026-10-01T00:00:00.000Z",
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("pr-merge-only-create"),
+          threadId,
+          projectId,
+          title: "Merge-only",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request.watch",
+          commandId: CommandId.make("pr-merge-only-start"),
+          threadId,
+          host: "github.com",
+          repository: "pingdotgg/t3code",
+          number: 99,
+          watching: true,
+          mode: "merge-only",
+          link: { url: "https://github.com/pingdotgg/t3code/pull/99", source: "agent" },
+        });
+
+        const initialShell = yield* orchestrator.getThreadShell(threadId);
+        assert.equal(initialShell?.pullRequests?.[0]?.watch?.mode, "merge-only");
+        assert.deepEqual(initialShell?.pendingBackgroundTasks, [
+          {
+            taskId: "pull-request-watch:github.com/pingdotgg/t3code#99",
+            description: "Wakes on merge · #99",
+            kind: "monitor",
+          },
+        ]);
+
+        let state: "open" | "merged" = "open";
+        const calls = { fingerprint: 0, preview: 0, detail: 0, activity: 0, invalidate: 0 };
+        const at = "2026-10-02T12:00:00.000Z";
+        const host = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.mock(PullRequestService.PullRequestService)({
+            watchFingerprint: (input) => {
+              if (input.number === 99) calls.fingerprint += 1;
+              return Effect.succeed(null);
+            },
+            invalidate: (input) => {
+              if (input.reference?.number === 99) calls.invalidate += 1;
+              return Effect.void;
+            },
+            preview: (input) => {
+              if (input.number === 99) calls.preview += 1;
+              return Effect.succeed({
+                projectId,
+                repository: "pingdotgg/t3code",
+                number: input.number,
+                title: `PR ${input.number}`,
+                url: `https://github.com/pingdotgg/t3code/pull/${input.number}`,
+                author: { login: "agent-user", name: null, avatarUrl: null },
+                state: input.number === 99 ? state : "open",
+                isDraft: false,
+                createdAt: at,
+                updatedAt: at,
+              });
+            },
+            detail: (input) => {
+              if (input.number === 99) calls.detail += 1;
+              return Effect.succeed({
+                ...watchedPullRequestDetail({ projectId, number: input.number, at }),
+                state: input.number === 99 ? state : "open",
+                baseBranch: "release/v2",
+              });
+            },
+            activity: (input) => {
+              if (input.number === 99) calls.activity += 1;
+              return Effect.succeed({
+                comments: [],
+                commentCount: 0,
+                commentsTruncated: false,
+                reviewThreads: [],
+                commits: [],
+              });
+            },
+          }),
+        );
+        const reactor = yield* PullRequestWatchReactor.make.pipe(Effect.provide(host));
+
+        // While open (even with failing checks & conflicts in preview), merge-only uses preview only and does not wake.
+        yield* reactor.sweep;
+        assert.deepEqual(calls, {
+          fingerprint: 1,
+          preview: 1,
+          detail: 0,
+          activity: 0,
+          invalidate: 1,
+        });
+        assert.equal(
+          (yield* orchestrator.getThreadRecords(threadId, ["messages"])).messages.length,
+          0,
+        );
+        assert.equal(
+          (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch?.mode,
+          "merge-only",
+        );
+
+        // Once merged, preview detects merge, detail is fetched once for baseBranch, agent wakes, and watch ends.
+        state = "merged";
+        yield* reactor.sweep;
+        assert.deepEqual(calls, {
+          fingerprint: 2,
+          preview: 2,
+          detail: 1,
+          activity: 0,
+          invalidate: 2,
+        });
+        const afterMessages = (yield* orchestrator.getThreadRecords(threadId, ["messages"]))
+          .messages;
+        assert.equal(afterMessages.length, 1);
+        assert.include(afterMessages[0]?.text ?? "", "merged into release/v2");
+        assert.isUndefined(
+          (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch,
+        );
+      }),
+  );
+
+  it.effect(
+    "merge-only watch skips preview when host watchFingerprint status is unchanged and wakes when it changes",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const projectId = ProjectId.make("pr-watch-merge-fp-project");
+        const threadId = ThreadId.make("runtime-pull-request-watch-merge-fp");
+        yield* seedProject({
+          projectId,
+          title: "Merge-only fingerprint",
+          workspaceRoot: "/workspace/merge-fp",
+          defaultModelSelection: null,
+          createdAt: "2026-10-01T00:00:00.000Z",
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("pr-merge-fp-create"),
+          threadId,
+          projectId,
+          title: "Merge-only fingerprint",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request.watch",
+          commandId: CommandId.make("pr-merge-fp-start"),
+          threadId,
+          host: "github.com",
+          repository: "pingdotgg/t3code",
+          number: 98,
+          watching: true,
+          mode: "merge-only",
+          link: { url: "https://github.com/pingdotgg/t3code/pull/98", source: "agent" },
+        });
+
+        let status = "open:sha1:pending";
+        let state: "open" | "merged" = "open";
+        const calls = { fingerprint: 0, preview: 0, detail: 0, activity: 0 };
+        const at = "2026-10-02T12:00:00.000Z";
+        const host = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.mock(PullRequestService.PullRequestService)({
+            watchFingerprint: (input) => {
+              if (input.number !== 98) return Effect.succeed(null);
+              calls.fingerprint += 1;
+              return Effect.succeed({ status, remarks: "remarks-1" });
+            },
+            invalidate: () => Effect.void,
+            preview: (input) => {
+              if (input.number === 98) calls.preview += 1;
+              return Effect.succeed({
+                projectId,
+                repository: "pingdotgg/t3code",
+                number: input.number,
+                title: `PR ${input.number}`,
+                url: `https://github.com/pingdotgg/t3code/pull/${input.number}`,
+                author: { login: "agent-user", name: null, avatarUrl: null },
+                state: input.number === 98 ? state : "open",
+                isDraft: false,
+                createdAt: at,
+                updatedAt: at,
+              });
+            },
+            detail: (input) => {
+              if (input.number === 98) calls.detail += 1;
+              return Effect.succeed({
+                ...watchedPullRequestDetail({ projectId, number: input.number, at }),
+                state: input.number === 98 ? state : "open",
+              });
+            },
+            activity: (input) => {
+              if (input.number === 98) calls.activity += 1;
+              return Effect.succeed({
+                comments: [],
+                commentCount: 0,
+                commentsTruncated: false,
+                reviewThreads: [],
+                commits: [],
+              });
+            },
+          }),
+        );
+        const reactor = yield* PullRequestWatchReactor.make.pipe(Effect.provide(host));
+
+        // First sweep establishes fingerprint baseline via one preview read.
+        yield* reactor.sweep;
+        assert.deepEqual(calls, { fingerprint: 1, preview: 1, detail: 0, activity: 0 });
+
+        // Second sweep with identical fingerprint status performs zero preview/detail/activity calls.
+        yield* reactor.sweep;
+        assert.deepEqual(calls, { fingerprint: 2, preview: 1, detail: 0, activity: 0 });
+
+        // Status changes to merged -> preview runs, detects merge, wakes thread and clears watch.
+        status = "merged:sha1:pass";
+        state = "merged";
+        yield* reactor.sweep;
+        assert.deepEqual(calls, { fingerprint: 3, preview: 2, detail: 1, activity: 0 });
+        assert.equal(
+          (yield* orchestrator.getThreadRecords(threadId, ["messages"])).messages.length,
+          1,
+        );
+        assert.isUndefined(
+          (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch,
+        );
+      }),
+  );
+
+  it.effect(
+    "mixed active and merge-only watches on the same PR wake only active on checks and both on merge",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const projectId = ProjectId.make("pr-watch-mixed-project");
+        const activeThread = ThreadId.make("runtime-pr-watch-mixed-active");
+        const mergeThread = ThreadId.make("runtime-pr-watch-mixed-merge");
+        yield* seedProject({
+          projectId,
+          title: "Mixed watch",
+          workspaceRoot: "/workspace/mixed",
+          defaultModelSelection: null,
+          createdAt: "2026-10-01T00:00:00.000Z",
+        });
+        for (const [threadId, mode] of [
+          [activeThread, "active" as const],
+          [mergeThread, "merge-only" as const],
+        ] as const) {
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make(`pr-mixed-create-${mode}`),
+            threadId,
+            projectId,
+            title: `Mixed ${mode}`,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+          });
+          yield* orchestrator.dispatch({
+            type: "thread.pull-request.watch",
+            commandId: CommandId.make(`pr-mixed-start-${mode}`),
+            threadId,
+            host: "github.com",
+            repository: "pingdotgg/t3code",
+            number: 100,
+            watching: true,
+            mode,
+            link: { url: "https://github.com/pingdotgg/t3code/pull/100", source: "agent" },
+          });
+        }
+
+        let state: "open" | "merged" = "open";
+        const at = "2026-10-02T12:00:00.000Z";
+        const host = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.mock(PullRequestService.PullRequestService)({
+            watchFingerprint: () => Effect.succeed(null),
+            detail: (input) =>
+              Effect.succeed({
+                ...watchedPullRequestDetail({ projectId, number: input.number, at }),
+                state: input.number === 100 ? state : "open",
+              }),
+            activity: () =>
+              Effect.succeed({
+                comments: [],
+                commentCount: 0,
+                commentsTruncated: false,
+                reviewThreads: [],
+                commits: [],
+              }),
+          }),
+        );
+        const reactor = yield* PullRequestWatchReactor.make.pipe(Effect.provide(host));
+
+        // First sweep: failing check wakes activeThread only, not mergeThread.
+        yield* reactor.sweep;
+        assert.equal(
+          (yield* orchestrator.getThreadRecords(activeThread, ["messages"])).messages.length,
+          1,
+        );
+        assert.equal(
+          (yield* orchestrator.getThreadRecords(mergeThread, ["messages"])).messages.length,
+          0,
+        );
+
+        // Second sweep after quiet reread window: PR merges — both threads wake and clear their watches.
+        state = "merged";
+        yield* TestClock.adjust("11 minutes");
+        yield* reactor.sweep;
+        assert.equal(
+          (yield* orchestrator.getThreadRecords(activeThread, ["messages"])).messages.length,
+          2,
+        );
+        assert.equal(
+          (yield* orchestrator.getThreadRecords(mergeThread, ["messages"])).messages.length,
+          1,
+        );
+        assert.isUndefined(
+          (yield* orchestrator.getThreadShell(activeThread))?.pullRequests?.[0]?.watch,
+        );
+        assert.isUndefined(
+          (yield* orchestrator.getThreadShell(mergeThread))?.pullRequests?.[0]?.watch,
+        );
+      }),
+  );
+
+  it.effect(
+    "switching watch mode from active to merge-only bumps startedAt and ignores stale active syncs",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const projectId = ProjectId.make("pr-watch-mode-switch-project");
+        const threadId = ThreadId.make("runtime-pr-watch-mode-switch");
+        yield* seedProject({
+          projectId,
+          title: "Mode switch",
+          workspaceRoot: "/workspace/mode-switch",
+          defaultModelSelection: null,
+          createdAt: "2026-10-01T00:00:00.000Z",
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("pr-mode-switch-create"),
+          threadId,
+          projectId,
+          title: "Mode switch",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request.watch",
+          commandId: CommandId.make("pr-mode-switch-active"),
+          threadId,
+          host: "github.com",
+          repository: "pingdotgg/t3code",
+          number: 101,
+          watching: true,
+          mode: "active",
+          link: { url: "https://github.com/pingdotgg/t3code/pull/101", source: "agent" },
+        });
+        const activeWatch = (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]
+          ?.watch;
+        assert.isDefined(activeWatch);
+        yield* TestClock.adjust("10 seconds");
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request.watch",
+          commandId: CommandId.make("pr-mode-switch-merge"),
+          threadId,
+          host: "github.com",
+          repository: "pingdotgg/t3code",
+          number: 101,
+          watching: true,
+          mode: "merge-only",
+        });
+        const mergeWatch = (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch;
+        assert.equal(mergeWatch?.mode, "merge-only");
+        assert.notEqual(mergeWatch?.startedAt, activeWatch?.startedAt);
+
+        // Stale sync carrying the old active startedAt must be rejected.
+        const rejected = yield* orchestrator
+          .dispatch({
+            type: "thread.pull-request-watch.sync",
+            commandId: CommandId.make("pr-mode-switch-stale-sync"),
+            threadId,
+            host: "github.com",
+            repository: "pingdotgg/t3code",
+            number: 101,
+            startedAt: activeWatch!.startedAt,
+            watch: { ...activeWatch!, mode: "active", wakes: 1 },
+            wake: {
+              messageId: MessageId.make("stale-wake"),
+              text: "Should be ignored",
+              notification: {
+                source: { kind: "monitor" },
+                outcome: "updated",
+                summary: "#101: stale",
+                detail: "Should be ignored",
+              },
+            },
+          })
+          .pipe(Effect.flip);
+        assert.equal(rejected._tag, "OrchestratorDispatchError");
+        assert.equal(
+          (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch?.mode,
+          "merge-only",
+        );
+        assert.equal(
+          (yield* orchestrator.getThreadRecords(threadId, ["messages"])).messages.length,
+          0,
+        );
+      }),
+  );
+
   it.effect("persists rejected command receipts across retries", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;

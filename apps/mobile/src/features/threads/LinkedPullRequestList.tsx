@@ -1,4 +1,5 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { resolveThreadPullRequestWatchMode } from "@t3tools/contracts";
 import {
   capitalizeTerm,
   sourceControlClients,
@@ -77,7 +78,7 @@ export const LinkedPullRequestRow = memo(function LinkedPullRequestRow(props: {
           viewerReviewRequested: false,
         })
       : null;
-  const watching = open && link.watch !== undefined;
+  const watchMode = open && link.watch ? resolveThreadPullRequestWatchMode(link.watch) : null;
   const additions = snapshot?.additions ?? 0;
   const deletions = snapshot?.deletions ?? 0;
   const { shortLabel, singular } = (
@@ -87,7 +88,7 @@ export const LinkedPullRequestRow = memo(function LinkedPullRequestRow(props: {
   const row = (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${capitalizeTerm(singular)} ${link.number}, ${snapshot?.title ?? "waiting for host state"}${status ? `, ${status.label}` : ""}${conflict ? `, ${conflict.label.toLowerCase()}` : ""}, ${link.repository}${stack ? `, stack of ${stack.size}` : ""}${watching ? ", watching" : ""}${checks ? `, checks ${snapshot?.checksState}` : ""}${review ? `, ${review.accessibleLabel}` : ""}`}
+      accessibilityLabel={`${capitalizeTerm(singular)} ${link.number}, ${snapshot?.title ?? "waiting for host state"}${status ? `, ${status.label}` : ""}${conflict ? `, ${conflict.label.toLowerCase()}` : ""}, ${link.repository}${stack ? `, stack of ${stack.size}` : ""}${watchMode === "merge-only" ? ", wakes on merge" : watchMode === "active" ? ", watching" : ""}${checks ? `, checks ${snapshot?.checksState}` : ""}${review ? `, ${review.accessibleLabel}` : ""}`}
       accessibilityHint={props.actions ? "Touch and hold for actions." : undefined}
       onPress={() => {
         void props.openPullRequest(link.url).then((opened) => {
@@ -130,7 +131,13 @@ export const LinkedPullRequestRow = memo(function LinkedPullRequestRow(props: {
               <Text className="text-2xs tabular-nums text-foreground-muted">{stack.size}</Text>
             </View>
           ) : null}
-          {watching ? (
+          {watchMode === "merge-only" ? (
+            <SymbolView
+              name={PullRequestGlyph.merged}
+              size={13}
+              tintColorClassName="accent-foreground-tertiary"
+            />
+          ) : watchMode === "active" ? (
             <SymbolView name="eye" size={13} tintColorClassName="accent-foreground-muted" />
           ) : null}
           {checks ? (

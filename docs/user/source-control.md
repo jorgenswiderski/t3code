@@ -324,24 +324,28 @@ refresh every 15 minutes so reopening one on the host is detected. Merged review
 when requested. A settled thread's reviews stop refreshing until you unsettle it. With **Auto-settle merged threads** enabled, a thread can settle after every linked
 review is terminal. An open or unsynced link keeps it active.
 
-Ask the agent to watch, monitor, or babysit a pull request and it calls `watch_pull_request`. While
-the thread is active, the server checks the pull request every two minutes and wakes the agent when a
-check fails or waits for a maintainer's approval, the required checks pass, someone else comments or reviews, or the branch starts to
-conflict. Threads in a project that watch the same pull request share one check. On GitHub, a check
-first asks whether anything changed and reads the pull request only when it did, which keeps
-watching inside GitHub's rate limit. Comments from your own account do not wake it. Watching ends
-when the pull request merges or closes, which wakes the agent one last time so it can carry on with
-work that follows the merge, such as a deploy. It also ends after 10 wakes in a row that bring only comments, after 8
-failed reads in a row, or when you press Stop on the thread. A rate limit only pauses watching.
-Settling or archiving a thread also ends all its watches. Unsettle the thread before starting a new
-watch. Watching a pull request again does not repeat check or conflict news its last
-watch already reported; unlinking the pull request clears that. Subagents cannot watch pull requests; the thread that delegated to them does. To start or stop
-it yourself, use the row menu in the **Linked pull requests** panel. In the thread details card, a
-watched pull request shows an eye; click it to stop watching.
+An agent watches each open pull request it creates or takes over, and any you ask it to watch,
+monitor, or babysit. While the thread is active, the server checks the pull request every two
+minutes and wakes the agent when a check fails or waits for a maintainer's approval, the required
+checks pass, someone else comments or reviews, or the branch starts to conflict. A watched thread
+stays in the **Working** section between wakes and does not auto-settle.
 
-A watched thread counts as working between wakes, so it stays in the **Working** section and does
-not auto-settle. Agents stop watching when they hand the work back to you, and the thread then
-returns to your inbox.
+When the agent hands the work back to you, for example because the pull request waits on your
+review or merge, the thread returns to your **Inbox** but keeps a **Wake on merge** watch. The
+agent wakes once when the pull request merges or closes, so it can carry on with work that follows
+the merge, such as checking a deploy. A thread with a pending wake on merge does not auto-settle.
+It shows **Wakes on merge** above the composer with a **Stop** button, and a merge icon on the
+pull request row. Stop it there, from the row menu in the **Linked pull requests** panel, or by
+clicking the icon in the thread details card.
+
+Threads in a project that watch the same pull request share one check. Comments from your own
+account do not wake the agent. Watching ends when the pull request merges or closes, after 10
+wakes in a row that bring only comments, after 8 failed reads in a row, when you press **Stop** on
+the thread, or when you stop the watch yourself. A rate limit only pauses watching. Settling or
+archiving a thread also ends all its watches; unsettle the thread before starting a new watch.
+Watching a pull request again does not repeat check or conflict news its last watch already
+reported; unlinking the pull request clears that. Subagents cannot watch pull requests; the thread
+that delegated to them does.
 
 Cross-repository links use a project on the same host. Azure DevOps reviews require a project checked
 out from the matching organization and repository.

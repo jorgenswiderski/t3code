@@ -296,38 +296,58 @@ describe("pull request toolkit handlers", () => {
     }),
   );
 
-  it.effect("refuses to watch a merged pull request and stops an existing watch", () =>
-    Effect.gen(function* () {
-      const watch = {
-        startedAt: "2026-08-20T00:00:00.000Z",
-        headSha: null,
-        failedChecks: [],
-        passed: false,
-        passedChecks: [],
-        remarksThrough: "2026-08-20T00:00:00.000Z",
-        remarkIds: [],
-        conflicting: false,
-        wakes: 0,
-      };
-      const merged = makeLink(1, { headBranch: "done" });
-      const harness = yield* makeHarness({
-        thread: makeThread([
-          { ...merged, snapshot: merged.snapshot && { ...merged.snapshot, state: "merged" } },
-          makeLink(2, { headBranch: "idle" }),
-          makeLink(3, { headBranch: "watched", watch }),
-        ]),
-      });
-      const error = yield* harness
-        .call("watch_pull_request", { repository: "t3tools/t3code", number: 1 })
-        .pipe(Effect.flip);
-      expect(error).toMatchObject({ _tag: "PullRequestNotOpenError", state: "merged" });
-      expect(
-        yield* harness.call("unwatch_pull_request", { repository: "t3tools/t3code", number: 3 }),
-      ).toMatchObject({ wasWatching: true });
-      expect(yield* Ref.get(harness.commands)).toMatchObject([
-        { type: "thread.pull-request.watch", number: 3, watching: false },
-      ]);
-    }),
+  it.effect(
+    "refuses to watch a merged PR, downgrades open unwatch to merge-only, and stops completely when asked",
+    () =>
+      Effect.gen(function* () {
+        const watch = {
+          startedAt: "2026-08-20T00:00:00.000Z",
+          headSha: null,
+          failedChecks: [],
+          passed: false,
+          passedChecks: [],
+          remarksThrough: "2026-08-20T00:00:00.000Z",
+          remarkIds: [],
+          conflicting: false,
+          wakes: 0,
+        };
+        const merged = makeLink(1, { headBranch: "done" });
+        const closed = makeLink(4, { headBranch: "closed", watch });
+        const harness = yield* makeHarness({
+          thread: makeThread([
+            { ...merged, snapshot: merged.snapshot && { ...merged.snapshot, state: "merged" } },
+            makeLink(2, { headBranch: "idle" }),
+            makeLink(3, { headBranch: "watched", watch }),
+            { ...closed, snapshot: closed.snapshot && { ...closed.snapshot, state: "closed" } },
+          ]),
+        });
+        const error = yield* harness
+          .call("watch_pull_request", { repository: "t3tools/t3code", number: 1 })
+          .pipe(Effect.flip);
+        expect(error).toMatchObject({ _tag: "PullRequestNotOpenError", state: "merged" });
+
+        // Handback on an open watched PR downgrades to merge-only instead of deleting the watch.
+        expect(
+          yield* harness.call("unwatch_pull_request", { repository: "t3tools/t3code", number: 3 }),
+        ).toMatchObject({ wasWatching: true });
+        // Explicit stopCompletely removes the watch completely.
+        yield* harness.call("unwatch_pull_request", {
+          repository: "t3tools/t3code",
+          number: 3,
+          stopCompletely: true,
+        });
+        // Unwatching an unwatched PR never starts a merge-only watch.
+        yield* harness.call("unwatch_pull_request", { repository: "t3tools/t3code", number: 2 });
+        // Unwatching a closed PR stops completely rather than keeping a merge-only watch.
+        yield* harness.call("unwatch_pull_request", { repository: "t3tools/t3code", number: 4 });
+
+        expect(yield* Ref.get(harness.commands)).toMatchObject([
+          { type: "thread.pull-request.watch", number: 3, watching: true, mode: "merge-only" },
+          { type: "thread.pull-request.watch", number: 3, watching: false },
+          { type: "thread.pull-request.watch", number: 2, watching: false },
+          { type: "thread.pull-request.watch", number: 4, watching: false },
+        ]);
+      }),
   );
 
   it.effect("watches a pull request saved as closed, since it may have reopened", () =>
@@ -630,6 +650,7 @@ describe("pull request toolkit handlers", () => {
         url: "https://github.com/t3tools/t3code/pull/3",
         source: "agent",
         watching: false,
+        watchMode: null,
         state: "open",
         title: "PR 3",
         headBranch: "feat-c",

@@ -207,8 +207,10 @@ export function resolveAutoSettlementAt(input: {
   if (links.some((link) => link.snapshot === null)) return null;
   // An open link means the pull request has not finished, so only inactivity
   // can settle the thread, never a merged or closed lookup.
+  // A pending watch (including merge-only) also waits for its merge/close wake first.
   const hasOpenLink = links.some((link) => link.snapshot?.state === "open");
-  if (hasOpenLink) {
+  const hasWatchedLink = links.some((link) => link.watch !== undefined);
+  if (hasOpenLink || hasWatchedLink) {
     pullRequest = null;
   } else if (links.length > 0) {
     const latest = links.reduce((current, candidate) =>
@@ -240,6 +242,8 @@ export function resolveAutoSettlementAt(input: {
     thread.linkedPullRequest != null ||
     thread.branchPullRequest != null;
   if (input.autoSettleKeepPullRequests === true && hasPullRequest) return null;
+  // Settling ends watches without a wake, so a merge-only watch would lose its merge wake.
+  if (hasWatchedLink) return null;
   if (input.autoSettleAfterDays === null) return null;
   const snoozedUntilMs = toMillis(thread.snoozedUntil);
   const timerWakeAtMs =
