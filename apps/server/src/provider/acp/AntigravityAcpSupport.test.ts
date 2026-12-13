@@ -96,10 +96,27 @@ describe("Antigravity Auto", () => {
     expect(antigravitySessionMode("auto", modeState)).toBe(expected);
   });
 
-  it.each(["execute"] as const)("asks about the %s requests agy's Auto sends", (kind) => {
+  it.each([
+    { kind: "execute", expected: "ask" },
+    { kind: "edit", expected: "ask" },
+    { kind: "read", expected: "allow" },
+    { kind: "search", expected: "allow" },
+  ] as const)("answers $expected to $kind requests in Auto", ({ kind, expected }) => {
     const request = {
       sessionId: "session-1",
       toolCall: { toolCallId: "call-1", title: "Tool call", kind },
+      options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+    } satisfies EffectAcpSchema.RequestPermissionRequest;
+    expect(antigravityPermissionDisposition({ runtimeMode: "auto", cwd: null }, request)).toBe(
+      expected,
+    );
+  });
+
+  it("asks about a command in Auto even when agy labels it a read", () => {
+    const request = {
+      sessionId: "session-1",
+      toolCall: { toolCallId: "call-1", title: "cat notes.txt", kind: "read" },
+      subject: { type: "command", command: "cat notes.txt", cwd: "/workspace" },
       options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
     } satisfies EffectAcpSchema.RequestPermissionRequest;
     expect(antigravityPermissionDisposition({ runtimeMode: "auto", cwd: null }, request)).toBe(

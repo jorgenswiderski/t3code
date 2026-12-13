@@ -29,6 +29,7 @@ import {
 import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import {
   acpPermissionDisposition,
+  isAcpReadKind,
   unknownRecord,
   type AcpRuntimePolicy,
 } from "@t3tools/provider-acp/server/clientPolicy";
@@ -289,6 +290,10 @@ export function antigravityPermissionDisposition(
     return policy.approvalPolicy === undefined || policy.approvalPolicy === "never"
       ? disposition
       : "ask";
+  }
+  // agy's Auto never reviews file reads, so they follow the shared policy as in every other mode.
+  if (request.subject?.type !== "command" && isAcpReadKind(request.toolCall.kind ?? "other")) {
+    return disposition;
   }
   // agy's Auto has already reviewed what it sends; the user decides unless the sandbox forbids it.
   return policy.runtimeMode === "auto" ? "ask" : disposition;
