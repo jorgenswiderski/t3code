@@ -52,6 +52,7 @@ Personal loosenings in force: none.
 - **Status:** open: built on the agent's recommendation, not accepted
 - **Stakes touched:** data and exposure (permissions), behaviour users notice
 - **Work-up:** Fixes pingdotgg/t3code #51355, which Jorgen Swiderski asked to have fixed: in a git worktree, agy's sandbox couldn't see the main checkout's `.git`, so every git command failed. A. Read-only `read_file(<common git dir>)`: reads such as status, log and diff work inside the sandbox; commit, branch and fetch fail there and go through agy's out-of-sandbox retry and Auto's review, the same as agy treats an ordinary checkout, whose `.git` it also mounts read-only. B. Writable, as the issue suggested: commits run inside the sandbox, but sandboxed commands could plant hooks or config in the shared `.git` that later run outside it. A, matching agy's own policy; switching to B is a one-word change. The grant only applies when the session's folder is a verified linked worktree of that repository. Reported by a subagent; built.
+- **Status:** accepted by Jorgen Swiderski (2026-12-13)
 
 ### 8. Each repository's worktree sessions get their own agy settings folder (`--cli_dir_name`)
 
