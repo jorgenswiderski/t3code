@@ -409,6 +409,46 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
     }),
   );
 
+  it.effect("lets a linked worktree's sandbox read only its repository's git directory", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+      const commonDirectory = path.join(directory, "main", ".git");
+      const worktreeGitDirectory = path.join(commonDirectory, "worktrees", "linked");
+      const worktree = path.join(directory, "linked");
+      const spoofed = path.join(directory, "spoofed");
+      yield* fs.makeDirectory(worktreeGitDirectory, { recursive: true });
+      yield* fs.makeDirectory(path.join(worktree, "src"), { recursive: true });
+      yield* fs.makeDirectory(spoofed);
+      yield* fs.writeFileString(path.join(worktreeGitDirectory, "commondir"), "../..\n");
+      yield* fs.writeFileString(
+        path.join(worktreeGitDirectory, "gitdir"),
+        `${path.join(worktree, ".git")}\n`,
+      );
+      yield* fs.writeFileString(path.join(worktree, ".git"), `gitdir: ${worktreeGitDirectory}\n`);
+      yield* fs.writeFileString(path.join(spoofed, ".git"), `gitdir: ${worktreeGitDirectory}\n`);
+
+      const settingsFor = Effect.fn(function* (cwd: string | undefined) {
+        const profile = yield* prepareAntigravityProfile({
+          profileDirectory: path.join(directory, "profile"),
+          ...(cwd === undefined ? {} : { cwd }),
+        });
+        return JSON.parse(
+          yield* fs.readFileString(path.join(profile.acpDirectory, "settings.json")),
+        );
+      });
+
+      expect((yield* settingsFor(path.join(worktree, "src"))).permissions).toEqual({
+        allow: [`read_file(${commonDirectory})`],
+      });
+      // The rule is rewritten on every launch, so it never outlives the worktree session.
+      expect((yield* settingsFor(path.join(directory, "main"))).permissions).toBeUndefined();
+      expect((yield* settingsFor(spoofed)).permissions).toBeUndefined();
+      expect((yield* settingsFor(undefined)).permissions).toBeUndefined();
+    }),
+  );
+
   it.effect.skipIf(!symlinksSupported)(
     "links only the user's existing global skill directories without touching real content",
     () =>

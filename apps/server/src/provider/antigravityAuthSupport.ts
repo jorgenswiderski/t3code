@@ -19,6 +19,7 @@ import * as AcpErrors from "effect-acp/errors";
 
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+import { parseGitfileTarget } from "../project/worktreeContainer.ts";
 import {
   antigravityUserSkillDirectories,
   resolveAntigravityUserHome,
@@ -47,6 +48,7 @@ const ProfileSettingsFile = Schema.Struct({
       location: Schema.optional(Schema.String),
     }),
   ),
+  permissions: Schema.optional(Schema.Struct({ allow: Schema.Array(Schema.String) })),
 });
 const encodeProfileSettings = Schema.encodeSync(Schema.fromJsonString(ProfileSettingsFile));
 const isAcpRequestError = Schema.is(AcpErrors.AcpRequestError);
@@ -142,7 +144,10 @@ export function antigravityAuthConfigIssue(auth: AntigravityAuthConfig): string 
  * `auth.type` names the selected method so a native logout clears only that method's credentials
  * instead of every stored token. Never holds a credential.
  */
-function antigravityProfileSettings(auth: AntigravityAuthConfig): string {
+function antigravityProfileSettings(
+  auth: AntigravityAuthConfig,
+  repositoryGitDirectory: string | undefined,
+): string {
   const gcp = {
     ...(auth.gcpProject ? { project: auth.gcpProject } : {}),
     ...(auth.gcpLocation ? { location: auth.gcpLocation } : {}),
@@ -150,8 +155,55 @@ function antigravityProfileSettings(auth: AntigravityAuthConfig): string {
   return `${encodeProfileSettings({
     auth: { type: auth.authMethod },
     ...(Object.keys(gcp).length > 0 ? { gcp } : {}),
+    // agy's sandbox only mounts workspace roots, and mounts a `read_file` path read-only, matching
+    // the read-only `.git` it gives an ordinary checkout.
+    ...(repositoryGitDirectory === undefined
+      ? {}
+      : { permissions: { allow: [`read_file(${repositoryGitDirectory})`] } }),
   })}\n`;
 }
+
+/**
+ * A linked worktree's `.git` file points into the main checkout's git directory, which agy's
+ * sandbox cannot see, so every sandboxed git command fails. Only a gitfile whose target links
+ * back to it counts, so a crafted `.git` file cannot name an arbitrary directory.
+ */
+const linkedWorktreeRepositoryGitDirectory = Effect.fnUntraced(function* (cwd: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  let checkout = path.resolve(cwd);
+  while (!(yield* fs.exists(path.join(checkout, ".git")).pipe(Effect.orElseSucceed(() => false)))) {
+    const parent = path.dirname(checkout);
+    if (parent === checkout) return undefined;
+    checkout = parent;
+  }
+  const readTrimmed = (file: string) =>
+    fs.readFileString(file).pipe(
+      Effect.map((contents) => contents.trim()),
+      Effect.orElseSucceed(() => ""),
+    );
+  const gitFileTarget = parseGitfileTarget(yield* readTrimmed(path.join(checkout, ".git")));
+  if (gitFileTarget === undefined) return undefined;
+  const gitDirectory = path.resolve(checkout, gitFileTarget);
+  const commonDirectory = yield* readTrimmed(path.join(gitDirectory, "commondir"));
+  const backlink = yield* readTrimmed(path.join(gitDirectory, "gitdir"));
+  if (commonDirectory === "" || backlink === "") return undefined;
+  const realPath = (file: string) =>
+    fs.realPath(file).pipe(Effect.orElseSucceed((): string | undefined => undefined));
+  const repositoryGitDirectory = yield* realPath(path.resolve(gitDirectory, commonDirectory));
+  const backlinkPath = yield* realPath(path.resolve(gitDirectory, backlink));
+  const realGitDirectory = yield* realPath(gitDirectory);
+  if (
+    repositoryGitDirectory === undefined ||
+    realGitDirectory === undefined ||
+    path.dirname(realGitDirectory) !== path.join(repositoryGitDirectory, "worktrees") ||
+    backlinkPath === undefined ||
+    backlinkPath !== (yield* realPath(path.join(checkout, ".git")))
+  ) {
+    return undefined;
+  }
+  return repositoryGitDirectory;
+});
 
 export interface AntigravityAuthorizationUrl {
   readonly authorizationUrl: string;
@@ -453,6 +505,7 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
   readonly platform?: NodeJS.Platform;
   readonly auth?: AntigravityAuthConfig;
   readonly userHome?: string;
+  readonly cwd?: string;
 }) {
   const auth = input.auth ?? ANTIGRAVITY_PERSONAL_AUTH;
   const fs = yield* FileSystem.FileSystem;
@@ -562,8 +615,13 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
         );
     }
   }
+  const repositoryGitDirectory =
+    input.cwd === undefined ? undefined : yield* linkedWorktreeRepositoryGitDirectory(input.cwd);
   yield* fs
-    .writeFileString(path.join(acpDirectory, "settings.json"), antigravityProfileSettings(auth))
+    .writeFileString(
+      path.join(acpDirectory, "settings.json"),
+      antigravityProfileSettings(auth, repositoryGitDirectory),
+    )
     .pipe(
       Effect.mapError(() =>
         authSupportError("The Antigravity profile settings could not be written."),
