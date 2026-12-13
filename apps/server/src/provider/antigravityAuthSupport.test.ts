@@ -423,6 +423,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         const worktree = path.join(directory, "linked");
         const spoofed = path.join(directory, "spoofed");
         const symlinked = path.join(directory, "symlinked");
+        const dangling = path.join(worktree, "dangling");
         yield* fs.makeDirectory(worktreeGitDirectory, { recursive: true });
         yield* fs.makeDirectory(path.join(worktree, "src"), { recursive: true });
         yield* fs.makeDirectory(spoofed);
@@ -436,6 +437,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         yield* fs.writeFileString(path.join(spoofed, ".git"), `gitdir: ${worktreeGitDirectory}\n`);
         if (symlinksSupported) {
           yield* fs.symlink(path.join(worktree, ".git"), path.join(symlinked, ".git"));
+          yield* fs.makeDirectory(dangling);
+          yield* fs.symlink(path.join(directory, "missing"), path.join(dangling, ".git"));
         }
 
         const launch = Effect.fn(function* (cwd: string | undefined) {
@@ -469,7 +472,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         });
         // Launches outside the worktree read the shared file, which never carries the grant.
         expect(worktreeLaunch.shared.permissions).toBeUndefined();
-        for (const cwd of [path.join(directory, "main"), spoofed, symlinked, undefined]) {
+        for (const cwd of [path.join(directory, "main"), spoofed, symlinked, dangling, undefined]) {
           const other = yield* launch(cwd);
           expect(other.own).toBeUndefined();
           expect(other.shared.permissions).toBeUndefined();

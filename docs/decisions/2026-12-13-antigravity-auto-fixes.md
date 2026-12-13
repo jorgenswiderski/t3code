@@ -45,3 +45,47 @@ Personal loosenings in force: none.
 - **Status:** decided by the agent (Note)
 - **Stakes touched:** data and exposure (permissions)
 - **Work-up:** MCP detection rejected only agy's `CommandLine` field. A command whose text is exactly `Run mcp_x`, sent under `command_line`, `commandLine` or `command`, or as a command subject, would have been allowed in Auto. A. Reject every command field agy uses and command subjects (an MCP tool with an argument named `command` then still asks, the safe direction). B. Leave it: unlikely in practice, but the old T3-only check's gap would now cover any server name. A, built. The re-check found the same gap in the older check for T3's own MCP tools (there in Auto-accept edits too); one shared guard now covers both. Left as found: names containing `.` or a proxied tool name containing `-` don't match the MCP titles and keep asking (fails safe); the read rule has no command-field guard, matching Supervised and Auto-accept edits.
+
+### 7. A worktree session's sandbox gets read-only access to the repository's git directory, not writable
+
+- **Level:** Confirm
+- **Status:** open: built on the agent's recommendation, not accepted
+- **Stakes touched:** data and exposure (permissions), behaviour users notice
+- **Work-up:** Fixes pingdotgg/t3code #51355, which Jorgen Swiderski asked to have fixed: in a git worktree, agy's sandbox couldn't see the main checkout's `.git`, so every git command failed. A. Read-only `read_file(<common git dir>)`: reads such as status, log and diff work inside the sandbox; commit, branch and fetch fail there and go through agy's out-of-sandbox retry and Auto's review, the same as agy treats an ordinary checkout, whose `.git` it also mounts read-only. B. Writable, as the issue suggested: commits run inside the sandbox, but sandboxed commands could plant hooks or config in the shared `.git` that later run outside it. A, matching agy's own policy; switching to B is a one-word change. The grant only applies when the session's folder is a verified linked worktree of that repository. Reported by a subagent; built.
+
+### 8. Each repository's worktree sessions get their own agy settings folder (`--cli_dir_name`)
+
+- **Level:** Note
+- **Status:** decided by the agent (Note)
+- **Stakes touched:** data and exposure, reliability
+- **Work-up:** agy reads one shared settings file per profile, when a session first boots. A. Write the grant to `antigravity-acp/worktree-<hash of the git dir>/settings.json` and launch agy with `--cli_dir_name` pointing there; the shared file never carries a grant. B. A lock from the settings write through session start: every launch waits behind a hung agy, and the shared file still changes under running sessions. A, with no lock. Tested on agy 1.5.30 without a sign-in: the sign-in token, conversations and auth cache stay in the shared folder; only settings, logs and an onboarding cache move. Not yet seen working with a real Google sign-in: if a signed-in agy can't find its token under this flag, worktree threads would fail to start, and reverting this fix restores the previous behaviour. The flag is listed in `agy acp --help` but not documented. Reported by a subagent; built.
+
+### 9. Per-repository settings folders and their logs are never cleaned up
+
+- **Level:** Note
+- **Status:** decided by the agent (Note)
+- **Stakes touched:** longevity
+- **Work-up:** A. Accept it: each holds a small settings file, an onboarding cache and per-session logs. B. Point agy's default log at the shared folder, or prune folders of deleted repositories: more code for a small disk cost. A.
+
+### 10. Antigravity settings files are written atomically
+
+- **Level:** Note
+- **Status:** decided by the agent (Note)
+- **Stakes touched:** reliability
+- **Work-up:** A. Use the existing atomic write for both the shared and per-repository files, so agy can't boot from a half-written file and fall back to defaults (a race that already existed for the shared file). B. Plain writes as before. A. Reported by a subagent; built.
+
+### 11. Found in review: the first launch lock didn't protect the settings file
+
+- **Finding on:** entry 8
+- **Level:** Note
+- **Status:** decided by the agent (Note)
+- **Stakes touched:** data and exposure, reliability
+- **Work-up:** The first version held a lock until agy answered `initialize`, but agy reads settings later, at session start. A concurrent launch could leave a worktree session with no grant, or with another repository's. It also made every launch wait behind a hung agy. Replaced by entry 8's design, which needs no lock; reproduced and re-verified on agy 1.5.30.
+
+### 12. Found in review: a symlinked or dangling `.git` could reach another repository's git directory
+
+- **Finding on:** entry 7
+- **Level:** Note
+- **Status:** decided by the agent (Note)
+- **Stakes touched:** data and exposure
+- **Work-up:** A `.git` symlink pointing at another worktree's `.git` passed the backlink check; a dangling `.git` symlink let the search continue into a parent repository. A. Reject symlinked `.git`, require a regular file, compare the backlink against the checkout's real path, and stop the search at any `.git` entry. B. Leave it: needs a planted symlink, but would expose another repository's objects and config. A, built, with test cases.

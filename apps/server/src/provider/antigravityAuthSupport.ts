@@ -175,8 +175,18 @@ function antigravityProfileSettings(
 const linkedWorktreeRepositoryGitDirectory = Effect.fnUntraced(function* (cwd: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  // A dangling `.git` symlink still ends the walk, as it does for git.
+  const hasGitEntry = (directory: string) => {
+    const entry = path.join(directory, ".git");
+    return fs.exists(entry).pipe(
+      Effect.flatMap((exists) =>
+        exists ? Effect.succeed(true) : fs.readLink(entry).pipe(Effect.as(true)),
+      ),
+      Effect.orElseSucceed(() => false),
+    );
+  };
   let checkout = path.resolve(cwd);
-  while (!(yield* fs.exists(path.join(checkout, ".git")).pipe(Effect.orElseSucceed(() => false)))) {
+  while (!(yield* hasGitEntry(checkout))) {
     const parent = path.dirname(checkout);
     if (parent === checkout) return undefined;
     checkout = parent;
