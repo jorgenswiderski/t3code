@@ -259,6 +259,17 @@ function isAntigravityT3McpRequest(request: EffectAcpSchema.RequestPermissionReq
   return tool !== undefined && isAntigravityT3McpTool(tool, rawInput);
 }
 
+// Any server's MCP tool, called directly: `Run mcp_<server>_<tool>`.
+const ANTIGRAVITY_MCP_TITLE = /^Run mcp_[\w-]+\??$/;
+
+function isAntigravityMcpRequest(request: EffectAcpSchema.RequestPermissionRequest): boolean {
+  const title = request.toolCall.title?.trim() ?? "";
+  const rawInput = unknownRecord(request.toolCall.rawInput);
+  if (typeof rawInput?.CommandLine === "string") return false;
+  if (ANTIGRAVITY_PROXIED_MCP_TITLE.test(title)) return typeof rawInput?.ServerName === "string";
+  return ANTIGRAVITY_MCP_TITLE.test(title);
+}
+
 export function antigravityPermissionDisposition(
   policy: AcpRuntimePolicy,
   request: EffectAcpSchema.RequestPermissionRequest,
@@ -272,6 +283,12 @@ export function antigravityPermissionDisposition(
     isAntigravityT3McpRequest(request)
   ) {
     return "allow";
+  }
+  // MCP servers the user added follow the shared policy in Auto, as other providers' MCP calls do.
+  if (policy.runtimeMode === "auto" && isAntigravityMcpRequest(request)) {
+    return policy.approvalPolicy === undefined || policy.approvalPolicy === "never"
+      ? disposition
+      : "ask";
   }
   // agy's Auto has already reviewed what it sends; the user decides unless the sandbox forbids it.
   return policy.runtimeMode === "auto" ? "ask" : disposition;
