@@ -251,6 +251,11 @@ describe("Antigravity Auto", () => {
       if (kind !== "execute") return;
       for (const shellCall of [
         request("Run mcp_github_create_issue", { CommandLine: "rm -rf build" }),
+        request("Run mcp_x", { command_line: "Run mcp_x" }),
+        {
+          ...request("Run mcp_x"),
+          subject: { type: "command", command: "Run mcp_x", cwd: "/workspace" },
+        },
         request("MCP Tool create_issue", {
           ServerName: "github",
           ToolName: "create_issue",

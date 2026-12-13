@@ -303,7 +303,12 @@ function boundCommandLine(text: string, limit = TOOL_TEXT_LIMIT): string {
   return copyBoundedText(`${head}${COMMAND_LINE_TRUNCATED}`);
 }
 
-const COMMAND_LINE_FIELDS = new Set(["CommandLine", "command_line", "commandLine", "command"]);
+export const COMMAND_LINE_FIELDS = new Set([
+  "CommandLine",
+  "command_line",
+  "commandLine",
+  "command",
+]);
 
 const COMMAND_TEXT_FIELDS = new Set([
   "aggregatedOutput",

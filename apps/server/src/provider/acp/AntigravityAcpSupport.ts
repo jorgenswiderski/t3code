@@ -39,7 +39,7 @@ import { T3_MCP_TOOL_NAMES } from "@t3tools/shared/t3McpToolPresentation";
 import packageJson from "../../../package.json" with { type: "json" };
 import { TOOL_CALL, TOOL_SEARCH } from "../../mcp/McpToolExposure.ts";
 import { ANTIGRAVITY_PLUGIN_MANIFEST_PATHS } from "../Drivers/AntigravitySkills.ts";
-import { normalizeAntigravitySessionUpdate } from "./AntigravityProtocol.ts";
+import { COMMAND_LINE_FIELDS, normalizeAntigravitySessionUpdate } from "./AntigravityProtocol.ts";
 
 export interface AntigravityAcpRuntimeInput extends Omit<
   AcpSessionRuntime.AcpSessionRuntimeOptions,
@@ -266,7 +266,10 @@ const ANTIGRAVITY_MCP_TITLE = /^Run mcp_[\w-]+\??$/;
 function isAntigravityMcpRequest(request: EffectAcpSchema.RequestPermissionRequest): boolean {
   const title = request.toolCall.title?.trim() ?? "";
   const rawInput = unknownRecord(request.toolCall.rawInput);
-  if (typeof rawInput?.CommandLine === "string") return false;
+  if (request.subject?.type === "command") return false;
+  for (const field of COMMAND_LINE_FIELDS) {
+    if (typeof rawInput?.[field] === "string") return false;
+  }
   if (ANTIGRAVITY_PROXIED_MCP_TITLE.test(title)) return typeof rawInput?.ServerName === "string";
   return ANTIGRAVITY_MCP_TITLE.test(title);
 }
