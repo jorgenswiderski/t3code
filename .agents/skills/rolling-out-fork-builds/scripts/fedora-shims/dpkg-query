@@ -1,0 +1,6 @@
+#!/bin/sh
+# Fedora stand-in for the two dpkg-query calls in scripts/build-cli-archive.ts (libatomic's license note), answered from rpm.
+if [ "$1" = "-S" ]; then n=$(rpm -qf --qf '%{NAME}:%{ARCH}' "$2") || exit 1; echo "$n: $2"; exit 0; fi
+# Query name.arch: libatomic is often installed for i686 too, and a bare name prints one line per arch.
+if [ "$1" = "-W" ]; then rpm -q --qf '%{VERSION}-%{RELEASE} %{NAME} %{VERSION}-%{RELEASE}' "$(echo "$3" | tr : .)"; exit $?; fi
+exit 2

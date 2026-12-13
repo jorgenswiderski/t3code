@@ -1,6 +1,6 @@
 #!/bin/bash
-# Swap a staged T3 runtime (stamped 0.0.45) into place and restart the service, rolling back if unhealthy.
-# Usage: deploy-server.sh <mac|vm> <staged-runtime-dir> <log-file> [delay-seconds]
+# Swap a staged T3 runtime (stamped $T3_VER) into place and restart the service, rolling back if unhealthy.
+# Usage: [T3_VER=<version>] deploy-server.sh <mac|vm|linux> <staged-runtime-dir> <log-file> [delay-seconds]
 set -u
 trap '' HUP
 unset T3_SERVICE_LAUNCHER_CONTEXT T3_BOOT_SERVICE_UNIT T3CODE_HOME
@@ -9,16 +9,19 @@ MODE="${1:?}"; STAGE="${2:?}"; LOG="${3:?}"; DELAY="${4:-0}"
 exec >>"$LOG" 2>&1
 log() { echo "[$(date +%T)] $*"; }
 notify() {
-  [ "$MODE" = mac ] || return 0
-  osascript -e "display notification \"$1\" with title \"T3 server deploy\"" >/dev/null 2>&1 || true
+  case "$MODE" in
+    mac) osascript -e "display notification \"$1\" with title \"T3 server deploy\"" >/dev/null 2>&1 || true ;;
+    linux) notify-send "T3 server deploy" "$1" >/dev/null 2>&1 || true ;;
+  esac
 }
 finish() { log "RESULT: $1"; notify "$1"; exit "${2:-0}"; }
 
-RT="$HOME/.t3/runtime"; V="$RT/versions/0.0.45"; UD="$HOME/.t3/userdata"
+TV="${T3_VER:-0.0.45}"; RT="$HOME/.t3/runtime"; V="$RT/versions/$TV"; UD="$HOME/.t3/userdata"
 TS=$(date +%Y%m%d-%H%M%S); BK="$RT/backups/$TS"
 case "$MODE" in
   mac) PORT=3773 ;;
   vm) PORT=3780 ;;
+  linux) PORT=3773 ;;
   *) finish "unknown mode $MODE" 1 ;;
 esac
 
@@ -46,7 +49,7 @@ healthy() {
 }
 
 log "deploy start; mode=$MODE stage=$STAGE backup=$BK"
-# Mac: let the agent's final reply persist before the restart ends its turn.
+# Self-host deploys: let the agent's final reply persist before the restart ends its turn.
 sleep "$DELAY"
 
 for p in t3 .install-complete client node_modules resource-monitor; do
@@ -71,9 +74,9 @@ log "DB backup ok ($(du -h "$BK/statev2.sqlite" | cut -f1))"
 OLD_PID=$(server_pid)
 log "old server pid=$OLD_PID"
 
-mv "$V" "$BK/0.0.45" || finish "could not move old runtime aside; nothing changed" 1
+mv "$V" "$BK/$TV" || finish "could not move old runtime aside; nothing changed" 1
 if ! mv "$STAGE" "$V"; then
-  mv "$BK/0.0.45" "$V" || finish "runtime MISSING; old copy at $BK/0.0.45" 1
+  mv "$BK/$TV" "$V" || finish "runtime MISSING; old copy at $BK/$TV" 1
   finish "could not move new runtime in; restored old" 1
 fi
 log "runtime swapped; restarting service"
@@ -81,9 +84,9 @@ restart_service || log "service restart returned non-zero"
 
 if ! healthy; then
   log "new server not healthy; rolling back runtime"
-  mv "$V" "$BK/failed-0.0.45" || log "could not move failed runtime aside"
-  [ ! -e "$V" ] || finish "rollback FAILED: could not move new runtime out of $V; old copy at $BK/0.0.45, DB backup $BK/statev2.sqlite" 1
-  mv "$BK/0.0.45" "$V" || finish "rollback FAILED: runtime missing; old copy at $BK/0.0.45, DB backup $BK/statev2.sqlite" 1
+  mv "$V" "$BK/failed-$TV" || log "could not move failed runtime aside"
+  [ ! -e "$V" ] || finish "rollback FAILED: could not move new runtime out of $V; old copy at $BK/$TV, DB backup $BK/statev2.sqlite" 1
+  mv "$BK/$TV" "$V" || finish "rollback FAILED: runtime missing; old copy at $BK/$TV, DB backup $BK/statev2.sqlite" 1
   OLD_PID=$(server_pid)
   restart_service
   if healthy; then finish "new server failed; rolled back to previous build. If the new build migrated the DB, restore $BK/statev2.sqlite (see $LOG)" 1; fi
