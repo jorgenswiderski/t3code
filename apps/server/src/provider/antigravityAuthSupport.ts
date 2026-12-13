@@ -17,8 +17,10 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as AcpErrors from "effect-acp/errors";
 
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+import { parseGitfileTarget } from "../project/worktreeContainer.ts";
 import {
   antigravityUserSkillDirectories,
   resolveAntigravityUserHome,
@@ -47,6 +49,7 @@ const ProfileSettingsFile = Schema.Struct({
       location: Schema.optional(Schema.String),
     }),
   ),
+  permissions: Schema.optional(Schema.Struct({ allow: Schema.Array(Schema.String) })),
 });
 const encodeProfileSettings = Schema.encodeSync(Schema.fromJsonString(ProfileSettingsFile));
 const isAcpRequestError = Schema.is(AcpErrors.AcpRequestError);
@@ -88,6 +91,8 @@ export interface AntigravityProfile {
   readonly tokenPath: string;
   readonly browserCommand: string;
   readonly caBundlePath?: string;
+  /** agy's `--cli_dir_name`: the subdirectory of `acpDirectory` it reads settings.json from. */
+  readonly settingsDirectoryName?: string;
 }
 
 export interface AntigravityAuthConfig {
@@ -142,7 +147,10 @@ export function antigravityAuthConfigIssue(auth: AntigravityAuthConfig): string 
  * `auth.type` names the selected method so a native logout clears only that method's credentials
  * instead of every stored token. Never holds a credential.
  */
-function antigravityProfileSettings(auth: AntigravityAuthConfig): string {
+function antigravityProfileSettings(
+  auth: AntigravityAuthConfig,
+  repositoryGitDirectory: string | undefined,
+): string {
   const gcp = {
     ...(auth.gcpProject ? { project: auth.gcpProject } : {}),
     ...(auth.gcpLocation ? { location: auth.gcpLocation } : {}),
@@ -150,8 +158,74 @@ function antigravityProfileSettings(auth: AntigravityAuthConfig): string {
   return `${encodeProfileSettings({
     auth: { type: auth.authMethod },
     ...(Object.keys(gcp).length > 0 ? { gcp } : {}),
+    // agy's sandbox only mounts workspace roots, and mounts a `read_file` path read-only, matching
+    // the read-only `.git` it gives an ordinary checkout.
+    ...(repositoryGitDirectory === undefined
+      ? {}
+      : { permissions: { allow: [`read_file(${repositoryGitDirectory})`] } }),
   })}\n`;
 }
+
+/**
+ * A linked worktree's `.git` file points into the main checkout's git directory, which agy's
+ * sandbox cannot see, so every sandboxed git command fails. Only a regular `.git` file whose
+ * target links back to this checkout counts, so a crafted or symlinked `.git` cannot name an
+ * arbitrary directory.
+ */
+const linkedWorktreeRepositoryGitDirectory = Effect.fnUntraced(function* (cwd: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  // A dangling `.git` symlink still ends the walk, as it does for git.
+  const hasGitEntry = (directory: string) => {
+    const entry = path.join(directory, ".git");
+    return fs.exists(entry).pipe(
+      Effect.flatMap((exists) =>
+        exists ? Effect.succeed(true) : fs.readLink(entry).pipe(Effect.as(true)),
+      ),
+      Effect.orElseSucceed(() => false),
+    );
+  };
+  let checkout = path.resolve(cwd);
+  while (!(yield* hasGitEntry(checkout))) {
+    const parent = path.dirname(checkout);
+    if (parent === checkout) return undefined;
+    checkout = parent;
+  }
+  const gitFile = path.join(checkout, ".git");
+  const isSymlink = yield* fs.readLink(gitFile).pipe(
+    Effect.as(true),
+    Effect.orElseSucceed(() => false),
+  );
+  const gitFileInfo = yield* fs.stat(gitFile).pipe(Effect.orElseSucceed(() => undefined));
+  if (isSymlink || gitFileInfo?.type !== "File") return undefined;
+  const readTrimmed = (file: string) =>
+    fs.readFileString(file).pipe(
+      Effect.map((contents) => contents.trim()),
+      Effect.orElseSucceed(() => ""),
+    );
+  const gitFileTarget = parseGitfileTarget(yield* readTrimmed(gitFile));
+  if (gitFileTarget === undefined) return undefined;
+  const gitDirectory = path.resolve(checkout, gitFileTarget);
+  const commonDirectory = yield* readTrimmed(path.join(gitDirectory, "commondir"));
+  const backlink = yield* readTrimmed(path.join(gitDirectory, "gitdir"));
+  if (commonDirectory === "" || backlink === "") return undefined;
+  const realPath = (file: string) =>
+    fs.realPath(file).pipe(Effect.orElseSucceed((): string | undefined => undefined));
+  const repositoryGitDirectory = yield* realPath(path.resolve(gitDirectory, commonDirectory));
+  const backlinkPath = yield* realPath(path.resolve(gitDirectory, backlink));
+  const realGitDirectory = yield* realPath(gitDirectory);
+  const realCheckout = yield* realPath(checkout);
+  if (
+    repositoryGitDirectory === undefined ||
+    realGitDirectory === undefined ||
+    realCheckout === undefined ||
+    path.dirname(realGitDirectory) !== path.join(repositoryGitDirectory, "worktrees") ||
+    backlinkPath !== path.join(realCheckout, ".git")
+  ) {
+    return undefined;
+  }
+  return repositoryGitDirectory;
+});
 
 export interface AntigravityAuthorizationUrl {
   readonly authorizationUrl: string;
@@ -453,6 +527,7 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
   readonly platform?: NodeJS.Platform;
   readonly auth?: AntigravityAuthConfig;
   readonly userHome?: string;
+  readonly cwd?: string;
 }) {
   const auth = input.auth ?? ANTIGRAVITY_PERSONAL_AUTH;
   const fs = yield* FileSystem.FileSystem;
@@ -562,18 +637,49 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
         );
     }
   }
-  yield* fs
-    .writeFileString(path.join(acpDirectory, "settings.json"), antigravityProfileSettings(auth))
-    .pipe(
+  const repositoryGitDirectory =
+    input.cwd === undefined ? undefined : yield* linkedWorktreeRepositoryGitDirectory(input.cwd);
+  // Every launch shares the profile and agy reads settings.json only when it boots, so a
+  // worktree's grant goes in a settings directory of its own; the sign-in stays in acpDirectory.
+  const settingsDirectoryName =
+    repositoryGitDirectory === undefined
+      ? undefined
+      : `worktree-${Hex.encode(
+          yield* (yield* Digest.Digest).digest(
+            Digest.sha256,
+            new TextEncoder().encode(repositoryGitDirectory),
+          ),
+        ).slice(0, 16)}`;
+  const settingsDirectories = [
+    { directory: acpDirectory, gitDirectory: undefined },
+    ...(settingsDirectoryName === undefined
+      ? []
+      : [
+          {
+            directory: path.join(acpDirectory, settingsDirectoryName),
+            gitDirectory: repositoryGitDirectory,
+          },
+        ]),
+  ];
+  for (const { directory, gitDirectory } of settingsDirectories) {
+    // Concurrent launches rewrite the same file, and agy must never boot from a torn one.
+    yield* fs.makeDirectory(directory, { recursive: true, mode: 0o700 }).pipe(
+      Effect.andThen(
+        writeFileStringAtomically({
+          filePath: path.join(directory, "settings.json"),
+          contents: antigravityProfileSettings(auth, gitDirectory),
+        }),
+      ),
       Effect.mapError(() =>
         authSupportError("The Antigravity profile settings could not be written."),
       ),
     );
+  }
   yield* linkAntigravityUserConfig({ profileDirectory: geminiHome, userHome, platform });
   if (platform === "win32") {
     yield* copyAntigravityUserConfigFiles({ profileDirectory: geminiHome, userHome });
   }
-  return profile;
+  return settingsDirectoryName === undefined ? profile : { ...profile, settingsDirectoryName };
 });
 
 export function buildAntigravityAcpSpawnInput(input: {
@@ -593,6 +699,9 @@ export function buildAntigravityAcpSpawnInput(input: {
       "--app-data-dir",
       // The CLI joins this beneath gemini-dir, including when the value is absolute.
       "antigravity-acp",
+      ...(input.profile.settingsDirectoryName === undefined
+        ? []
+        : ["--cli_dir_name", input.profile.settingsDirectoryName]),
       ...(input.logFile === undefined ? [] : ["--log-file", input.logFile]),
     ],
     cwd: input.cwd,
