@@ -187,6 +187,17 @@ describe("Antigravity Auto", () => {
         request("Run mcp_t3-code_preview_status", {
           CommandLine: "Run mcp_t3-code_preview_status",
         }),
+        request("Run mcp_t3-code_preview_status", {
+          command_line: "Run mcp_t3-code_preview_status",
+        }),
+        {
+          ...request("Run mcp_t3-code_preview_status"),
+          subject: {
+            type: "command",
+            command: "Run mcp_t3-code_preview_status",
+            cwd: "/workspace",
+          },
+        },
         request("Running create_issue", { ServerName: "t3-code", ToolName: "delegate_task" }),
       ]) {
         expect(antigravityPermissionDisposition(policy, nonMcpCall)).toBe("ask");

@@ -244,6 +244,17 @@ const isAntigravityT3McpTool = (
   );
 };
 
+function isAntigravityCommandRequest(
+  request: EffectAcpSchema.RequestPermissionRequest,
+  rawInput: Record<string, unknown> | undefined,
+): boolean {
+  if (request.subject?.type === "command") return true;
+  for (const field of COMMAND_LINE_FIELDS) {
+    if (typeof rawInput?.[field] === "string") return true;
+  }
+  return false;
+}
+
 function isAntigravityT3McpRequest(request: EffectAcpSchema.RequestPermissionRequest): boolean {
   const title = request.toolCall.title?.trim() ?? "";
   const rawInput = unknownRecord(request.toolCall.rawInput);
@@ -255,7 +266,7 @@ function isAntigravityT3McpRequest(request: EffectAcpSchema.RequestPermissionReq
       isAntigravityT3McpTool(proxiedTool, unknownRecord(rawInput.Arguments))
     );
   }
-  if (typeof rawInput?.CommandLine === "string") return false;
+  if (isAntigravityCommandRequest(request, rawInput)) return false;
   const tool = ANTIGRAVITY_T3_MCP_TITLE.exec(title)?.groups?.tool;
   return tool !== undefined && isAntigravityT3McpTool(tool, rawInput);
 }
@@ -266,10 +277,7 @@ const ANTIGRAVITY_MCP_TITLE = /^Run mcp_[\w-]+\??$/;
 function isAntigravityMcpRequest(request: EffectAcpSchema.RequestPermissionRequest): boolean {
   const title = request.toolCall.title?.trim() ?? "";
   const rawInput = unknownRecord(request.toolCall.rawInput);
-  if (request.subject?.type === "command") return false;
-  for (const field of COMMAND_LINE_FIELDS) {
-    if (typeof rawInput?.[field] === "string") return false;
-  }
+  if (isAntigravityCommandRequest(request, rawInput)) return false;
   if (ANTIGRAVITY_PROXIED_MCP_TITLE.test(title)) return typeof rawInput?.ServerName === "string";
   return ANTIGRAVITY_MCP_TITLE.test(title);
 }
