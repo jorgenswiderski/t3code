@@ -1,17 +1,29 @@
 ---
 name: rolling-out-fork-builds
-description: Build this fork and install it on the developer's own machines - the MBP's T3 server and desktop app, and the T3 server in the agent-sandbox Lima VM. Use when asked to roll out, deploy, install or update the fork, or to say whether a change needs a client update, a server update or both.
+description: Build this fork and install it on the developer's own machines - the MBP's T3 server and desktop app, the T3 server in the agent-sandbox Lima VM, and the Fedora PC's T3 server and desktop app. Use when asked to roll out, deploy, install or update the fork, or to say whether a change needs a client update, a server update or both.
 ---
 
 # Roll out fork builds
 
-This fork runs on two hosts. Both run the T3 server as a service from
-`~/.t3/runtime/versions/0.0.45`. The MBP also has the desktop app.
+This fork runs on three hosts. Each runs the T3 server as a service from
+`~/.t3/runtime/versions/<version>`. The MBP and the Fedora PC also have the desktop app.
+Run `uname -sm` to see which host you are on. From the Fedora PC there is no
+`limactl` and no route to the MBP, so a rollout started there covers Fedora only.
+
+The version is the one the service launcher runs, and it differs by host. Read it from
+`activeVersion` in `~/.t3/runtime/service-state.json`. It is `0.0.45` on the MBP and the
+VM, and `0.0.46-nightly.20261011.902984` on Fedora. The scripts take it as `T3_VER`
+(default `0.0.45`). The runtime scripts also take `T3_ARCH` (default `arm64`; Fedora is `x64`).
 
 | Host                             | Server                                   | Port | Restart                    | Client                                                      |
 | -------------------------------- | ---------------------------------------- | ---- | -------------------------- | ----------------------------------------------------------- |
 | MBP (macOS arm64)                | launchd `com.t3tools.t3code.service`     | 3773 | `launchctl kickstart -k`   | `/Applications/T3 Code (Beta).app`, id `com.t3tools.t3code` |
 | VM `agent-sandbox` (Linux arm64) | `systemctl --user` unit `t3code.service` | 3780 | `systemctl --user restart` | none                                                        |
+| Fedora PC (Linux x64)            | `systemctl --user` unit `t3code.service` | 3773 | `systemctl --user restart` | `~/Applications/T3-Code-Desktop.AppImage` (see below)       |
+
+On Fedora, the desktop app starts through `~/.local/bin/t3code-desktop`, which gives it
+its own data dir (`~/.t3-desktop`) and turns off auto-update. The service is paired
+into it as an environment.
 
 Reach the VM with `limactl shell agent-sandbox -- bash -lc '...'` and filter
 its noise with `2>&1 | grep -v linux-node-modules`. It starts in the MBP's current
@@ -32,6 +44,11 @@ Build and stage steps touch nothing live and need no approval.
   (`t3_thread_list` with `allProjects`, active statuses) when asking. Always do it last.
 - **VM server deploy** ends agent sessions in the VM. Check
   `pgrep -af '^claude |codex'` there first.
+- **Fedora server deploy** interrupts every agent turn on Fedora, including yours. List
+  the running threads as for the MBP, and do it last. T3 resumes interrupted turns after
+  the restart. Each agent runs in a systemd scope that the server stops on shutdown, so
+  anything you start from your own shell dies with it, `setsid` and `nohup` included.
+  That's why the Fedora deploy and relaunch go through `systemd-run --user`.
 - **Desktop app swap** closes the window only; agents keep running.
 
 ## 1. Decide what needs updating
@@ -41,13 +58,13 @@ deploy also updates browsers that use that server. The desktop app has its own c
 of the web client.
 
 - `apps/server`, `native`, or any package the server uses (most of `packages/`):
-  server deploys on both hosts.
+  server deploys on every host.
 - `apps/web`, `packages/client-runtime`, `packages/contracts`, `packages/shared`:
-  server deploys on both hosts (for browsers) and the desktop app.
+  server deploys on every host (for browsers) and the desktop apps.
 - `apps/desktop` only: the desktop app.
 - `apps/mobile`: neither; that ships through the app stores.
 - Compare against what is installed. The last build's commit is in
-  `~/.t3/runtime/versions/0.0.45/.build-commit` (missing on builds before Dec 2026).
+  `~/.t3/runtime/versions/<version>/.build-commit` (missing on builds before Dec 2026).
   Otherwise check the latest `~/.t3/runtime/deploy-*.log` and the journal.
 - If a feature changes a contract both sides read, deploy the server before clients
   where you can. A new client on an old server can lose new settings silently.
@@ -70,6 +87,21 @@ the VM build runs alongside them.
 
 - **Desktop** (if needed, first): `scripts/build-desktop.sh <worktree>` prints the DMG path.
 - **Mac server**: `scripts/build-runtime.sh <worktree> mac ~/.t3/runtime/versions/0.0.45/resource-monitor <out-dir>`
+- **Fedora** (desktop first, then server, in the same worktree). Fedora lacks two tools
+  the build expects. `scripts/fedora-shims/` stands in for both: `dpkg-query` answers from
+  `rpm` for libatomic's license note, and `patchelf` runs through `uvx`. Put the shims
+  on `PATH` for the runtime build; `build-desktop-linux.sh` adds them itself. The desktop
+  script also lifts the release build's glibc 2.39 limit (the AppImage only runs on the
+  host that built it) and skips the `.deb`, which `fpm` can't build on Fedora. It undoes
+  both edits when it exits.
+
+  ```bash
+  K=~/Code/t3code/.agents/skills/rolling-out-fork-builds/scripts
+  export T3_VER=0.0.46-nightly.20261011.902984 T3_ARCH=x64 PATH="$K/fedora-shims:$PATH"
+  $K/build-desktop-linux.sh <worktree>   # prints the AppImage path
+  $K/build-runtime.sh <worktree> linux ~/.t3/runtime/versions/$T3_VER/resource-monitor <out-dir>
+  ```
+
 - **VM server**: Linux arm64 only builds on Linux arm64, so build inside the VM, in a
   clone on the VM's own disk at `~/.cache/t3-runtime-build/src`. Pipe the script in on stdin:
 
@@ -81,8 +113,8 @@ limactl shell agent-sandbox -- bash -lc 'B=~/.cache/t3-runtime-build; rm -rf $B;
   echo "vm exit=$?"; tail -4 $B/build.log' < scripts/build-runtime.sh 2>&1 | grep -v linux-node-modules
 ```
 
-`build-runtime.sh` sets the server's version to `0.0.45` for the build and then restores
-it. The service launcher runs `versions/0.0.45`, and the server refuses to start when its
+`build-runtime.sh` sets the server's version to `$T3_VER` for the build and then restores
+it. The service launcher runs `versions/$T3_VER`, and the server refuses to start when its
 own version differs. Without the stamp the deploy rolls back. The VM has 8 GiB and
 thrashes under load, so keep `nice` and don't run two VM builds at once.
 
@@ -101,9 +133,12 @@ a stale or cached build.
   ```
 
 - Desktop: `scripts/stage-desktop.sh <dmg> <marker>` copies the app to `/Applications/.T3-staging.app`.
+- Fedora: `T3_VER=... scripts/stage-runtime.sh <out-dir>/t3-$T3_VER-linux-x64.tar.gz <sha> <marker>`,
+  and `scripts/stage-desktop-linux.sh <appimage> <marker>`, which copies the app to
+  `~/Applications/.T3-Code-Desktop.staging.AppImage`.
 
 Each runtime prints `STAGED <dir>`; pass that dir to the deploy. Also check the marker is
-absent from the installed build (`~/.t3/runtime/versions/0.0.45`), or it proves nothing.
+absent from the installed build (`~/.t3/runtime/versions/<version>`), or it proves nothing.
 
 `~/.t3/runtime/deploy-server.sh` on each host should match this skill's
 `scripts/deploy-server.sh`. Check, and copy it over where it differs:
@@ -122,7 +157,9 @@ successful deploy it deletes the host's older server backups, so only this deplo
 
 ## 4. Deploy (DISRUPTIVE: one approval per step)
 
-Order: VM server, then desktop app, then MBP server.
+Order: VM server, then desktop app, then MBP server. On Fedora: desktop app, then server.
+The MBP and Fedora servers go last, against the server-first advice above, because their
+deploy ends your turn. The new desktop app meets the old server for about a minute.
 
 Auto mode has blocked `swap-desktop.sh` even after the developer approved the step in a
 question, because the approval didn't name the command. When you ask, quote each exact
@@ -155,15 +192,37 @@ sleep 2; cat ~/.t3/runtime/deploy-mac-<date>.log
 
 The next session can check `~/.t3/runtime/deploy-mac-<date>.log` for the `RESULT:` line.
 
+**Fedora desktop app.** Find the app's main process: the `/tmp/.mount_T3-*/t3code`
+process without `--type=`. Confirm it with `readlink /proc/<pid>/exe` and pass its PID.
+The script checks the PID again, quits the app, moves the old AppImage to
+`~/.t3/runtime/backups/desktop-<ts>/`, and relaunches the new one with `systemd-run --user`.
+Started from your shell, the app couldn't open a window (no display variables there) and
+would die at the next server restart.
+
+```bash
+scripts/swap-desktop-linux.sh <pid>
+```
+
+**Fedora server.** This interrupts your turn. Make it your last tool call and start the
+deploy with a 60-second delay. `systemd-run` runs it as a user unit outside your agent's
+scope, so the restart can't kill it halfway, and it gets a desktop notification.
+
+```bash
+systemd-run --user --collect --quiet --unit=t3-deploy-<ts> --setenv=T3_VER=0.0.46-nightly.20261011.902984 \
+  bash ~/.t3/runtime/deploy-server.sh linux <staged-dir> ~/.t3/runtime/deploy-fedora-<date>.log 60
+sleep 2; cat ~/.t3/runtime/deploy-fedora-<date>.log
+```
+
 ## 5. Clean up
 
 Remove the build worktree, `~/.cache/t3-runtime-build` in the VM, the build output,
-and any `/Applications/.T3-staging.app` or `~/.t3/runtime/staging-*` left by a step you
-didn't run.
+and any `/Applications/.T3-staging.app`, `~/Applications/.T3-Code-Desktop.staging.AppImage`
+or `~/.t3/runtime/staging-*` left by a step you didn't run.
 
 Keep at most one backup of each kind per host in `~/.t3/runtime/backups/`: the newest
 server backup (a timestamp folder holding the database and the old runtime, about 1.3 GB
-on the MBP and 5 GB or more in the VM) and, on the MBP, the newest `desktop-*` app backup.
+on the MBP, 5 GB or more in the VM and on Fedora) and, on the MBP and Fedora, the newest
+`desktop-*` app backup.
 The scripts prune older ones after each successful step. A failed or rolled-back step
 prunes nothing, because its backups may be needed to recover. Once the host is healthy
 again, delete all but the newest of each kind without asking.

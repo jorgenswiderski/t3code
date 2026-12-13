@@ -1,0 +1,3 @@
+#!/bin/sh
+# patchelf isn't installed on the Fedora host (dnf needs sudo); run PyPI's build of it through uvx instead.
+exec "$HOME/.local/bin/uvx" --from patchelf patchelf "$@"
