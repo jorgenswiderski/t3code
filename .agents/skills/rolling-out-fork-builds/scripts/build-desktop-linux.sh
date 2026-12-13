@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build the Linux x64 desktop AppImage from a throwaway checkout. Run it after build-runtime.sh in the same
+# Build the Linux x64 desktop AppImage from a throwaway checkout. Run it before build-runtime.sh in the same
 # checkout, never at the same time. Touches nothing live. Prints the AppImage path last.
 # Usage: T3_VER=<version> build-desktop-linux.sh <checkout>
 set -euo pipefail

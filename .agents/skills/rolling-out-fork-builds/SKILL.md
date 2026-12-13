@@ -58,9 +58,9 @@ deploy also updates browsers that use that server. The desktop app has its own c
 of the web client.
 
 - `apps/server`, `native`, or any package the server uses (most of `packages/`):
-  server deploys on both hosts.
+  server deploys on every host.
 - `apps/web`, `packages/client-runtime`, `packages/contracts`, `packages/shared`:
-  server deploys on both hosts (for browsers) and the desktop app.
+  server deploys on every host (for browsers) and the desktop apps.
 - `apps/desktop` only: the desktop app.
 - `apps/mobile`: neither; that ships through the app stores.
 - Compare against what is installed. The last build's commit is in
@@ -96,9 +96,10 @@ the VM build runs alongside them.
   both edits when it exits.
 
   ```bash
-  export T3_VER=0.0.46-nightly.20261011.902984 T3_ARCH=x64 PATH="$PWD/scripts/fedora-shims:$PATH"  # from this skill's directory
-  scripts/build-desktop-linux.sh <worktree>   # prints the AppImage path
-  scripts/build-runtime.sh <worktree> linux ~/.t3/runtime/versions/$T3_VER/resource-monitor <out-dir>
+  K=~/Code/t3code/.agents/skills/rolling-out-fork-builds/scripts
+  export T3_VER=0.0.46-nightly.20261011.902984 T3_ARCH=x64 PATH="$K/fedora-shims:$PATH"
+  $K/build-desktop-linux.sh <worktree>   # prints the AppImage path
+  $K/build-runtime.sh <worktree> linux ~/.t3/runtime/versions/$T3_VER/resource-monitor <out-dir>
   ```
 
 - **VM server**: Linux arm64 only builds on Linux arm64, so build inside the VM, in a
@@ -157,6 +158,8 @@ successful deploy it deletes the host's older server backups, so only this deplo
 ## 4. Deploy (DISRUPTIVE: one approval per step)
 
 Order: VM server, then desktop app, then MBP server. On Fedora: desktop app, then server.
+The MBP and Fedora servers go last, against the server-first advice above, because their
+deploy ends your turn. The new desktop app meets the old server for about a minute.
 
 Auto mode has blocked `swap-desktop.sh` even after the developer approved the step in a
 question, because the approval didn't name the command. When you ask, quote each exact
