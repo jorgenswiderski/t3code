@@ -1,8 +1,10 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -314,196 +316,264 @@ describe("Antigravity stderr compatibility", () => {
   );
 });
 
-it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
-  const prepareSpawn = Effect.fn(function* (
-    bundles: ReadonlyArray<string>,
-    baseEnv: NodeJS.ProcessEnv = {},
-    platform: NodeJS.Platform = "linux",
-  ) {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const directory = yield* fs.makeTempDirectoryScoped();
-    const profile = yield* prepareAntigravityProfile({
-      profileDirectory: path.join(directory, "profile"),
-      userHome: path.join(directory, "home"),
-      runtimeExecutablePath: process.execPath,
-      platform,
-      baseEnv,
-    }).pipe(
-      Effect.provideService(FileSystem.FileSystem, {
-        ...fs,
-        exists: (candidate) => Effect.succeed(bundles.includes(candidate)),
-      }),
-    );
-    return buildAntigravityAcpSpawnInput({
-      installation: { executablePath: "/usr/bin/agy" },
-      profile,
-      cwd: directory,
-      baseEnv,
-    }).env;
-  });
-
-  // A Windows Node path cannot preflight the browser helper as a POSIX host.
-  const caTest = it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32");
-
-  caTest(
-    "launches Linux agents with the first available CA bundle, preferring absolute Nix paths",
-    () =>
-      Effect.gen(function* () {
-        const systemBundles = ["/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/cert.pem"];
-        const nixBundle = "/nix/store/nss-cacert/etc/ssl/certs/ca-bundle.crt";
-        expect((yield* prepareSpawn(systemBundles))?.SSL_CERT_FILE).toBe(systemBundles[0]);
-        expect(
-          (yield* prepareSpawn([nixBundle, ...systemBundles], { NIX_SSL_CERT_FILE: nixBundle }))
-            ?.SSL_CERT_FILE,
-        ).toBe(nixBundle);
-        expect(
-          (yield* prepareSpawn(systemBundles, { NIX_SSL_CERT_FILE: nixBundle }))?.SSL_CERT_FILE,
-        ).toBe(systemBundles[0]);
-        expect(
-          (yield* prepareSpawn(["certs/local.pem", ...systemBundles], {
-            NIX_SSL_CERT_FILE: "certs/local.pem",
-          }))?.SSL_CERT_FILE,
-        ).toBe(systemBundles[0]);
-        expect((yield* prepareSpawn([]))?.SSL_CERT_FILE).toBeUndefined();
-      }),
-  );
-
-  it.effect("runs the browser helper with installed Node in standalone builds", () =>
-    Effect.gen(function* () {
+it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
+  "Antigravity profile preparation",
+  (it) => {
+    const prepareSpawn = Effect.fn(function* (
+      bundles: ReadonlyArray<string>,
+      baseEnv: NodeJS.ProcessEnv = {},
+      platform: NodeJS.Platform = "linux",
+    ) {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const directory = yield* fs.makeTempDirectoryScoped();
       const profile = yield* prepareAntigravityProfile({
         profileDirectory: path.join(directory, "profile"),
-        baseEnv: { PATH: path.dirname(process.execPath) },
-      });
-      expect(profile.browserCommand).not.toContain("/packaged/t3");
-      expect(yield* fs.exists(profile.acpDirectory)).toBe(true);
-    }).pipe(
-      Effect.provideService(HostProcess.IsExecutable, true),
-      Effect.provideService(HostProcess.ExecutablePath, "/packaged/t3"),
-    ),
-  );
-
-  it.effect("preflights the no-browser helper and creates private directories only", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const temporaryDirectory = yield* fs.makeTempDirectoryScoped();
-      const profile = yield* prepareAntigravityProfile({
-        profileDirectory: path.join(temporaryDirectory, "profile"),
-      });
-
-      expect(profile.geminiHome).toBe(path.join(temporaryDirectory, "profile"));
-      expect(yield* fs.exists(profile.acpDirectory)).toBe(true);
-      expect(yield* fs.exists(profile.tokenPath)).toBe(false);
-      if ((yield* HostProcess.Platform) !== "win32") {
-        expect((yield* fs.stat(profile.geminiHome)).mode & 0o777).toBe(0o700);
-        expect((yield* fs.stat(profile.acpDirectory)).mode & 0o777).toBe(0o700);
-      }
-
-      yield* fs.writeFileString(profile.tokenPath, "synthetic-token-fixture");
-      yield* prepareAntigravityProfile({ profileDirectory: profile.geminiHome });
-      expect(yield* fs.readFileString(profile.tokenPath)).toBe("synthetic-token-fixture");
-    }),
-  );
-
-  it.effect("lets a linked worktree's sandbox read only its repository's git directory", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const directory = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
-      const commonDirectory = path.join(directory, "main", ".git");
-      const worktreeGitDirectory = path.join(commonDirectory, "worktrees", "linked");
-      const worktree = path.join(directory, "linked");
-      const spoofed = path.join(directory, "spoofed");
-      yield* fs.makeDirectory(worktreeGitDirectory, { recursive: true });
-      yield* fs.makeDirectory(path.join(worktree, "src"), { recursive: true });
-      yield* fs.makeDirectory(spoofed);
-      yield* fs.writeFileString(path.join(worktreeGitDirectory, "commondir"), "../..\n");
-      yield* fs.writeFileString(
-        path.join(worktreeGitDirectory, "gitdir"),
-        `${path.join(worktree, ".git")}\n`,
+        userHome: path.join(directory, "home"),
+        runtimeExecutablePath: process.execPath,
+        platform,
+        baseEnv,
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          exists: (candidate) => Effect.succeed(bundles.includes(candidate)),
+        }),
       );
-      yield* fs.writeFileString(path.join(worktree, ".git"), `gitdir: ${worktreeGitDirectory}\n`);
-      yield* fs.writeFileString(path.join(spoofed, ".git"), `gitdir: ${worktreeGitDirectory}\n`);
+      return buildAntigravityAcpSpawnInput({
+        installation: { executablePath: "/usr/bin/agy" },
+        profile,
+        cwd: directory,
+        baseEnv,
+      }).env;
+    });
 
-      const settingsFor = Effect.fn(function* (cwd: string | undefined) {
+    // A Windows Node path cannot preflight the browser helper as a POSIX host.
+    const caTest = it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32");
+
+    caTest(
+      "launches Linux agents with the first available CA bundle, preferring absolute Nix paths",
+      () =>
+        Effect.gen(function* () {
+          const systemBundles = ["/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/cert.pem"];
+          const nixBundle = "/nix/store/nss-cacert/etc/ssl/certs/ca-bundle.crt";
+          expect((yield* prepareSpawn(systemBundles))?.SSL_CERT_FILE).toBe(systemBundles[0]);
+          expect(
+            (yield* prepareSpawn([nixBundle, ...systemBundles], { NIX_SSL_CERT_FILE: nixBundle }))
+              ?.SSL_CERT_FILE,
+          ).toBe(nixBundle);
+          expect(
+            (yield* prepareSpawn(systemBundles, { NIX_SSL_CERT_FILE: nixBundle }))?.SSL_CERT_FILE,
+          ).toBe(systemBundles[0]);
+          expect(
+            (yield* prepareSpawn(["certs/local.pem", ...systemBundles], {
+              NIX_SSL_CERT_FILE: "certs/local.pem",
+            }))?.SSL_CERT_FILE,
+          ).toBe(systemBundles[0]);
+          expect((yield* prepareSpawn([]))?.SSL_CERT_FILE).toBeUndefined();
+        }),
+    );
+
+    it.effect("runs the browser helper with installed Node in standalone builds", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const directory = yield* fs.makeTempDirectoryScoped();
         const profile = yield* prepareAntigravityProfile({
           profileDirectory: path.join(directory, "profile"),
-          ...(cwd === undefined ? {} : { cwd }),
+          baseEnv: { PATH: path.dirname(process.execPath) },
         });
-        return JSON.parse(
-          yield* fs.readFileString(path.join(profile.acpDirectory, "settings.json")),
-        );
-      });
+        expect(profile.browserCommand).not.toContain("/packaged/t3");
+        expect(yield* fs.exists(profile.acpDirectory)).toBe(true);
+      }).pipe(
+        Effect.provideService(HostProcess.IsExecutable, true),
+        Effect.provideService(HostProcess.ExecutablePath, "/packaged/t3"),
+      ),
+    );
 
-      expect((yield* settingsFor(path.join(worktree, "src"))).permissions).toEqual({
-        allow: [`read_file(${commonDirectory})`],
-      });
-      // The rule is rewritten on every launch, so it never outlives the worktree session.
-      expect((yield* settingsFor(path.join(directory, "main"))).permissions).toBeUndefined();
-      expect((yield* settingsFor(spoofed)).permissions).toBeUndefined();
-      expect((yield* settingsFor(undefined)).permissions).toBeUndefined();
-    }),
-  );
-
-  it.effect.skipIf(!symlinksSupported)(
-    "links only the user's existing global skill directories without touching real content",
-    () =>
+    it.effect("preflights the no-browser helper and creates private directories only", () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const temporaryDirectory = yield* fs.makeTempDirectoryScoped();
-        const userHome = path.join(temporaryDirectory, "home");
-        const profileDirectory = path.join(temporaryDirectory, "profile");
-        const configSkills = path.join(userHome, ".gemini", "config", "skills");
-        const cliSkills = path.join(userHome, ".gemini", "antigravity-cli", "skills");
-        const isLink = (link: string) =>
-          fs.readLink(link).pipe(
-            Effect.as(true),
-            Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)),
-          );
-        yield* fs.makeDirectory(path.join(configSkills, "review"), { recursive: true });
+        const profile = yield* prepareAntigravityProfile({
+          profileDirectory: path.join(temporaryDirectory, "profile"),
+        });
 
-        yield* prepareAntigravityProfile({ profileDirectory, userHome });
-        const configLink = path.join(profileDirectory, "config", "skills");
-        const cliLink = path.join(profileDirectory, "antigravity-cli", "skills");
-        expect(yield* fs.readLink(configLink)).toBe(configSkills);
-        expect(yield* isLink(cliLink)).toBe(false);
-        expect(yield* fs.exists(path.join(configLink, "review"))).toBe(true);
-        expect(yield* fs.exists(path.join(profileDirectory, "config", "mcp_config.json"))).toBe(
-          false,
-        );
+        expect(profile.geminiHome).toBe(path.join(temporaryDirectory, "profile"));
+        expect(yield* fs.exists(profile.acpDirectory)).toBe(true);
+        expect(yield* fs.exists(profile.tokenPath)).toBe(false);
+        if ((yield* HostProcess.Platform) !== "win32") {
+          expect((yield* fs.stat(profile.geminiHome)).mode & 0o777).toBe(0o700);
+          expect((yield* fs.stat(profile.acpDirectory)).mode & 0o777).toBe(0o700);
+        }
 
-        // The harness leaves an empty folder where the link was skipped.
-        yield* fs.makeDirectory(cliLink, { recursive: true });
-        yield* prepareAntigravityProfile({ profileDirectory, userHome });
-        expect((yield* fs.stat(cliLink)).type).toBe("Directory");
-
-        yield* fs.makeDirectory(cliSkills, { recursive: true });
-        yield* fs.remove(configLink);
-        yield* fs.makeDirectory(path.join(configLink, "own-skill"), { recursive: true });
-        yield* prepareAntigravityProfile({ profileDirectory, userHome });
-        expect(yield* fs.readLink(cliLink)).toBe(cliSkills);
-        expect(yield* fs.exists(path.join(configLink, "own-skill"))).toBe(true);
-        expect((yield* fs.stat(configLink)).type).toBe("Directory");
-
-        yield* fs.remove(cliLink);
-        yield* fs.symlink(path.join(temporaryDirectory, "elsewhere"), cliLink);
-        yield* prepareAntigravityProfile({ profileDirectory, userHome });
-        expect(yield* fs.readLink(cliLink)).toBe(cliSkills);
-
-        yield* fs.remove(cliSkills, { recursive: true });
-        yield* prepareAntigravityProfile({ profileDirectory, userHome });
-        expect(yield* isLink(cliLink)).toBe(false);
+        yield* fs.writeFileString(profile.tokenPath, "synthetic-token-fixture");
+        yield* prepareAntigravityProfile({ profileDirectory: profile.geminiHome });
+        expect(yield* fs.readFileString(profile.tokenPath)).toBe("synthetic-token-fixture");
       }),
-  );
+    );
 
-  it.effect.skipIf(!symlinksSupported)(
-    "links the user's global rule files and never replaces the profile's own",
-    () =>
+    it.effect("lets a linked worktree's sandbox read only its repository's git directory", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const directory = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+        const commonDirectory = path.join(directory, "main", ".git");
+        const worktreeGitDirectory = path.join(commonDirectory, "worktrees", "linked");
+        const worktree = path.join(directory, "linked");
+        const spoofed = path.join(directory, "spoofed");
+        const symlinked = path.join(directory, "symlinked");
+        yield* fs.makeDirectory(worktreeGitDirectory, { recursive: true });
+        yield* fs.makeDirectory(path.join(worktree, "src"), { recursive: true });
+        yield* fs.makeDirectory(spoofed);
+        yield* fs.makeDirectory(symlinked);
+        yield* fs.writeFileString(path.join(worktreeGitDirectory, "commondir"), "../..\n");
+        yield* fs.writeFileString(
+          path.join(worktreeGitDirectory, "gitdir"),
+          `${path.join(worktree, ".git")}\n`,
+        );
+        yield* fs.writeFileString(path.join(worktree, ".git"), `gitdir: ${worktreeGitDirectory}\n`);
+        yield* fs.writeFileString(path.join(spoofed, ".git"), `gitdir: ${worktreeGitDirectory}\n`);
+        if (symlinksSupported) {
+          yield* fs.symlink(path.join(worktree, ".git"), path.join(symlinked, ".git"));
+        }
+
+        const launch = Effect.fn(function* (cwd: string | undefined) {
+          const profile = yield* prepareAntigravityProfile({
+            profileDirectory: path.join(directory, "profile"),
+            ...(cwd === undefined ? {} : { cwd }),
+          });
+          const readSettings = (settingsDirectory: string) =>
+            fs
+              .readFileString(path.join(settingsDirectory, "settings.json"))
+              .pipe(Effect.map((text) => JSON.parse(text)));
+          const args = buildAntigravityAcpSpawnInput({
+            installation: { executablePath: "/usr/bin/agy" },
+            profile,
+            cwd: cwd ?? directory,
+          }).args;
+          const flag = args.indexOf("--cli_dir_name");
+          return {
+            shared: yield* readSettings(profile.acpDirectory),
+            own:
+              flag === -1
+                ? undefined
+                : yield* readSettings(path.join(profile.acpDirectory, args[flag + 1]!)),
+          };
+        });
+
+        const worktreeLaunch = yield* launch(path.join(worktree, "src"));
+        expect(worktreeLaunch.own).toEqual({
+          auth: { type: "oauth-personal" },
+          permissions: { allow: [`read_file(${commonDirectory})`] },
+        });
+        // Launches outside the worktree read the shared file, which never carries the grant.
+        expect(worktreeLaunch.shared.permissions).toBeUndefined();
+        for (const cwd of [path.join(directory, "main"), spoofed, symlinked, undefined]) {
+          const other = yield* launch(cwd);
+          expect(other.own).toBeUndefined();
+          expect(other.shared.permissions).toBeUndefined();
+        }
+      }),
+    );
+
+    it.effect.skipIf(!symlinksSupported)(
+      "links only the user's existing global skill directories without touching real content",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const temporaryDirectory = yield* fs.makeTempDirectoryScoped();
+          const userHome = path.join(temporaryDirectory, "home");
+          const profileDirectory = path.join(temporaryDirectory, "profile");
+          const configSkills = path.join(userHome, ".gemini", "config", "skills");
+          const cliSkills = path.join(userHome, ".gemini", "antigravity-cli", "skills");
+          const isLink = (link: string) =>
+            fs.readLink(link).pipe(
+              Effect.as(true),
+              Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)),
+            );
+          yield* fs.makeDirectory(path.join(configSkills, "review"), { recursive: true });
+
+          yield* prepareAntigravityProfile({ profileDirectory, userHome });
+          const configLink = path.join(profileDirectory, "config", "skills");
+          const cliLink = path.join(profileDirectory, "antigravity-cli", "skills");
+          expect(yield* fs.readLink(configLink)).toBe(configSkills);
+          expect(yield* isLink(cliLink)).toBe(false);
+          expect(yield* fs.exists(path.join(configLink, "review"))).toBe(true);
+          expect(yield* fs.exists(path.join(profileDirectory, "config", "mcp_config.json"))).toBe(
+            false,
+          );
+
+          // The harness leaves an empty folder where the link was skipped.
+          yield* fs.makeDirectory(cliLink, { recursive: true });
+          yield* prepareAntigravityProfile({ profileDirectory, userHome });
+          expect((yield* fs.stat(cliLink)).type).toBe("Directory");
+
+          yield* fs.makeDirectory(cliSkills, { recursive: true });
+          yield* fs.remove(configLink);
+          yield* fs.makeDirectory(path.join(configLink, "own-skill"), { recursive: true });
+          yield* prepareAntigravityProfile({ profileDirectory, userHome });
+          expect(yield* fs.readLink(cliLink)).toBe(cliSkills);
+          expect(yield* fs.exists(path.join(configLink, "own-skill"))).toBe(true);
+          expect((yield* fs.stat(configLink)).type).toBe("Directory");
+
+          yield* fs.remove(cliLink);
+          yield* fs.symlink(path.join(temporaryDirectory, "elsewhere"), cliLink);
+          yield* prepareAntigravityProfile({ profileDirectory, userHome });
+          expect(yield* fs.readLink(cliLink)).toBe(cliSkills);
+
+          yield* fs.remove(cliSkills, { recursive: true });
+          yield* prepareAntigravityProfile({ profileDirectory, userHome });
+          expect(yield* isLink(cliLink)).toBe(false);
+        }),
+    );
+
+    it.effect.skipIf(!symlinksSupported)(
+      "links the user's global rule files and never replaces the profile's own",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const temporaryDirectory = yield* fs.makeTempDirectoryScoped();
+          const userHome = path.join(temporaryDirectory, "home");
+          const profileDirectory = path.join(temporaryDirectory, "profile");
+          const userGemini = path.join(userHome, ".gemini");
+          yield* fs.makeDirectory(path.join(userGemini, "config"), { recursive: true });
+          yield* fs.writeFileString(path.join(userGemini, "AGENTS.md"), "global agents rule");
+          yield* fs.writeFileString(path.join(userGemini, "GEMINI.md"), "global gemini rule");
+          yield* fs.writeFileString(
+            path.join(userGemini, "config", "skills.json"),
+            JSON.stringify({ entries: [{ path: "/tmp/shared-skills" }] }),
+          );
+
+          yield* prepareAntigravityProfile({ profileDirectory, userHome });
+          expect(yield* fs.readLink(path.join(profileDirectory, "AGENTS.md"))).toBe(
+            path.join(userGemini, "AGENTS.md"),
+          );
+          expect(yield* fs.readLink(path.join(profileDirectory, "GEMINI.md"))).toBe(
+            path.join(userGemini, "GEMINI.md"),
+          );
+          expect(yield* fs.readLink(path.join(profileDirectory, "config", "skills.json"))).toBe(
+            path.join(userGemini, "config", "skills.json"),
+          );
+
+          yield* fs.remove(path.join(userGemini, "AGENTS.md"));
+          yield* fs.remove(path.join(userGemini, "config", "skills.json"));
+          yield* fs.remove(path.join(profileDirectory, "GEMINI.md"));
+          yield* fs.writeFileString(path.join(profileDirectory, "GEMINI.md"), "profile's own rule");
+          yield* prepareAntigravityProfile({ profileDirectory, userHome });
+          expect(yield* fs.exists(path.join(profileDirectory, "AGENTS.md"))).toBe(false);
+          expect(yield* fs.exists(path.join(profileDirectory, "config", "skills.json"))).toBe(
+            false,
+          );
+          expect(yield* fs.readFileString(path.join(profileDirectory, "GEMINI.md"))).toBe(
+            "profile's own rule",
+          );
+        }),
+    );
+
+    it.effect("copies the user's global rule files on Windows and keeps the profile's own", () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
@@ -511,109 +581,76 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         const userHome = path.join(temporaryDirectory, "home");
         const profileDirectory = path.join(temporaryDirectory, "profile");
         const userGemini = path.join(userHome, ".gemini");
+        const prepare = prepareAntigravityProfile({
+          profileDirectory,
+          userHome,
+          platform: "win32",
+        });
+        const profileAgents = path.join(profileDirectory, "AGENTS.md");
+        const profileGemini = path.join(profileDirectory, "GEMINI.md");
+        const profileSkillsJson = path.join(profileDirectory, "config", "skills.json");
+        const userSkillsJson = path.join(userGemini, "config", "skills.json");
         yield* fs.makeDirectory(path.join(userGemini, "config"), { recursive: true });
         yield* fs.writeFileString(path.join(userGemini, "AGENTS.md"), "global agents rule");
         yield* fs.writeFileString(path.join(userGemini, "GEMINI.md"), "global gemini rule");
-        yield* fs.writeFileString(
-          path.join(userGemini, "config", "skills.json"),
-          JSON.stringify({ entries: [{ path: "/tmp/shared-skills" }] }),
+        yield* fs.writeFileString(userSkillsJson, '{"entries":[]}');
+        const profileMcpConfig = path.join(profileDirectory, "config", "mcp_config.json");
+        yield* fs.makeDirectory(path.dirname(profileMcpConfig), { recursive: true });
+        yield* fs.writeFileString(profileMcpConfig, "");
+        yield* fs.writeFileString(path.join(userGemini, "config", "mcp_config.json"), "{}");
+
+        yield* prepare;
+        expect(yield* fs.readFileString(profileMcpConfig)).toBe("{}");
+        expect(yield* fs.readFileString(profileAgents)).toBe("global agents rule");
+        expect(yield* fs.readFileString(profileGemini)).toBe("global gemini rule");
+        expect(yield* fs.readFileString(profileSkillsJson)).toBe('{"entries":[]}');
+
+        yield* fs.writeFileString(path.join(userGemini, "AGENTS.md"), "edited agents rule");
+        yield* fs.remove(path.join(userGemini, "GEMINI.md"));
+        yield* fs.writeFileString(userSkillsJson, '{"entries":[{"path":"/skills"}]}');
+        yield* prepare;
+        expect(yield* fs.readFileString(profileAgents)).toBe("edited agents rule");
+        expect(yield* fs.exists(profileGemini)).toBe(false);
+        expect(yield* fs.readFileString(profileSkillsJson)).toBe(
+          '{"entries":[{"path":"/skills"}]}',
         );
 
-        yield* prepareAntigravityProfile({ profileDirectory, userHome });
-        expect(yield* fs.readLink(path.join(profileDirectory, "AGENTS.md"))).toBe(
-          path.join(userGemini, "AGENTS.md"),
-        );
-        expect(yield* fs.readLink(path.join(profileDirectory, "GEMINI.md"))).toBe(
-          path.join(userGemini, "GEMINI.md"),
-        );
-        expect(yield* fs.readLink(path.join(profileDirectory, "config", "skills.json"))).toBe(
-          path.join(userGemini, "config", "skills.json"),
-        );
-
-        yield* fs.remove(path.join(userGemini, "AGENTS.md"));
-        yield* fs.remove(path.join(userGemini, "config", "skills.json"));
-        yield* fs.remove(path.join(profileDirectory, "GEMINI.md"));
-        yield* fs.writeFileString(path.join(profileDirectory, "GEMINI.md"), "profile's own rule");
-        yield* prepareAntigravityProfile({ profileDirectory, userHome });
-        expect(yield* fs.exists(path.join(profileDirectory, "AGENTS.md"))).toBe(false);
-        expect(yield* fs.exists(path.join(profileDirectory, "config", "skills.json"))).toBe(false);
-        expect(yield* fs.readFileString(path.join(profileDirectory, "GEMINI.md"))).toBe(
-          "profile's own rule",
-        );
+        yield* fs.writeFileString(profileGemini, "profile's own rule");
+        yield* fs.writeFileString(path.join(userGemini, "GEMINI.md"), "global gemini rule");
+        yield* fs.remove(userSkillsJson);
+        yield* prepare;
+        expect(yield* fs.readFileString(profileGemini)).toBe("profile's own rule");
+        expect(yield* fs.exists(profileSkillsJson)).toBe(false);
       }),
-  );
+    );
 
-  it.effect("copies the user's global rule files on Windows and keeps the profile's own", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const temporaryDirectory = yield* fs.makeTempDirectoryScoped();
-      const userHome = path.join(temporaryDirectory, "home");
-      const profileDirectory = path.join(temporaryDirectory, "profile");
-      const userGemini = path.join(userHome, ".gemini");
-      const prepare = prepareAntigravityProfile({ profileDirectory, userHome, platform: "win32" });
-      const profileAgents = path.join(profileDirectory, "AGENTS.md");
-      const profileGemini = path.join(profileDirectory, "GEMINI.md");
-      const profileSkillsJson = path.join(profileDirectory, "config", "skills.json");
-      const userSkillsJson = path.join(userGemini, "config", "skills.json");
-      yield* fs.makeDirectory(path.join(userGemini, "config"), { recursive: true });
-      yield* fs.writeFileString(path.join(userGemini, "AGENTS.md"), "global agents rule");
-      yield* fs.writeFileString(path.join(userGemini, "GEMINI.md"), "global gemini rule");
-      yield* fs.writeFileString(userSkillsJson, '{"entries":[]}');
-      const profileMcpConfig = path.join(profileDirectory, "config", "mcp_config.json");
-      yield* fs.makeDirectory(path.dirname(profileMcpConfig), { recursive: true });
-      yield* fs.writeFileString(profileMcpConfig, "");
-      yield* fs.writeFileString(path.join(userGemini, "config", "mcp_config.json"), "{}");
+    it.effect("rewrites the GCP block on every launch and never stores the API key", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const temporaryDirectory = yield* fs.makeTempDirectoryScoped();
+        const profile = yield* prepareAntigravityProfile({
+          profileDirectory: temporaryDirectory,
+          auth: {
+            authMethod: "agent-platform",
+            apiKey: "vertex-secret",
+            gcpProject: "proj",
+            gcpLocation: "us-central1",
+          },
+        });
+        const settingsPath = path.join(profile.acpDirectory, "settings.json");
+        const first = yield* fs.readFileString(settingsPath);
+        expect(decodeJson(first)).toEqual({
+          auth: { type: "agent-platform" },
+          gcp: { project: "proj", location: "us-central1" },
+        });
+        expect(first).not.toContain("vertex-secret");
 
-      yield* prepare;
-      expect(yield* fs.readFileString(profileMcpConfig)).toBe("{}");
-      expect(yield* fs.readFileString(profileAgents)).toBe("global agents rule");
-      expect(yield* fs.readFileString(profileGemini)).toBe("global gemini rule");
-      expect(yield* fs.readFileString(profileSkillsJson)).toBe('{"entries":[]}');
-
-      yield* fs.writeFileString(path.join(userGemini, "AGENTS.md"), "edited agents rule");
-      yield* fs.remove(path.join(userGemini, "GEMINI.md"));
-      yield* fs.writeFileString(userSkillsJson, '{"entries":[{"path":"/skills"}]}');
-      yield* prepare;
-      expect(yield* fs.readFileString(profileAgents)).toBe("edited agents rule");
-      expect(yield* fs.exists(profileGemini)).toBe(false);
-      expect(yield* fs.readFileString(profileSkillsJson)).toBe('{"entries":[{"path":"/skills"}]}');
-
-      yield* fs.writeFileString(profileGemini, "profile's own rule");
-      yield* fs.writeFileString(path.join(userGemini, "GEMINI.md"), "global gemini rule");
-      yield* fs.remove(userSkillsJson);
-      yield* prepare;
-      expect(yield* fs.readFileString(profileGemini)).toBe("profile's own rule");
-      expect(yield* fs.exists(profileSkillsJson)).toBe(false);
-    }),
-  );
-
-  it.effect("rewrites the GCP block on every launch and never stores the API key", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const temporaryDirectory = yield* fs.makeTempDirectoryScoped();
-      const profile = yield* prepareAntigravityProfile({
-        profileDirectory: temporaryDirectory,
-        auth: {
-          authMethod: "agent-platform",
-          apiKey: "vertex-secret",
-          gcpProject: "proj",
-          gcpLocation: "us-central1",
-        },
-      });
-      const settingsPath = path.join(profile.acpDirectory, "settings.json");
-      const first = yield* fs.readFileString(settingsPath);
-      expect(decodeJson(first)).toEqual({
-        auth: { type: "agent-platform" },
-        gcp: { project: "proj", location: "us-central1" },
-      });
-      expect(first).not.toContain("vertex-secret");
-
-      yield* prepareAntigravityProfile({ profileDirectory: temporaryDirectory });
-      expect(decodeJson(yield* fs.readFileString(settingsPath))).toEqual({
-        auth: { type: "oauth-personal" },
-      });
-    }),
-  );
-});
+        yield* prepareAntigravityProfile({ profileDirectory: temporaryDirectory });
+        expect(decodeJson(yield* fs.readFileString(settingsPath))).toEqual({
+          auth: { type: "oauth-personal" },
+        });
+      }),
+    );
+  },
+);

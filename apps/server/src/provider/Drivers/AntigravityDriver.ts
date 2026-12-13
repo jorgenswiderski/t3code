@@ -40,7 +40,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
-import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -645,6 +644,7 @@ export const AntigravityDriver: ProviderDriver<
       }).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
+        Effect.provideService(Digest.Digest, digest),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.mapError((cause) =>
           isNodeRuntimeUnavailableError(cause.cause)
@@ -728,9 +728,6 @@ export const AntigravityDriver: ProviderDriver<
       },
       Effect.orElseSucceed(() => undefined),
     );
-    // agy reads the profile's settings.json once at launch, and that file grants a linked
-    // worktree's git directory to one session only, so launches take turns until agy answers.
-    const settingsLaunchLock = yield* Semaphore.make(1);
     let nextExternalAttempt = 0;
     let completedExternalAttempt = 0;
     type ExternalExecutableIdentity = NonNullable<
@@ -750,27 +747,20 @@ export const AntigravityDriver: ProviderDriver<
       // `buildAntigravityAcpSpawnInput` sets `extendEnv: false`, so thread variables only reach the
       // agent's shell through `baseEnv`.
       const { processEnvironment: threadEnvironment, profileMcpLogFile, ...runtimeInput } = input;
-      const { executable, runtime } = yield* settingsLaunchLock.withPermits(1)(
-        Effect.gen(function* () {
-          const { executable, spawn, profileMcpNames } = yield* prepareSpawn(
-            runtimeInput.cwd,
-            threadEnvironment === undefined
-              ? processEnvironment
-              : { ...processEnvironment, ...threadEnvironment },
-            profileMcpLogFile,
-          );
-          const runtime = yield* makeAntigravityAcpRuntime({
-            ...runtimeInput,
-            authMethod: auth.authMethod,
-            childProcessSpawner: spawner,
-            spawn,
-            profileMcpNames,
-          }).pipe(Effect.provideService(SecureRandom.SecureRandom, random));
-          // The runtime caches this handshake, so start() reuses it.
-          yield* runtime.initialize();
-          return { executable, runtime };
-        }),
+      const { executable, spawn, profileMcpNames } = yield* prepareSpawn(
+        runtimeInput.cwd,
+        threadEnvironment === undefined
+          ? processEnvironment
+          : { ...processEnvironment, ...threadEnvironment },
+        profileMcpLogFile,
       );
+      const runtime = yield* makeAntigravityAcpRuntime({
+        ...runtimeInput,
+        authMethod: auth.authMethod,
+        childProcessSpawner: spawner,
+        spawn,
+        profileMcpNames,
+      }).pipe(Effect.provideService(SecureRandom.SecureRandom, random));
       const startCompatible = Effect.fn("AntigravityDriver.startCompatible")(function* () {
         // A launcher can select a different runtime based on the thread's environment.
         const observeVersion = executable.version === null && threadEnvironment === undefined;
