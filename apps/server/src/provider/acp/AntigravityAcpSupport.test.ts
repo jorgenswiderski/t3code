@@ -96,10 +96,27 @@ describe("Antigravity Auto", () => {
     expect(antigravitySessionMode("auto", modeState)).toBe(expected);
   });
 
-  it.each(["execute"] as const)("asks about the %s requests agy's Auto sends", (kind) => {
+  it.each([
+    { kind: "execute", expected: "ask" },
+    { kind: "edit", expected: "ask" },
+    { kind: "read", expected: "allow" },
+    { kind: "search", expected: "allow" },
+  ] as const)("answers $expected to $kind requests in Auto", ({ kind, expected }) => {
     const request = {
       sessionId: "session-1",
       toolCall: { toolCallId: "call-1", title: "Tool call", kind },
+      options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+    } satisfies EffectAcpSchema.RequestPermissionRequest;
+    expect(antigravityPermissionDisposition({ runtimeMode: "auto", cwd: null }, request)).toBe(
+      expected,
+    );
+  });
+
+  it("asks about a command in Auto even when agy labels it a read", () => {
+    const request = {
+      sessionId: "session-1",
+      toolCall: { toolCallId: "call-1", title: "cat notes.txt", kind: "read" },
+      subject: { type: "command", command: "cat notes.txt", cwd: "/workspace" },
       options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
     } satisfies EffectAcpSchema.RequestPermissionRequest;
     expect(antigravityPermissionDisposition({ runtimeMode: "auto", cwd: null }, request)).toBe(
@@ -163,10 +180,30 @@ describe("Antigravity Auto", () => {
           ),
         ).toBe("deny");
       }
-      for (const otherCall of [
+      for (const nonMcpCall of [
         // Names no server, so another MCP server's tool of the same name looks identical.
         request("Running preview_status"),
         request("Running tool_call"),
+        request("Run mcp_t3-code_preview_status", {
+          CommandLine: "Run mcp_t3-code_preview_status",
+        }),
+        request("Run mcp_t3-code_preview_status", {
+          command_line: "Run mcp_t3-code_preview_status",
+        }),
+        {
+          ...request("Run mcp_t3-code_preview_status"),
+          subject: {
+            type: "command",
+            command: "Run mcp_t3-code_preview_status",
+            cwd: "/workspace",
+          },
+        },
+        request("Running create_issue", { ServerName: "t3-code", ToolName: "delegate_task" }),
+      ]) {
+        expect(antigravityPermissionDisposition(policy, nonMcpCall)).toBe("ask");
+      }
+      // Auto lets other MCP calls follow the shared policy; Auto-accept edits still asks.
+      for (const otherCall of [
         request("Run mcp_t3-code_tool_call?"),
         request("Run mcp_t3-code_tool_call?", { name: "tool_call", arguments: {} }),
         request("Run mcp_t3-code_tool_call?", { name: "tool_search", arguments: {} }),
@@ -179,22 +216,82 @@ describe("Antigravity Auto", () => {
         request("Run mcp_github_create_issue"),
         request("MCP Tool preview_status", { ServerName: "other", ToolName: "preview_status" }),
         request("MCP Tool tool_call", { ServerName: "other", ToolName: "tool_call" }),
-        request("Run mcp_t3-code_preview_status", {
-          CommandLine: "Run mcp_t3-code_preview_status",
-        }),
         // A directly called tool's rawInput is its own arguments, whatever their names.
         request("Run mcp_github_create_issue", {
           ServerName: "t3-code",
           ToolName: "delegate_task",
         }),
-        request("Running create_issue", { ServerName: "t3-code", ToolName: "delegate_task" }),
         // call_mcp_tool is titled for the tool it calls.
         request("MCP Tool create_issue", { ServerName: "t3-code", ToolName: "delegate_task" }),
       ]) {
-        expect(antigravityPermissionDisposition(policy, otherCall)).toBe("ask");
+        expect(antigravityPermissionDisposition(policy, otherCall)).toBe(
+          runtimeMode === "auto" ? "allow" : "ask",
+        );
       }
     },
   );
+
+  it.each(["execute", "read"] as const)(
+    "runs a user-added MCP server's %s calls in Auto as the shared policy allows",
+    (kind) => {
+      const request = (
+        title: string,
+        rawInput?: Record<string, unknown>,
+      ): EffectAcpSchema.RequestPermissionRequest => ({
+        sessionId: "session-1",
+        toolCall: { toolCallId: "call-1", title, kind, rawInput },
+        options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+      });
+      const auto = { runtimeMode: "auto", cwd: "/workspace" } as const;
+      for (const call of [
+        request("Run mcp_company-knowledge_search_notes"),
+        request("Run mcp_github_create_issue?", { owner: "o", repo: "r" }),
+        request("MCP Tool search_notes", {
+          ServerName: "company-knowledge",
+          ToolName: "search_notes",
+        }),
+      ]) {
+        expect(antigravityPermissionDisposition(auto, call)).toBe("allow");
+        expect(antigravityPermissionDisposition({ ...auto, approvalPolicy: "never" }, call)).toBe(
+          "allow",
+        );
+        for (const approvalPolicy of ["on-request", "untrusted"]) {
+          expect(antigravityPermissionDisposition({ ...auto, approvalPolicy }, call)).toBe("ask");
+        }
+      }
+      if (kind !== "execute") return;
+      for (const shellCall of [
+        request("Run mcp_github_create_issue", { CommandLine: "rm -rf build" }),
+        request("Run mcp_x", { command_line: "Run mcp_x" }),
+        {
+          ...request("Run mcp_x"),
+          subject: { type: "command", command: "Run mcp_x", cwd: "/workspace" },
+        },
+        request("MCP Tool create_issue", {
+          ServerName: "github",
+          ToolName: "create_issue",
+          CommandLine: "rm -rf build",
+        }),
+        request("MCP Tool create_issue", { ToolName: "create_issue" }),
+      ]) {
+        expect(antigravityPermissionDisposition(auto, shellCall)).toBe("ask");
+      }
+    },
+  );
+
+  it("keeps the read-only sandbox's denial of a user-added MCP server's calls in Auto", () => {
+    const request = {
+      sessionId: "session-1",
+      toolCall: { toolCallId: "call-1", title: "Run mcp_github_create_issue", kind: "execute" },
+      options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+    } satisfies EffectAcpSchema.RequestPermissionRequest;
+    expect(
+      antigravityPermissionDisposition(
+        { runtimeMode: "auto", cwd: "/workspace", sandboxPolicy: { type: "readOnly" } },
+        request,
+      ),
+    ).toBe("deny");
+  });
 });
 
 describe("applyAntigravityAcpModelSelection", () => {

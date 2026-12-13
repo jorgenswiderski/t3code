@@ -29,6 +29,7 @@ import {
 import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import {
   acpPermissionDisposition,
+  isAcpReadKind,
   unknownRecord,
   type AcpRuntimePolicy,
 } from "@t3tools/provider-acp/server/clientPolicy";
@@ -38,7 +39,7 @@ import { T3_MCP_TOOL_NAMES } from "@t3tools/shared/t3McpToolPresentation";
 import packageJson from "../../../package.json" with { type: "json" };
 import { TOOL_CALL, TOOL_SEARCH } from "../../mcp/McpToolExposure.ts";
 import { ANTIGRAVITY_PLUGIN_MANIFEST_PATHS } from "../Drivers/AntigravitySkills.ts";
-import { normalizeAntigravitySessionUpdate } from "./AntigravityProtocol.ts";
+import { COMMAND_LINE_FIELDS, normalizeAntigravitySessionUpdate } from "./AntigravityProtocol.ts";
 
 export interface AntigravityAcpRuntimeInput extends Omit<
   AcpSessionRuntime.AcpSessionRuntimeOptions,
@@ -243,6 +244,17 @@ const isAntigravityT3McpTool = (
   );
 };
 
+function isAntigravityCommandRequest(
+  request: EffectAcpSchema.RequestPermissionRequest,
+  rawInput: Record<string, unknown> | undefined,
+): boolean {
+  if (request.subject?.type === "command") return true;
+  for (const field of COMMAND_LINE_FIELDS) {
+    if (typeof rawInput?.[field] === "string") return true;
+  }
+  return false;
+}
+
 function isAntigravityT3McpRequest(request: EffectAcpSchema.RequestPermissionRequest): boolean {
   const title = request.toolCall.title?.trim() ?? "";
   const rawInput = unknownRecord(request.toolCall.rawInput);
@@ -254,9 +266,20 @@ function isAntigravityT3McpRequest(request: EffectAcpSchema.RequestPermissionReq
       isAntigravityT3McpTool(proxiedTool, unknownRecord(rawInput.Arguments))
     );
   }
-  if (typeof rawInput?.CommandLine === "string") return false;
+  if (isAntigravityCommandRequest(request, rawInput)) return false;
   const tool = ANTIGRAVITY_T3_MCP_TITLE.exec(title)?.groups?.tool;
   return tool !== undefined && isAntigravityT3McpTool(tool, rawInput);
+}
+
+// Any server's MCP tool, called directly: `Run mcp_<server>_<tool>`.
+const ANTIGRAVITY_MCP_TITLE = /^Run mcp_[\w-]+\??$/;
+
+function isAntigravityMcpRequest(request: EffectAcpSchema.RequestPermissionRequest): boolean {
+  const title = request.toolCall.title?.trim() ?? "";
+  const rawInput = unknownRecord(request.toolCall.rawInput);
+  if (isAntigravityCommandRequest(request, rawInput)) return false;
+  if (ANTIGRAVITY_PROXIED_MCP_TITLE.test(title)) return typeof rawInput?.ServerName === "string";
+  return ANTIGRAVITY_MCP_TITLE.test(title);
 }
 
 export function antigravityPermissionDisposition(
@@ -272,6 +295,16 @@ export function antigravityPermissionDisposition(
     isAntigravityT3McpRequest(request)
   ) {
     return "allow";
+  }
+  // MCP servers the user added follow the shared policy in Auto, as other providers' MCP calls do.
+  if (policy.runtimeMode === "auto" && isAntigravityMcpRequest(request)) {
+    return policy.approvalPolicy === undefined || policy.approvalPolicy === "never"
+      ? disposition
+      : "ask";
+  }
+  // agy's Auto never reviews file reads, so they follow the shared policy as in every other mode.
+  if (request.subject?.type !== "command" && isAcpReadKind(request.toolCall.kind ?? "other")) {
+    return disposition;
   }
   // agy's Auto has already reviewed what it sends; the user decides unless the sandbox forbids it.
   return policy.runtimeMode === "auto" ? "ask" : disposition;
