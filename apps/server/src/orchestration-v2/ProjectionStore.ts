@@ -247,10 +247,15 @@ export type ProjectionThreadPullRequests = Pick<
   "id" | "projectId" | "lineage" | "settledOverride" | "settledAt" | "pullRequests" | "handoff"
 >;
 
-export type ProjectionThreadTicketLinks = Pick<
+export interface ProjectionThreadJiraIssueLinks extends Pick<
   OrchestrationV2AppThread,
-  "id" | "projectId" | "lineage" | "settledOverride" | "settledAt" | "branch" | "ticketLinks"
->;
+  "id" | "projectId" | "settledOverride" | "settledAt" | "branch"
+> {
+  readonly issues: NonNullable<OrchestrationV2AppThread["issues"]>;
+  readonly dismissedBranchIssueKeys: NonNullable<
+    OrchestrationV2AppThread["dismissedBranchIssueKeys"]
+  >;
+}
 
 export type ProjectionSettlementCandidate = Pick<
   OrchestrationV2ThreadShell,
@@ -866,9 +871,11 @@ export interface ProjectionStoreV2Shape {
     threadId?: ThreadId,
     options?: { readonly includeArchived?: boolean },
   ) => Effect.Effect<ReadonlyArray<ProjectionThreadPullRequests>, ProjectionStoreV2Error>;
-  readonly getThreadsWithTicketLinks: (
-    threadId?: ThreadId,
-  ) => Effect.Effect<ReadonlyArray<ProjectionThreadTicketLinks>, ProjectionStoreV2Error>;
+  /** Active threads with at least one Jira issue link, oldest change first. */
+  readonly getThreadsWithJiraIssueLinks: () => Effect.Effect<
+    ReadonlyArray<ProjectionThreadJiraIssueLinks>,
+    ProjectionStoreV2Error
+  >;
   /** Titles of the given threads that exist, archived ones included. */
   readonly getThreadLinkMetadata: (
     threadIds: ReadonlyArray<ThreadId>,
@@ -11448,27 +11455,30 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
       );
 
-    const getThreadsWithTicketLinks: ProjectionStoreV2Shape["getThreadsWithTicketLinks"] =
-      Effect.fn("ProjectionStore.getThreadsWithTicketLinks")(
-        function* (threadId) {
+    const getThreadsWithJiraIssueLinks: ProjectionStoreV2Shape["getThreadsWithJiraIssueLinks"] =
+      Effect.fn("ProjectionStore.getThreadsWithJiraIssueLinks")(
+        function* () {
           const rows = yield* sql<PayloadRow>`
           SELECT payload_json
           FROM orchestration_v2_projection_threads
-          WHERE deleted_at IS NULL${threadId === undefined ? sql`` : sql` AND thread_id = ${threadId}`}
+          WHERE deleted_at IS NULL
             AND json_extract(payload_json, '$.archivedAt') IS NULL
-            AND json_array_length(payload_json, '$.ticketLinks') > 0
+            AND EXISTS (
+              SELECT 1 FROM json_each(payload_json, '$.issues')
+              WHERE json_extract(value, '$.tracker') = 'jira'
+            )
           ORDER BY updated_at ASC, thread_id ASC
         `;
           return yield* Effect.forEach(rows, (row) =>
             decodeThreadPayload(row.payload_json).pipe(
-              Effect.map((thread): ProjectionThreadTicketLinks => ({
+              Effect.map((thread): ProjectionThreadJiraIssueLinks => ({
                 id: thread.id,
                 projectId: thread.projectId,
-                lineage: thread.lineage,
                 settledOverride: thread.settledOverride,
                 settledAt: thread.settledAt,
                 branch: thread.branch,
-                ticketLinks: thread.ticketLinks ?? [],
+                issues: thread.issues ?? [],
+                dismissedBranchIssueKeys: thread.dismissedBranchIssueKeys ?? [],
               })),
             ),
           );
@@ -12481,7 +12491,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       findThread: readOnReader(findThread),
       getSettlementCandidates: readOnReader(getSettlementCandidates),
       getThreadsWithPullRequests: readOnReader(getThreadsWithPullRequests),
-      getThreadsWithTicketLinks: readOnReader(getThreadsWithTicketLinks),
+      getThreadsWithJiraIssueLinks: readOnReader(getThreadsWithJiraIssueLinks),
       getThreadTitles: readOnReader(getThreadTitles),
       getThreadLinkMetadata: readOnReader(getThreadLinkMetadata),
       getThreadWorktreePaths: readOnReader(getThreadWorktreePaths),

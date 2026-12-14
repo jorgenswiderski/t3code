@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import {
   EventId,
+  IssueTrackerKind,
   MessageId,
   NodeId,
   type OrchestrationV2AppThread,
@@ -23,7 +24,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import { makeTicketLink } from "./testkit/ticketFixtures.ts";
+import { makeJiraIssueLink, makeTicketLink } from "./testkit/ticketFixtures.ts";
 import { isAutoSettlementCandidate, resolveAutoSettlementAt } from "./ThreadSettlementService.ts";
 
 const layerSql = ProjectionStore.layer.pipe(
@@ -377,14 +378,22 @@ it.effect("sql: lists only active threads with pull request links, oldest first"
   }).pipe(Effect.provide(layerSql)),
 );
 
-it.effect("sql: lists only active threads with ticket links, oldest first", () =>
+it.effect("sql: lists only active threads with Jira issue links, oldest first", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
-    const link = makeTicketLink({ key: "PROJ-1" });
+    const link = makeJiraIssueLink({ key: "PROJ-1" });
+    const linear = makeJiraIssueLink({
+      tracker: IssueTrackerKind.make("linear"),
+      host: "linear.app",
+      key: "ENG-1",
+      url: "https://linear.app/acme/issue/ENG-1",
+    });
     yield* createThread("tickets-absent");
-    yield* createThread("tickets-empty", { ticketLinks: [] });
-    yield* createThread("tickets-archived", { archivedAt: old, ticketLinks: [link] });
-    const deleted = yield* createThread("tickets-deleted", { ticketLinks: [link] });
+    yield* createThread("tickets-empty", { issues: [] });
+    yield* createThread("tickets-linear-only", { issues: [linear] });
+    yield* createThread("tickets-legacy-only", { ticketLinks: [makeTicketLink()] });
+    yield* createThread("tickets-archived", { archivedAt: old, issues: [link] });
+    const deleted = yield* createThread("tickets-deleted", { issues: [link] });
     yield* store.apply({
       id: EventId.make("event:tickets-deleted:deleted"),
       type: "thread.deleted",
@@ -397,28 +406,24 @@ it.effect("sql: lists only active threads with ticket links, oldest first", () =
       settledAt: old,
       updatedAt: DateTime.subtract(now, { days: 12 }),
       branch: "feature/proj-1",
-      ticketLinks: [link],
+      issues: [link],
     });
     const open = yield* createThread("tickets-open", {
-      ticketLinks: [link, makeTicketLink({ key: "PROJ-2", source: "branch-dismissed" })],
+      issues: [linear, link],
+      dismissedBranchIssueKeys: ["PROJ-2"],
     });
 
-    const threads = yield* store.getThreadsWithTicketLinks();
+    const threads = yield* store.getThreadsWithJiraIssueLinks();
     assert.deepEqual(
-      threads.map((thread) => [thread.id, thread.branch, thread.ticketLinks?.length]),
+      threads.map((thread) => [thread.id, thread.branch, thread.issues.length]),
       [
         [settled, "feature/proj-1", 1],
         [open, "feature", 2],
       ],
     );
-    assert.deepEqual(threads[1]!.ticketLinks, [
-      link,
-      makeTicketLink({ key: "PROJ-2", source: "branch-dismissed" }),
-    ]);
-    assert.deepEqual(
-      (yield* store.getThreadsWithTicketLinks(open)).map((thread) => thread.id),
-      [open],
-    );
+    assert.deepEqual(threads[0]!.dismissedBranchIssueKeys, []);
+    assert.deepEqual(threads[1]!.issues, [linear, link]);
+    assert.deepEqual(threads[1]!.dismissedBranchIssueKeys, ["PROJ-2"]);
   }).pipe(Effect.provide(layerSql)),
 );
 

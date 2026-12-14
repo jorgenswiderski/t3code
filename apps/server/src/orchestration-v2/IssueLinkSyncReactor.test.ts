@@ -1,0 +1,601 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import { assert, describe, it } from "@effect/vitest";
+import {
+  CommandId,
+  EventId,
+  IssueTrackerKind,
+  type ModelSelection,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ThreadId,
+  type ThreadIssueLink,
+  type ThreadIssueSync,
+} from "@t3tools/contracts";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import {
+  IssueTrackerError,
+  type StandaloneIssueTrackerApi,
+  type TrackerIssueSnapshot,
+} from "@t3tools/source-control-core/server/IssueTracker";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
+import type * as Scope from "effect/Scope";
+import * as TestClock from "effect/testing/TestClock";
+
+import * as JiraConnection from "../issue/JiraConnection.ts";
+import * as IssueTrackerRegistry from "../issue/IssueTrackerRegistry.ts";
+import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import * as IssueLinkSyncReactor from "./IssueLinkSyncReactor.ts";
+import * as Orchestrator from "./Orchestrator.ts";
+import * as ProjectStore from "./ProjectStore.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import { makeIssueSync, makeJiraIssueLink } from "./testkit/ticketFixtures.ts";
+import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+
+const NOW = "2026-11-13T12:00:00.000Z";
+const SITE = "https://acme.atlassian.net";
+const JIRA = IssueTrackerKind.make("jira");
+const PROJECT_ID = ProjectId.make("project:issue-sync");
+
+const modelSelection = {
+  instanceId: ProviderInstanceId.make("codex"),
+  model: "gpt-5.4",
+} satisfies ModelSelection;
+const driver = ProviderDriverKind.make("codex");
+const orchestrationAdapter = {
+  instanceId: modelSelection.instanceId,
+  driver,
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+  planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
+  openSession: () => Effect.die("sessions are not used by issue link sync tests"),
+} as ProviderAdapter.ProviderAdapterV2["Service"];
+
+const layerDatabase = SqlitePersistence.layerMemory;
+const layerOrchestrator = Layer.mergeAll(
+  ProviderReplayHarness.layerWithRegistry(
+    { name: "issue-link-sync-reactor" },
+    ProviderAdapterRegistry.layerFromAdapters([orchestrationAdapter]),
+    {
+      databaseLayer: layerDatabase,
+      runEffectWorker: false,
+      settings: { providerInstances: { [modelSelection.instanceId]: { driver, enabled: true } } },
+    },
+  ),
+  ProjectStore.layer.pipe(Layer.provide(layerDatabase)),
+  ProjectionStore.layer.pipe(Layer.provide(layerDatabase)),
+  IssueTrackerBindings.layer.pipe(Layer.provide(layerDatabase)),
+).pipe(Layer.provide(NodeCrypto.layer));
+
+type Remote = TrackerIssueSnapshot | "not_found" | "forbidden";
+
+const remote = (
+  key: string,
+  overrides: Partial<Omit<TrackerIssueSnapshot, "key">> = {},
+): readonly [string, TrackerIssueSnapshot] => {
+  const { syncedAt: _syncedAt, ...sync } = makeIssueSync();
+  return [key, { key, url: `${SITE}/browse/${key}`, title: "Fix login", ...sync, ...overrides }];
+};
+
+interface HarnessOptions {
+  readonly connected?: boolean;
+  readonly issues?: ReadonlyArray<readonly [string, Remote]>;
+}
+
+const makeHarness = Effect.fn("makeIssueLinkSyncHarness")(function* (options: HarnessOptions = {}) {
+  yield* TestClock.setTime(Date.parse(NOW));
+  const connected = yield* Ref.make(options.connected ?? true);
+  // Every periodic sweep reads the connection once; the marker says the worker has the sweep.
+  const connectionChecks = yield* Queue.unbounded<void>();
+  const issues = yield* Ref.make<ReadonlyMap<string, Remote>>(new Map(options.issues ?? []));
+  const failure = yield* Ref.make<IssueTrackerError | null>(null);
+  const calls = yield* Ref.make<ReadonlyArray<ReadonlyArray<string>>>([]);
+  const fetched = yield* Queue.unbounded<void>();
+  const gate = yield* Ref.make<Deferred.Deferred<void> | null>(null);
+
+  const tracker = {
+    kind: JIRA,
+    standalone: { tracker: JIRA, host: "atlassian.net" },
+    parseIssueUrl: (url: URL) => {
+      const key = url.pathname.split("/")[2];
+      return key === undefined
+        ? null
+        : { host: "atlassian.net", workspace: url.hostname, scope: key.split("-")[0]!, key };
+    },
+    getIssueSnapshots: ({ keys }: { readonly keys: ReadonlyArray<string> }) =>
+      Effect.gen(function* () {
+        yield* Ref.update(calls, (recorded) => [...recorded, [...keys].toSorted()]);
+        yield* Queue.offer(fetched, undefined);
+        const held = yield* Ref.getAndSet(gate, null);
+        if (held !== null) yield* Deferred.await(held);
+        const error = yield* Ref.get(failure);
+        if (error !== null) return yield* error;
+        const current = yield* Ref.get(issues);
+        const found: TrackerIssueSnapshot[] = [];
+        const missing: Array<{ key: string; reason: "not_found" | "forbidden" }> = [];
+        for (const key of keys) {
+          const value = current.get(key) ?? "not_found";
+          if (typeof value === "string") missing.push({ key, reason: value });
+          else found.push(value);
+        }
+        return { found, missing };
+      }),
+  } as unknown as StandaloneIssueTrackerApi;
+
+  const layer = IssueLinkSyncReactor.layer.pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        layerOrchestrator,
+        NodeCrypto.layer,
+        Layer.succeed(
+          IssueTrackerRegistry.IssueTrackerRegistry,
+          IssueTrackerRegistry.fromTrackers([tracker]),
+        ),
+        Layer.succeed(
+          JiraConnection.JiraConnection,
+          JiraConnection.JiraConnection.of({
+            site: Ref.get(connected).pipe(
+              Effect.map((on) =>
+                on ? Option.some({ origin: SITE, hostname: "acme.atlassian.net" }) : Option.none(),
+              ),
+            ),
+            isConnected: Ref.get(connected).pipe(
+              Effect.tap(() => Queue.offer(connectionChecks, undefined)),
+            ),
+            browseUrlForKey: () => Effect.succeedNone,
+            legacyStatus: Effect.die("unused by the sync"),
+          }),
+        ),
+      ),
+    ),
+  );
+
+  return { connected, connectionChecks, issues, failure, calls, fetched, gate, layer };
+});
+
+type Harness = Effect.Success<ReturnType<typeof makeHarness>>;
+
+let commandCounter = 0;
+const nextCommandId = (tag: string) => CommandId.make(`issue-sync-test:${tag}:${++commandCounter}`);
+
+const seedProject = Effect.flatMap(ProjectStore.ProjectStoreV2, (projects) =>
+  projects.apply({
+    sequence: 0,
+    eventId: EventId.make(`seed:${PROJECT_ID}`),
+    aggregateKind: "project",
+    aggregateId: PROJECT_ID,
+    occurredAt: "2026-11-01T00:00:00.000Z",
+    commandId: null,
+    causationEventId: null,
+    correlationId: null,
+    metadata: {},
+    type: "project.created",
+    payload: {
+      projectId: PROJECT_ID,
+      title: "Issue sync",
+      workspaceRoot: "/workspace/issue-sync",
+      defaultModelSelection: null,
+      scripts: [],
+      createdAt: "2026-11-01T00:00:00.000Z",
+      updatedAt: "2026-11-01T00:00:00.000Z",
+    },
+  }),
+);
+
+interface SeedThread {
+  readonly id: string;
+  readonly links?: ReadonlyArray<ThreadIssueLink>;
+  readonly settled?: boolean;
+}
+
+const linkIssue = Effect.fn("linkIssue")(function* (threadId: ThreadId, link: ThreadIssueLink) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  yield* orchestrator.dispatch({
+    type: "thread.issue.link",
+    commandId: nextCommandId("link"),
+    threadId,
+    tracker: link.tracker,
+    host: link.host,
+    scope: link.scope,
+    key: link.key,
+    projectId: link.projectId,
+    url: link.url,
+    displayKey: link.displayKey,
+    title: link.title,
+    source: link.source,
+  });
+  if (link.sync !== undefined) {
+    yield* orchestrator.dispatch({
+      type: "thread.issue-link.sync",
+      commandId: nextCommandId("seed-sync"),
+      threadId,
+      tracker: link.tracker,
+      host: link.host,
+      scope: link.scope,
+      key: link.key,
+      observedAt: link.sync.syncedAt,
+      result: { type: "synced", title: link.title, sync: link.sync },
+    });
+  }
+});
+
+const seedThread = Effect.fn("seedThread")(function* (thread: SeedThread) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const threadId = ThreadId.make(thread.id);
+  yield* orchestrator.dispatch({
+    type: "thread.create",
+    createdBy: "user",
+    creationSource: "web",
+    commandId: nextCommandId("create"),
+    threadId,
+    projectId: PROJECT_ID,
+    title: thread.id,
+    modelSelection,
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+  });
+  for (const link of thread.links ?? []) yield* linkIssue(threadId, link);
+  if (thread.settled === true) {
+    yield* orchestrator.dispatch({
+      type: "thread.settle",
+      commandId: nextCommandId("settle"),
+      threadId,
+    });
+  }
+  return threadId;
+});
+
+const startReactor = Effect.fn("startIssueLinkSync")(function* (fixture: Harness) {
+  const reactor = yield* IssueLinkSyncReactor.IssueLinkSyncReactor;
+  yield* reactor.start();
+  yield* Queue.take(fixture.connectionChecks);
+  yield* reactor.drain;
+  // A sweep's read markers are consumed here, so a later wait sees only its own read.
+  yield* Queue.clear(fixture.fetched);
+  return reactor;
+});
+
+const tick = Effect.fn("tickIssueLinkSync")(function* (
+  fixture: Harness,
+  reactor: IssueLinkSyncReactor.IssueLinkSyncReactor["Service"],
+) {
+  yield* TestClock.adjust("2 minutes");
+  yield* Queue.take(fixture.connectionChecks);
+  yield* reactor.drain;
+  yield* Queue.clear(fixture.fetched);
+});
+
+/** Links an issue after start and waits for the immediate read it asks for. */
+const linkAndAwaitFetch = Effect.fn("linkAndAwaitFetch")(function* (
+  fixture: Harness,
+  reactor: IssueLinkSyncReactor.IssueLinkSyncReactor["Service"],
+  threadId: ThreadId,
+  link: ThreadIssueLink,
+) {
+  yield* linkIssue(threadId, link);
+  yield* Queue.take(fixture.fetched);
+  yield* reactor.drain;
+});
+
+const issuesOf = Effect.fn("issuesOf")(function* (threadId: ThreadId) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  return (yield* orchestrator.getThreadShell(threadId))?.issues ?? [];
+});
+
+const syncOf = (links: ReadonlyArray<ThreadIssueLink>, key: string) =>
+  links.find((link) => link.key === key)?.sync;
+
+const S: ThreadIssueSync = makeIssueSync({ syncedAt: "2026-11-13T10:00:00.000Z" });
+const link = (key: string, sync?: ThreadIssueSync) =>
+  makeJiraIssueLink({ key, projectId: PROJECT_ID, ...(sync === undefined ? {} : { sync }) });
+
+const run = <A, E>(
+  options: HarnessOptions,
+  body: (fixture: Harness) => Effect.Effect<A, E, Layer.Success<Harness["layer"]> | Scope.Scope>,
+) =>
+  Effect.gen(function* () {
+    const fixture = yield* makeHarness(options);
+    return yield* Effect.gen(function* () {
+      yield* seedProject;
+      return yield* body(fixture);
+    }).pipe(Effect.provide(fixture.layer), Effect.scoped);
+  });
+
+describe("IssueLinkSyncReactor sweeps", () => {
+  it.effect("does nothing while Jira is not connected", () =>
+    run({ connected: false, issues: [remote("AAA-1")] }, (fixture) =>
+      Effect.gen(function* () {
+        const a = yield* seedThread({ id: "a", links: [link("AAA-1")] });
+        const reactor = yield* startReactor(fixture);
+        yield* tick(fixture, reactor);
+        assert.deepStrictEqual(yield* Ref.get(fixture.calls), []);
+        assert.isUndefined(syncOf(yield* issuesOf(a), "AAA-1"));
+      }),
+    ),
+  );
+
+  it.effect("reads each key once per sweep and dispatches only what changed", () =>
+    run(
+      { issues: [remote("AAA-1", { title: "One" }), remote("BBB-2", { title: "Two" })] },
+      (fixture) =>
+        Effect.gen(function* () {
+          const a = yield* seedThread({ id: "a", links: [link("AAA-1")] });
+          const b = yield* seedThread({ id: "b", links: [link("AAA-1"), link("BBB-2")] });
+          const reactor = yield* startReactor(fixture);
+          assert.deepStrictEqual(yield* Ref.get(fixture.calls), [["AAA-1", "BBB-2"]]);
+          const expected = { ...S, syncedAt: NOW };
+          const [aLinks, bLinks] = [yield* issuesOf(a), yield* issuesOf(b)];
+          assert.deepStrictEqual(syncOf(aLinks, "AAA-1"), expected);
+          assert.deepStrictEqual(syncOf(bLinks, "AAA-1"), expected);
+          assert.deepStrictEqual(syncOf(bLinks, "BBB-2"), expected);
+          assert.deepStrictEqual(
+            bLinks.map((issue) => issue.title),
+            ["One", "Two"],
+          );
+
+          // Unchanged Jira data is read again but writes nothing, so syncedAt stays put.
+          yield* tick(fixture, reactor);
+          assert.strictEqual((yield* Ref.get(fixture.calls)).length, 2);
+          assert.strictEqual(syncOf(yield* issuesOf(b), "BBB-2")?.syncedAt, NOW);
+
+          yield* Ref.set(
+            fixture.issues,
+            new Map([
+              remote("AAA-1", { title: "One" }),
+              remote("BBB-2", { title: "Two", priority: { id: "1", name: "Highest" } }),
+            ]),
+          );
+          yield* tick(fixture, reactor);
+          const later = (yield* issuesOf(b)).map((issue) => issue.sync);
+          assert.deepStrictEqual(
+            later.map((sync) => [sync?.priority?.name, sync?.syncedAt]),
+            [
+              ["High", NOW],
+              ["Highest", "2026-11-13T12:04:00.000Z"],
+            ],
+          );
+        }),
+    ),
+  );
+
+  it.effect("skips settled threads in the periodic sweep", () =>
+    run({ issues: [remote("AAA-1")] }, (fixture) =>
+      Effect.gen(function* () {
+        const a = yield* seedThread({ id: "a", links: [link("AAA-1", S)], settled: true });
+        // The first sweep after connecting reads every thread, settled ones included.
+        const reactor = yield* startReactor(fixture);
+        assert.strictEqual((yield* Ref.get(fixture.calls)).length, 1);
+        yield* Ref.set(fixture.issues, new Map([remote("AAA-1", { title: "Changed" })]));
+        yield* tick(fixture, reactor);
+        assert.strictEqual((yield* Ref.get(fixture.calls)).length, 1);
+        assert.strictEqual((yield* issuesOf(a))[0]?.title, "Fix login");
+      }),
+    ),
+  );
+
+  it.effect("syncs a Done ticket whose rank changed", () =>
+    run(
+      {
+        issues: [remote("AAA-1", { statusName: "Done", statusCategory: "done", rank: "0|z0000:" })],
+      },
+      (fixture) =>
+        Effect.gen(function* () {
+          const done = { ...S, statusName: "Done", statusCategory: "done" as const };
+          const a = yield* seedThread({ id: "a", links: [link("AAA-1", done)] });
+          yield* startReactor(fixture);
+          assert.deepStrictEqual(syncOf(yield* issuesOf(a), "AAA-1"), {
+            ...done,
+            rank: "0|z0000:",
+            syncedAt: NOW,
+          });
+        }),
+    ),
+  );
+
+  it.effect("keeps every snapshot when the whole batch fails", () =>
+    run({ issues: [remote("AAA-1", { title: "Changed" })] }, (fixture) =>
+      Effect.gen(function* () {
+        yield* Ref.set(
+          fixture.failure,
+          new IssueTrackerError({
+            tracker: JIRA,
+            operation: "bulkFetch",
+            reason: "unauthenticated",
+            detail: "no",
+          }),
+        );
+        const a = yield* seedThread({ id: "a", links: [link("AAA-1", S)] });
+        const before = yield* issuesOf(a);
+        const reactor = yield* startReactor(fixture);
+        yield* tick(fixture, reactor);
+        assert.strictEqual((yield* Ref.get(fixture.calls)).length, 2);
+        assert.deepStrictEqual(yield* issuesOf(a), before);
+      }),
+    ),
+  );
+
+  it.effect("pauses until a rate limit's retryAt passes", () =>
+    run({ issues: [remote("AAA-1")] }, (fixture) =>
+      Effect.gen(function* () {
+        yield* Ref.set(
+          fixture.failure,
+          new IssueTrackerError({
+            tracker: JIRA,
+            operation: "bulkFetch",
+            reason: "rate-limited",
+            detail: "slow down",
+            retryAt: Date.parse(NOW) + 300_000,
+          }),
+        );
+        yield* seedThread({ id: "a", links: [link("AAA-1", S)] });
+        const reactor = yield* startReactor(fixture);
+        assert.strictEqual((yield* Ref.get(fixture.calls)).length, 1);
+        yield* tick(fixture, reactor);
+        yield* tick(fixture, reactor);
+        assert.strictEqual((yield* Ref.get(fixture.calls)).length, 1);
+        yield* tick(fixture, reactor);
+        assert.strictEqual((yield* Ref.get(fixture.calls)).length, 2);
+      }),
+    ),
+  );
+
+  it.effect("records an unreachable ticket once", () =>
+    run({ issues: [["AAA-1", "not_found"]] }, (fixture) =>
+      Effect.gen(function* () {
+        const a = yield* seedThread({ id: "a", links: [link("AAA-1", S)] });
+        const reactor = yield* startReactor(fixture);
+        const [first] = yield* issuesOf(a);
+        assert.strictEqual(first?.syncError, "not_found");
+        assert.deepStrictEqual(first?.sync, S);
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const updatedAt = (yield* orchestrator.getThreadShell(a))?.updatedAt;
+        yield* tick(fixture, reactor);
+        assert.deepStrictEqual(yield* issuesOf(a), [first!]);
+        assert.deepStrictEqual((yield* orchestrator.getThreadShell(a))?.updatedAt, updatedAt);
+      }),
+    ),
+  );
+
+  it.effect("a sync never bumps the thread's updatedAt", () =>
+    run({ issues: [remote("AAA-1", { title: "Renamed" })] }, (fixture) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const a = yield* seedThread({ id: "a", links: [link("AAA-1")] });
+        const before = (yield* orchestrator.getThreadShell(a))?.updatedAt;
+        yield* TestClock.adjust("1 hour");
+        yield* startReactor(fixture);
+        const after = yield* orchestrator.getThreadShell(a);
+        assert.strictEqual(after?.issues?.[0]?.title, "Renamed");
+        assert.deepStrictEqual(after?.updatedAt, before);
+      }),
+    ),
+  );
+
+  it.effect("syncs a link whose project no longer exists", () =>
+    run({ issues: [remote("AAA-1")] }, (fixture) =>
+      Effect.gen(function* () {
+        const gone = makeJiraIssueLink({ key: "AAA-1", projectId: ProjectId.make("project:gone") });
+        const a = yield* seedThread({ id: "a", links: [gone] });
+        yield* startReactor(fixture);
+        assert.deepStrictEqual(syncOf(yield* issuesOf(a), "AAA-1"), { ...S, syncedAt: NOW });
+      }),
+    ),
+  );
+
+  it.effect("never writes a snapshot from another site", () =>
+    run({ issues: [remote("AAA-1", { title: "Acme's AAA-1" })] }, (fixture) =>
+      Effect.gen(function* () {
+        const elsewhere = makeJiraIssueLink({
+          key: "AAA-1",
+          projectId: PROJECT_ID,
+          url: "https://other.atlassian.net/browse/AAA-1",
+        });
+        const a = yield* seedThread({ id: "a", links: [elsewhere] });
+        const before = yield* issuesOf(a);
+        yield* startReactor(fixture);
+        assert.strictEqual((yield* Ref.get(fixture.calls)).length, 1);
+        assert.deepStrictEqual(yield* issuesOf(a), before);
+      }),
+    ),
+  );
+
+  it.effect("ignores non-Jira issue links", () =>
+    run({ issues: [remote("AAA-1")] }, (fixture) =>
+      Effect.gen(function* () {
+        const linear = makeJiraIssueLink({
+          tracker: IssueTrackerKind.make("linear"),
+          host: "linear.app",
+          key: "ENG-1",
+          projectId: PROJECT_ID,
+          url: "https://linear.app/acme/issue/ENG-1",
+        });
+        const onlyLinear = yield* seedThread({ id: "linear", links: [linear] });
+        const mixed = yield* seedThread({ id: "mixed", links: [linear, link("AAA-1")] });
+        yield* startReactor(fixture);
+        assert.deepStrictEqual(yield* Ref.get(fixture.calls), [["AAA-1"]]);
+        assert.isUndefined((yield* issuesOf(onlyLinear))[0]?.sync);
+        const [mixedLinear, mixedJira] = yield* issuesOf(mixed);
+        assert.isUndefined(mixedLinear?.sync);
+        assert.isDefined(mixedJira?.sync);
+      }),
+    ),
+  );
+});
+
+describe("IssueLinkSyncReactor immediate fetch", () => {
+  it.effect("fetches a newly linked ticket without waiting for the sweep", () =>
+    run({ issues: [remote("AAA-1"), remote("ZZZ-3", { title: "New" })] }, (fixture) =>
+      Effect.gen(function* () {
+        const a = yield* seedThread({ id: "a", links: [link("AAA-1", S)] });
+        const reactor = yield* startReactor(fixture);
+        yield* linkAndAwaitFetch(fixture, reactor, a, link("ZZZ-3"));
+        assert.deepStrictEqual((yield* Ref.get(fixture.calls)).slice(1), [["ZZZ-3"]]);
+        const linked = (yield* issuesOf(a)).find((issue) => issue.key === "ZZZ-3");
+        assert.strictEqual(linked?.title, "New");
+        assert.deepStrictEqual(linked?.sync, { ...S, syncedAt: NOW });
+      }),
+    ),
+  );
+
+  it.effect("gives a settled thread its first snapshot", () =>
+    run({ issues: [remote("AAA-1")] }, (fixture) =>
+      Effect.gen(function* () {
+        const a = yield* seedThread({ id: "a", settled: true });
+        const reactor = yield* startReactor(fixture);
+        assert.deepStrictEqual(yield* Ref.get(fixture.calls), []);
+        yield* linkAndAwaitFetch(fixture, reactor, a, link("AAA-1"));
+        assert.deepStrictEqual(yield* Ref.get(fixture.calls), [["AAA-1"]]);
+        assert.isDefined(syncOf(yield* issuesOf(a), "AAA-1"));
+      }),
+    ),
+  );
+
+  it.effect("shares one request between links made back to back", () =>
+    run({ issues: [remote("AAA-1"), remote("BBB-2"), remote("CCC-3")] }, (fixture) =>
+      Effect.gen(function* () {
+        const a = yield* seedThread({ id: "a" });
+        const reactor = yield* startReactor(fixture);
+        const released = yield* Deferred.make<void>();
+        yield* Ref.set(fixture.gate, released);
+        // The first read is held open while two more links land; they share the next read.
+        yield* linkIssue(a, link("AAA-1"));
+        yield* Queue.take(fixture.fetched);
+        yield* linkIssue(a, link("BBB-2"));
+        yield* linkIssue(a, link("CCC-3"));
+        yield* Deferred.succeed(released, undefined);
+        yield* Queue.take(fixture.fetched);
+        yield* reactor.drain;
+        assert.deepStrictEqual(yield* Ref.get(fixture.calls), [["AAA-1"], ["BBB-2", "CCC-3"]]);
+        assert.isTrue((yield* issuesOf(a)).every((issue) => issue.sync !== undefined));
+      }),
+    ),
+  );
+
+  it.effect("runs a full sweep when Jira connects, and not on a repeat", () =>
+    run({ connected: false, issues: [remote("AAA-1", { title: "Changed" })] }, (fixture) =>
+      Effect.gen(function* () {
+        const a = yield* seedThread({ id: "a", links: [link("AAA-1", S)], settled: true });
+        const reactor = yield* startReactor(fixture);
+        assert.deepStrictEqual(yield* Ref.get(fixture.calls), []);
+
+        yield* Ref.set(fixture.connected, true);
+        yield* tick(fixture, reactor);
+        assert.strictEqual((yield* Ref.get(fixture.calls)).length, 1);
+        assert.strictEqual((yield* issuesOf(a))[0]?.title, "Changed");
+
+        // Still connected: the periodic sweep skips the settled thread again.
+        yield* tick(fixture, reactor);
+        assert.strictEqual((yield* Ref.get(fixture.calls)).length, 1);
+      }),
+    ),
+  );
+});

@@ -531,6 +531,62 @@ describe("JiraIssueTracker", () => {
     }),
   );
 
+  it.effect("never reports an issue missing from an error that is not a 404", () =>
+    Effect.gen(function* () {
+      const { tracker } = fakeJira({
+        "GET /rest/api/3/field": () => [],
+        "POST /rest/api/3/issue/bulkfetch": () => ({
+          issues: [],
+          issueErrors: [
+            { issueIdOrKey: "ENG-1", status: 500 },
+            { issueIdOrKey: "ENG-2" },
+            { issueIdOrKey: "ENG-3", status: 404 },
+            { issueIdOrKey: "ENG-4", status: 403 },
+          ],
+        }),
+      });
+      const api = yield* tracker;
+      const result = yield* api.getIssueSnapshots!({
+        cwd: "/w/web",
+        host: "atlassian.net",
+        keys: ["ENG-1", "ENG-2", "ENG-3", "ENG-4", "ENG-5"],
+      });
+      expect(result).toEqual({
+        found: [],
+        missing: [
+          { key: "ENG-3", reason: "not_found" },
+          { key: "ENG-4", reason: "forbidden" },
+          { key: "ENG-5", reason: "not_found" },
+        ],
+      });
+    }),
+  );
+
+  it.effect("reads snapshots without a rank when the field list is refused", () =>
+    Effect.gen(function* () {
+      const { tracker, requests } = fakeJira({
+        "GET /rest/api/3/field": () =>
+          Response.json({ errorMessages: ["Forbidden"] }, { status: 403 }),
+        "POST /rest/api/3/issue/bulkfetch": () => ({
+          issues: [{ key: "ENG-1", fields: { summary: "One", status: DONE } }],
+        }),
+      });
+      const api = yield* tracker;
+      const result = yield* api.getIssueSnapshots!({
+        cwd: "/w/web",
+        host: "atlassian.net",
+        keys: ["ENG-1"],
+      });
+      expect(result.found).toEqual([expect.objectContaining({ key: "ENG-1", rank: null })]);
+      const bulk = requests.find((request) => request.path === "/rest/api/3/issue/bulkfetch");
+      expect((bulk!.body as { fields: ReadonlyArray<string> }).fields).toEqual([
+        "summary",
+        "status",
+        "priority",
+      ]);
+    }),
+  );
+
   it.effect("lists priorities in Jira's order", () =>
     Effect.gen(function* () {
       const { tracker } = fakeJira({

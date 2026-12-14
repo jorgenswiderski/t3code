@@ -87,9 +87,16 @@ interface Snapshots {
   }>;
 }
 
-/** Jira answers 404 both for a missing issue and one the account may not see; 401 and 403 are refusals. */
-const reasonOf = (status: number | undefined) =>
-  status === 401 || status === 403 ? ("forbidden" as const) : ("not_found" as const);
+/**
+ * Jira answers 404 both for a missing issue and one the account may not see; 401 and 403 are
+ * refusals. Any other error, or one without a status, is transient: the key is neither found nor missing.
+ */
+const reasonOf = (status: number | null) =>
+  status === 404
+    ? ("not_found" as const)
+    : status === 401 || status === 403
+      ? ("forbidden" as const)
+      : null;
 
 export const readIssueSnapshots = Effect.fn("jiraSnapshots.readIssueSnapshots")(function* (
   jira: JiraApi["Service"],
@@ -101,7 +108,11 @@ export const readIssueSnapshots = Effect.fn("jiraSnapshots.readIssueSnapshots")(
     .filter((key) => !ISSUE_KEY.test(key))
     .map((key) => ({ key, reason: "not_found" as const }));
   if (valid.length === 0) return { found: [], missing: malformed };
-  const [origin, rankFieldId] = yield* Effect.all([jira.origin, jira.rankFieldId]);
+  const [origin, rankFieldId] = yield* Effect.all([
+    jira.origin,
+    // A site that refuses the field list still has status and priority to read.
+    jira.rankFieldId.pipe(Effect.orElseSucceed(() => null)),
+  ]);
   const response = yield* jira.bulkFetch(valid, [
     "summary",
     "status",
@@ -122,8 +133,13 @@ export const readIssueSnapshots = Effect.fn("jiraSnapshots.readIssueSnapshots")(
   const missing: Array<{ key: string; reason: "not_found" | "forbidden" }> = [...malformed];
   for (const key of valid) {
     const snapshot = byKey.get(key);
-    if (snapshot === undefined) missing.push({ key, reason: reasonOf(errors.get(key)) });
-    else found.push(snapshot);
+    if (snapshot !== undefined) {
+      found.push(snapshot);
+      continue;
+    }
+    const status = errors.get(key);
+    const reason = status === undefined ? "not_found" : reasonOf(status);
+    if (reason !== null) missing.push({ key, reason });
   }
   return { found, missing };
 });

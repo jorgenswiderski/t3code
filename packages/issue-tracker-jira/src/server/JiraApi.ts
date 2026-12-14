@@ -288,7 +288,10 @@ export class JiraApi extends Context.Service<
     ) => Effect.Effect<
       {
         readonly issues: ReadonlyArray<unknown>;
-        readonly issueErrors: ReadonlyArray<{ readonly key: string; readonly status: number }>;
+        readonly issueErrors: ReadonlyArray<{
+          readonly key: string;
+          readonly status: number | null;
+        }>;
       },
       IssueTrackerError
     >;
@@ -671,7 +674,7 @@ export const make = Effect.gen(function* () {
         issueErrors: pages.flatMap((page) =>
           (page.issueErrors ?? []).flatMap((error) => {
             const key = error.issueIdOrKey ?? error.key ?? error.id;
-            return key == null ? [] : [{ key, status: error.status ?? 404 }];
+            return key == null ? [] : [{ key, status: error.status ?? null }];
           }),
         ),
       })),

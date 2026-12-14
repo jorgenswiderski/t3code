@@ -2,8 +2,6 @@ import {
   branchTicketKeys,
   threadTicketSnapshotsEqual,
   type OrchestrationV2ServerCommand,
-  type PriorityRef,
-  type ThreadPriority,
   type ThreadTicketCommandSource,
   type ThreadTicketKey,
   type ThreadTicketLink,
@@ -96,23 +94,4 @@ export function syncThreadTicketLinks(
   }
   if (existing.syncError === result.syncError) return links;
   return links.map((link) => (link === existing ? { ...link, syncError: result.syncError } : link));
-}
-
-export function setThreadPriorityValue(
-  priority: ThreadPriority,
-  input: { readonly source: "user" | "agent"; readonly priority: PriorityRef | null },
-): ThreadPriority {
-  // The user's clear also drops the agent's guess, so the thread can return to no priority.
-  if (input.source === "user" && input.priority === null) {
-    return priority.user === null && priority.agent === null
-      ? priority
-      : { user: null, agent: null };
-  }
-  const current = priority[input.source];
-  const next = input.priority;
-  const same =
-    current === null || next === null
-      ? current === next
-      : current.id === next.id && current.name === next.name;
-  return same ? priority : { ...priority, [input.source]: next };
 }

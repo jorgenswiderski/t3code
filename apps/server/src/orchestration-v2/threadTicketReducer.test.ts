@@ -1,10 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
-import type { ThreadPriority, ThreadTicketLink } from "@t3tools/contracts";
+import type { ThreadTicketLink } from "@t3tools/contracts";
 
 import { makeTicketLink, makeTicketSnapshot } from "./testkit/ticketFixtures.ts";
 import {
   linkThreadTicketLinks,
-  setThreadPriorityValue,
   syncThreadTicketLinks,
   unlinkThreadTicketLinks,
 } from "./threadTicketReducer.ts";
@@ -175,50 +174,5 @@ describe("syncThreadTicketLinks", () => {
         result: unreachable("not_found"),
       }),
     ).toEqual([{ ...forbidden, syncError: "not_found" }]);
-  });
-});
-
-describe("setThreadPriorityValue", () => {
-  const High = { id: "2", name: "High" };
-  const Medium = { id: "3", name: "Medium" };
-  const Low = { id: "4", name: "Low" };
-  const empty: ThreadPriority = { user: null, agent: null };
-
-  it.each<[string, ThreadPriority, "user" | "agent", typeof High | null]>([
-    ["the same user value", { user: High, agent: null }, "user", { ...High }],
-    ["clearing an empty agent value", empty, "agent", null],
-    ["a user clear with nothing set", empty, "user", null],
-  ])("is a no-op for %s", (_label, stored, source, priority) => {
-    expect(setThreadPriorityValue(stored, { source, priority })).toBe(stored);
-  });
-
-  it.each<[string, ThreadPriority, "user" | "agent", typeof High | null, ThreadPriority]>([
-    ["sets user", empty, "user", High, { user: High, agent: null }],
-    ["clears user", { user: High, agent: null }, "user", null, empty],
-    ["a user clear also clears the agent guess", { user: High, agent: Low }, "user", null, empty],
-    ["a user clear removes an agent-only guess", { user: null, agent: Low }, "user", null, empty],
-    [
-      "an agent clear keeps the user value",
-      { user: High, agent: Low },
-      "agent",
-      null,
-      { user: High, agent: null },
-    ],
-    [
-      "replaces on a name change",
-      { user: null, agent: Low },
-      "agent",
-      { id: Low.id, name: "low" },
-      { user: null, agent: { id: Low.id, name: "low" } },
-    ],
-    [
-      "keeps the other source",
-      { user: High, agent: Low },
-      "agent",
-      Medium,
-      { user: High, agent: Medium },
-    ],
-  ])("%s", (_label, stored, source, priority, expected) => {
-    expect(setThreadPriorityValue(stored, { source, priority })).toEqual(expected);
   });
 });

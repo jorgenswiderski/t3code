@@ -9,7 +9,8 @@ import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReactor.ts";
 import * as ThreadTicketService from "./orchestration-v2/ThreadTicketService.ts";
-import * as TicketSyncReactor from "./orchestration-v2/TicketSyncReactor.ts";
+import * as IssueLinkSyncReactor from "./orchestration-v2/IssueLinkSyncReactor.ts";
+import * as JiraConnection from "./issue/JiraConnection.ts";
 import * as PullRequestWatchReactor from "./orchestration-v2/PullRequestWatchReactor.ts";
 import * as DelegatedTaskQuestionReactor from "./orchestration-v2/DelegatedTaskQuestionReactor.ts";
 import * as MilestoneHub from "./milestones/MilestoneHub.ts";
@@ -802,10 +803,21 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ),
   Layer.effectDiscard(
     Effect.gen(function* () {
-      const service = yield* TicketSyncReactor.TicketSyncReactor;
+      const service = yield* IssueLinkSyncReactor.IssueLinkSyncReactor;
       yield* service.start();
     }),
-  ).pipe(Layer.provide(TicketSyncReactor.layer), Layer.provide(ProjectionStoreV2.layer)),
+  ).pipe(
+    Layer.provide(IssueLinkSyncReactor.layer),
+    Layer.provide(JiraConnection.layer),
+    Layer.provide(
+      Layer.mergeAll(
+        layerIssueService,
+        IssueTrackerRegistry.layer,
+        IssueTrackerBindings.layer,
+        ProjectionStoreV2.layer,
+      ),
+    ),
+  ),
   Layer.effectDiscard(
     Effect.gen(function* () {
       const service = yield* PullRequestWatchReactor.PullRequestWatchReactor;
