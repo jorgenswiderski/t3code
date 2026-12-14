@@ -173,6 +173,33 @@ describe("effectiveThreadPriority", () => {
       thread: shell("a", { issues: [link("LIN-1", { priority: Highest, tracker: "linear" })] }),
       expected: null,
     },
+    {
+      name: "user value resolves by id",
+      thread: shell("a", { priority: { user: { id: "10003", name: "Medium" } } }),
+      scale: [
+        { id: "10001", name: "Blocker" },
+        { id: "10003", name: "Medium" },
+      ],
+      expected: { source: "user", position: 1, issueDisplayKey: null },
+    },
+    {
+      name: "user value falls back to a case-insensitive name",
+      thread: shell("a", { priority: { user: { id: "default:high", name: "high" } } }),
+      scale: [
+        { id: "1", name: "Highest" },
+        { id: "2", name: "High" },
+      ],
+      expected: { source: "user", position: 1, issueDisplayKey: null },
+    },
+    {
+      name: "an unresolvable user value falls through to Jira",
+      thread: shell("a", {
+        priority: { user: { id: "x", name: "Gone" } },
+        issues: [link("PROJ-1", { priority: High })],
+      }),
+      expected: { source: "jira", position: 1, issueDisplayKey: "PROJ-1" },
+    },
+    { name: "empty thread", thread: shell("a"), expected: null },
   ];
   it.each(cases)("$name", ({ thread, scale, expected }) => {
     const result = effectiveThreadPriority(thread, scale ?? S);
