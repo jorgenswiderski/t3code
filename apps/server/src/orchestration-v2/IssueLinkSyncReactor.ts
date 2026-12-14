@@ -34,6 +34,7 @@ import * as JiraConnection from "../issue/JiraConnection.ts";
 import * as IssueTrackerRegistry from "../issue/IssueTrackerRegistry.ts";
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import { forkParked } from "../serverActivation.ts";
+import * as LegacyTicketImport from "./LegacyTicketImport.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadIssueService from "./ThreadIssueService.ts";
@@ -130,6 +131,7 @@ export const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const issues = yield* IssueService.IssueService;
   const threadIssues = yield* ThreadIssueService.ThreadIssueService;
+  const legacyImport = yield* LegacyTicketImport.LegacyTicketImport;
 
   const lastBranch = new Map<ThreadId, string | null>();
   const failedBranches = new Set<ThreadId>();
@@ -402,9 +404,14 @@ export const make = Effect.gen(function* () {
 
   const start: IssueLinkSyncReactor["Service"]["start"] = Effect.fn("IssueLinkSyncReactor.start")(
     function* () {
+      // The import may write the Jira credential, so it lands before the first sweep's connected check.
       yield* forkParked(
-        Effect.andThen(enqueuePeriodic, worker.drain).pipe(
-          Effect.repeat(Schedule.spaced(SWEEP_INTERVAL)),
+        legacyImport.run.pipe(
+          Effect.andThen(
+            Effect.andThen(enqueuePeriodic, worker.drain).pipe(
+              Effect.repeat(Schedule.spaced(SWEEP_INTERVAL)),
+            ),
+          ),
           Effect.asVoid,
         ),
       );

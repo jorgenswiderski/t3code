@@ -41,6 +41,7 @@ import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as IssueLinkSyncReactor from "./IssueLinkSyncReactor.ts";
+import * as LegacyTicketImport from "./LegacyTicketImport.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -252,6 +253,20 @@ const makeHarness = Effect.fn("makeIssueLinkSyncHarness")(function* (options: Ha
         scaleLayer,
         issueServiceLayer,
         layerThreadIssues,
+        // The import has its own tests; these threads have no legacy links.
+        Layer.succeed(
+          LegacyTicketImport.LegacyTicketImport,
+          LegacyTicketImport.LegacyTicketImport.of({
+            run: Effect.succeed({
+              threads: 0,
+              links: 0,
+              dismissed: 0,
+              skippedOtherSite: 0,
+              skippedNoSite: 0,
+              credential: "none",
+            }),
+          }),
+        ),
       ),
     ),
   );

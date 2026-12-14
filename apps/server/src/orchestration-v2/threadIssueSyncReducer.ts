@@ -1,11 +1,15 @@
 import {
   branchTicketKeys,
+  IssueTrackerKind,
+  jiraBrowseUrl,
   type OrchestrationV2AppThread,
   type OrchestrationV2InternalCommand,
   type PriorityRef,
+  type ProjectId,
   type ThreadIssueKey,
   type ThreadIssueLink,
   type ThreadPriority,
+  type ThreadTicketLink,
   threadIssueKeysEqual,
   threadIssueSyncsEqual,
 } from "@t3tools/contracts";
@@ -69,6 +73,104 @@ export function applyBranchDismissal(
     return next;
   }
   return { ...next, dismissedBranchIssueKeys: [...dismissed, key] };
+}
+
+export type ImportLegacyCommand = Extract<
+  OrchestrationV2InternalCommand,
+  { readonly type: "thread.issue.import-legacy" }
+>;
+
+const JIRA = IssueTrackerKind.make("jira");
+
+const hostnameOf = (url: string): string | null => URL.parse(url)?.hostname.toLowerCase() ?? null;
+
+/**
+ * Upstream names a Jira issue by key alone, so a link on another site is never imported: it would
+ * read as the connected site's issue. With no site, a link without a URL can't be placed.
+ */
+export function legacyTicketLinksToIssueLinks(input: {
+  readonly links: ReadonlyArray<ThreadTicketLink>;
+  readonly projectId: ProjectId;
+  readonly siteOrigin: string | null;
+}): {
+  readonly links: ReadonlyArray<ThreadIssueLink>;
+  readonly dismissedKeys: ReadonlyArray<string>;
+  readonly skippedOtherSite: number;
+  readonly skippedNoSite: number;
+} {
+  const siteHost = input.siteOrigin === null ? null : hostnameOf(input.siteOrigin);
+  const links: ThreadIssueLink[] = [];
+  const dismissedKeys: string[] = [];
+  let skippedOtherSite = 0;
+  let skippedNoSite = 0;
+  for (const link of input.links) {
+    const key = link.key;
+    if (link.source === "branch-dismissed") {
+      if (!dismissedKeys.includes(key)) dismissedKeys.push(key);
+      continue;
+    }
+    const url =
+      link.url ?? (input.siteOrigin === null ? null : jiraBrowseUrl(input.siteOrigin, key));
+    if (url === null) {
+      skippedNoSite += 1;
+      continue;
+    }
+    if (siteHost !== null && hostnameOf(url) !== siteHost) {
+      skippedOtherSite += 1;
+      continue;
+    }
+    const snapshot = link.snapshot;
+    links.push({
+      tracker: JIRA,
+      host: "atlassian.net",
+      scope: key.slice(0, key.lastIndexOf("-")),
+      key,
+      projectId: input.projectId,
+      url,
+      source: link.source === "manual" ? "manual" : "agent",
+      linkedAt: link.linkedAt,
+      displayKey: key,
+      title: snapshot?.title.trim() || key,
+      ...(snapshot === null
+        ? {}
+        : {
+            sync: {
+              statusName: snapshot.statusName,
+              statusCategory: snapshot.statusCategory,
+              priority: snapshot.priority,
+              rank: snapshot.rank,
+              syncedAt: snapshot.syncedAt,
+            },
+          }),
+      ...(link.syncError === null ? {} : { syncError: link.syncError }),
+    });
+  }
+  return { links, dismissedKeys, skippedOtherSite, skippedNoSite };
+}
+
+/** Runs once per thread: an imported thread comes back by reference. Legacy `ticketLinks` stay. */
+export function importLegacyTicketLinks(
+  thread: OrchestrationV2AppThread,
+  command: ImportLegacyCommand,
+): OrchestrationV2AppThread {
+  if (thread.ticketLinksImportedAt !== undefined) return thread;
+  const issues = [...(thread.issues ?? [])];
+  for (const link of command.links) {
+    if (!issues.some((existing) => threadIssueKeysEqual(existing, link))) issues.push(link);
+  }
+  const dismissed = [...(thread.dismissedBranchIssueKeys ?? [])];
+  for (const key of command.dismissedKeys) {
+    const upper = key.trim().toUpperCase();
+    if (!dismissed.includes(upper)) dismissed.push(upper);
+  }
+  return {
+    ...thread,
+    ...(issues.length > 0 || thread.issues !== undefined ? { issues } : {}),
+    ...(dismissed.length > 0 || thread.dismissedBranchIssueKeys !== undefined
+      ? { dismissedBranchIssueKeys: dismissed }
+      : {}),
+    ticketLinksImportedAt: command.importedAt,
+  };
 }
 
 export function setThreadPriorityValue(

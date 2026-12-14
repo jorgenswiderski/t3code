@@ -120,6 +120,7 @@ import {
 } from "./threadTicketReducer.ts";
 import {
   applyBranchDismissal,
+  importLegacyTicketLinks,
   setThreadPriorityValue,
   syncThreadIssueLinks,
 } from "./threadIssueSyncReducer.ts";
@@ -4865,6 +4866,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           | "thread.issue.link"
           | "thread.issue.unlink"
           | "thread.issue-link.sync"
+          | "thread.issue.import-legacy"
           | "thread.pull-request.watch"
           | "thread.pull-request-watch.sync"
           | "thread.pull-request-watch.checks-reopen"
@@ -5735,6 +5737,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
           return issues === links ? thread : { ...thread, issues };
         }
+        case "thread.issue.import-legacy":
+          return importLegacyTicketLinks(thread, command);
         case "thread.mark-unread": {
           // Retire the wake before rewinding the visit, preserving its settlement timer.
           const snoozeExpired =
@@ -6251,7 +6255,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.type === "thread.ticket.unlink" ||
         command.type === "thread.ticket-link.sync" ||
         command.type === "thread.priority.set" ||
-        command.type === "thread.issue-link.sync") &&
+        command.type === "thread.issue-link.sync" ||
+        command.type === "thread.issue.import-legacy") &&
       updatedThread === thread
     ) {
       return;
@@ -6307,6 +6312,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "thread.issue.link":
         case "thread.issue.unlink":
         case "thread.issue-link.sync":
+        case "thread.issue.import-legacy":
           return "thread.issue-synced" as const;
         case "thread.runtime-mode.set":
           return "thread.runtime-mode-updated" as const;
@@ -18151,6 +18157,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.issue.link":
       case "thread.issue.unlink":
       case "thread.issue-link.sync":
+      case "thread.issue.import-legacy":
       case "thread.pull-request.watch":
       case "thread.pull-request.sync":
       case "thread.title.regeneration.complete":
@@ -18644,6 +18651,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "thread.ticket-link.sync" ||
           command.type === "thread.priority.set" ||
           command.type === "thread.issue-link.sync" ||
+          command.type === "thread.issue.import-legacy" ||
           // Closing a share again, or after it ended, is not an error.
           command.type === "thread.guest-share.close" ||
           command.type === "queued-run.reorder" ||

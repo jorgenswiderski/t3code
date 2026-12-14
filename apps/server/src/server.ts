@@ -10,6 +10,7 @@ import * as StorageCleanup from "./storageCleanup.ts";
 import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReactor.ts";
 import * as ThreadTicketService from "./orchestration-v2/ThreadTicketService.ts";
 import * as IssueLinkSyncReactor from "./orchestration-v2/IssueLinkSyncReactor.ts";
+import * as LegacyTicketImport from "./orchestration-v2/LegacyTicketImport.ts";
 import * as IssuePriorityScale from "./issue/IssuePriorityScale.ts";
 import * as JiraConnection from "./issue/JiraConnection.ts";
 import * as PullRequestWatchReactor from "./orchestration-v2/PullRequestWatchReactor.ts";
@@ -815,6 +816,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     }),
   ).pipe(
     Layer.provide(IssueLinkSyncReactor.layer),
+    Layer.provide(LegacyTicketImport.layer),
     Layer.provide(layerIssuePriorityScale),
     Layer.provide(
       Layer.mergeAll(

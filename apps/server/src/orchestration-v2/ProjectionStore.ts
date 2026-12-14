@@ -257,6 +257,13 @@ export interface ProjectionThreadJiraIssueLinks extends Pick<
   >;
 }
 
+export interface ProjectionThreadPendingTicketImport extends Pick<
+  OrchestrationV2AppThread,
+  "id" | "projectId"
+> {
+  readonly ticketLinks: NonNullable<OrchestrationV2AppThread["ticketLinks"]>;
+}
+
 export type ProjectionSettlementCandidate = Pick<
   OrchestrationV2ThreadShell,
   | "id"
@@ -874,6 +881,11 @@ export interface ProjectionStoreV2Shape {
   /** Active threads with at least one Jira issue link, oldest change first. */
   readonly getThreadsWithJiraIssueLinks: () => Effect.Effect<
     ReadonlyArray<ProjectionThreadJiraIssueLinks>,
+    ProjectionStoreV2Error
+  >;
+  /** Threads, archived ones included, whose legacy ticket links were never imported into issues. */
+  readonly getThreadsPendingTicketImport: () => Effect.Effect<
+    ReadonlyArray<ProjectionThreadPendingTicketImport>,
     ProjectionStoreV2Error
   >;
   /** Titles of the given threads that exist, archived ones included. */
@@ -11486,6 +11498,30 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
       );
 
+    const getThreadsPendingTicketImport: ProjectionStoreV2Shape["getThreadsPendingTicketImport"] =
+      Effect.fn("ProjectionStore.getThreadsPendingTicketImport")(
+        function* () {
+          const rows = yield* sql<PayloadRow>`
+          SELECT payload_json
+          FROM orchestration_v2_projection_threads
+          WHERE deleted_at IS NULL
+            AND json_extract(payload_json, '$.ticketLinksImportedAt') IS NULL
+            AND json_array_length(payload_json, '$.ticketLinks') > 0
+          ORDER BY thread_id ASC
+        `;
+          return yield* Effect.forEach(rows, (row) =>
+            decodeThreadPayload(row.payload_json).pipe(
+              Effect.map((thread): ProjectionThreadPendingTicketImport => ({
+                id: thread.id,
+                projectId: thread.projectId,
+                ticketLinks: thread.ticketLinks ?? [],
+              })),
+            ),
+          );
+        },
+        Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
+      );
+
     const getThreadWorktreePaths: ProjectionStoreV2Shape["getThreadWorktreePaths"] = (options) =>
       sql<{ readonly thread_id: string; readonly worktree_path: string }>`
         SELECT thread_id, json_extract(payload_json, '$.worktreePath') AS worktree_path
@@ -12492,6 +12528,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getSettlementCandidates: readOnReader(getSettlementCandidates),
       getThreadsWithPullRequests: readOnReader(getThreadsWithPullRequests),
       getThreadsWithJiraIssueLinks: readOnReader(getThreadsWithJiraIssueLinks),
+      getThreadsPendingTicketImport: readOnReader(getThreadsPendingTicketImport),
       getThreadTitles: readOnReader(getThreadTitles),
       getThreadLinkMetadata: readOnReader(getThreadLinkMetadata),
       getThreadWorktreePaths: readOnReader(getThreadWorktreePaths),
