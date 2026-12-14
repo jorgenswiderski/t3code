@@ -4,6 +4,8 @@ import {
   CommandId,
   DEFAULT_TICKET_PRIORITY_SCALE,
   EventId,
+  type IssueDetail,
+  IssueOperationError,
   IssueTrackerKind,
   type ModelSelection,
   ProjectId,
@@ -32,6 +34,7 @@ import type * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as IssuePriorityScale from "../issue/IssuePriorityScale.ts";
+import * as IssueService from "../issue/IssueService.ts";
 import * as JiraConnection from "../issue/JiraConnection.ts";
 import * as IssueTrackerRegistry from "../issue/IssueTrackerRegistry.ts";
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
@@ -42,6 +45,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as ThreadIssueService from "./ThreadIssueService.ts";
 import { makeIssueSync, makeJiraIssueLink } from "./testkit/ticketFixtures.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 
@@ -78,6 +82,9 @@ const layerOrchestrator = Layer.mergeAll(
   ProjectionStore.layer.pipe(Layer.provide(layerDatabase)),
   IssueTrackerBindings.layer.pipe(Layer.provide(layerDatabase)),
 ).pipe(Layer.provide(NodeCrypto.layer));
+const layerThreadIssues = ThreadIssueService.layer.pipe(
+  Layer.provide(Layer.mergeAll(layerOrchestrator, layerDatabase, NodeCrypto.layer)),
+);
 
 type Remote = TrackerIssueSnapshot | "not_found" | "forbidden";
 
@@ -113,6 +120,8 @@ interface HarnessOptions {
   readonly issues?: ReadonlyArray<readonly [string, Remote]>;
   readonly priorities?: ReadonlyArray<TrackerPriority>;
   readonly prioritiesFail?: boolean;
+  /** Keys Jira resolves for a branch; any other key is not found. */
+  readonly known?: ReadonlyArray<string>;
 }
 
 const makeHarness = Effect.fn("makeIssueLinkSyncHarness")(function* (options: HarnessOptions = {}) {
@@ -128,6 +137,11 @@ const makeHarness = Effect.fn("makeIssueLinkSyncHarness")(function* (options: Ha
   const priorities = yield* Ref.make(options.priorities ?? PRIORITIES);
   const prioritiesFail = yield* Ref.make(options.prioritiesFail ?? false);
   const priorityReads = yield* Ref.make(0);
+  const known = yield* Ref.make<ReadonlySet<string>>(new Set(options.known ?? []));
+  const resolveFailure = yield* Ref.make<IssueOperationError | null>(null);
+  const resolveCalls = yield* Ref.make<ReadonlyArray<{ url: string; projectId?: ProjectId }>>([]);
+  // Branch detection offers each key it asks about; threads' events are handled in order.
+  const browseChecks = yield* Queue.unbounded<string>();
 
   const tracker = {
     kind: JIRA,
@@ -186,10 +200,44 @@ const makeHarness = Effect.fn("makeIssueLinkSyncHarness")(function* (options: Ha
       isConnected: Ref.get(connected).pipe(
         Effect.tap(() => Queue.offer(connectionChecks, undefined)),
       ),
-      browseUrlForKey: () => Effect.succeedNone,
+      browseUrlForKey: (_projectId, key) =>
+        Queue.offer(browseChecks, key).pipe(
+          Effect.andThen(Ref.get(connected)),
+          Effect.map((on) => (on ? Option.some(`${SITE}/browse/${key}`) : Option.none())),
+        ),
       legacyStatus: Effect.die("unused by the sync"),
     }),
   );
+  // The real IssueService needs the project, registry and repository stack; branch detection reads only `resolveUrl`.
+  // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- see above
+  const issueServiceLayer = Layer.mock(IssueService.IssueService)({
+    resolveUrl: (url, projectId) =>
+      Effect.gen(function* () {
+        yield* Ref.update(resolveCalls, (calls) => [
+          ...calls,
+          projectId === undefined ? { url } : { url, projectId },
+        ]);
+        const failure = yield* Ref.get(resolveFailure);
+        if (failure !== null) return yield* failure;
+        const key = url.slice(url.lastIndexOf("/") + 1);
+        if (!(yield* Ref.get(known)).has(key)) {
+          return yield* new IssueOperationError({
+            operation: "resolveUrl",
+            reason: "not-found",
+            detail: "Jira does not know this issue.",
+          });
+        }
+        return {
+          projectId: projectId ?? PROJECT_ID,
+          tracker: JIRA,
+          host: "atlassian.net",
+          scope: key.slice(0, key.lastIndexOf("-")),
+          key,
+          writable: true,
+          issue: { displayKey: key, title: `Issue ${key}`, url } as IssueDetail,
+        };
+      }),
+  });
   const scaleLayer = IssuePriorityScale.layer.pipe(
     Layer.provide(Layer.mergeAll(registryLayer, connectionLayer)),
   );
@@ -202,11 +250,17 @@ const makeHarness = Effect.fn("makeIssueLinkSyncHarness")(function* (options: Ha
         registryLayer,
         connectionLayer,
         scaleLayer,
+        issueServiceLayer,
+        layerThreadIssues,
       ),
     ),
   );
 
   return {
+    known,
+    resolveFailure,
+    resolveCalls,
+    browseChecks,
     connected,
     connectionChecks,
     issues,
@@ -254,6 +308,7 @@ interface SeedThread {
   readonly id: string;
   readonly links?: ReadonlyArray<ThreadIssueLink>;
   readonly settled?: boolean;
+  readonly branch?: string;
 }
 
 const linkIssue = Effect.fn("linkIssue")(function* (threadId: ThreadId, link: ThreadIssueLink) {
@@ -301,7 +356,7 @@ const seedThread = Effect.fn("seedThread")(function* (thread: SeedThread) {
     modelSelection,
     runtimeMode: "full-access",
     interactionMode: "default",
-    branch: null,
+    branch: thread.branch ?? null,
     worktreePath: null,
   });
   for (const link of thread.links ?? []) yield* linkIssue(threadId, link);
@@ -663,6 +718,239 @@ describe("IssueLinkSyncReactor immediate fetch", () => {
         // Still connected: the periodic sweep skips the settled thread again.
         yield* tick(fixture, reactor);
         assert.strictEqual((yield* Ref.get(fixture.calls)).length, 1);
+      }),
+    ),
+  );
+});
+
+describe("IssueLinkSyncReactor branch issues", () => {
+  let sentinels = 0;
+  /** Thread events are handled in order, so once the sentinel's key is asked about every earlier event is done. */
+  const settleEvents = Effect.fn("settleEvents")(function* (fixture: Harness) {
+    const key = `SEN-${++sentinels}`;
+    yield* seedThread({ id: `sentinel-${sentinels}`, branch: `sentinel/${key}` });
+    let asked = yield* Queue.take(fixture.browseChecks);
+    while (asked !== key) asked = yield* Queue.take(fixture.browseChecks);
+  });
+
+  const keyOfUrl = (url: string) => url.slice(url.lastIndexOf("/") + 1);
+  const resolvedKeys = (fixture: Harness) =>
+    Ref.get(fixture.resolveCalls).pipe(
+      Effect.map((calls) =>
+        calls.map(({ url }) => keyOfUrl(url)).filter((key) => !key.startsWith("SEN-")),
+      ),
+    );
+  const linkedKeys = (threadId: ThreadId) =>
+    issuesOf(threadId).pipe(Effect.map((links) => links.map((issue) => issue.key)));
+
+  const updateThread = Effect.fn("updateThread")(function* (
+    threadId: ThreadId,
+    change: { readonly title?: string; readonly branch?: string },
+  ) {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    yield* orchestrator.dispatch({
+      type: "thread.metadata.update",
+      commandId: nextCommandId("update"),
+      threadId,
+      ...change,
+    });
+  });
+
+  it.effect("links an issue named in the branch of a new thread", () =>
+    run({ known: ["ABC-12"] }, (fixture) =>
+      Effect.gen(function* () {
+        yield* startReactor(fixture);
+        const a = yield* seedThread({ id: "a", branch: "feature/abc-12-and-XYZ-3" });
+        yield* settleEvents(fixture);
+        const links = yield* issuesOf(a);
+        assert.deepStrictEqual(
+          links.map(({ tracker, host, scope, key, projectId, url, displayKey, title, source }) => ({
+            tracker,
+            host,
+            scope,
+            key,
+            projectId,
+            url,
+            displayKey,
+            title,
+            source,
+          })),
+          [
+            {
+              tracker: JIRA,
+              host: "atlassian.net",
+              scope: "ABC",
+              key: "ABC-12",
+              projectId: PROJECT_ID,
+              url: `${SITE}/browse/ABC-12`,
+              displayKey: "ABC-12",
+              title: "Issue ABC-12",
+              source: "agent",
+            },
+          ],
+        );
+        const asked = (yield* Ref.get(fixture.resolveCalls)).filter(
+          ({ url }) => !keyOfUrl(url).startsWith("SEN-"),
+        );
+        assert.deepStrictEqual(asked, [
+          { url: `${SITE}/browse/ABC-12`, projectId: PROJECT_ID },
+          { url: `${SITE}/browse/XYZ-3`, projectId: PROJECT_ID },
+        ]);
+
+        // The same branch again is not read at all.
+        yield* updateThread(a, { title: "Renamed" });
+        yield* settleEvents(fixture);
+        assert.deepStrictEqual(yield* resolvedKeys(fixture), ["ABC-12", "XYZ-3"]);
+      }),
+    ),
+  );
+
+  it.effect("links only the new issue when the branch changes", () =>
+    run({ known: ["ABC-12", "ABC-13"] }, (fixture) =>
+      Effect.gen(function* () {
+        yield* startReactor(fixture);
+        const a = yield* seedThread({ id: "a", branch: "abc-12" });
+        yield* settleEvents(fixture);
+        yield* updateThread(a, { branch: "abc-13" });
+        yield* settleEvents(fixture);
+        assert.deepStrictEqual(yield* linkedKeys(a), ["ABC-12", "ABC-13"]);
+        assert.deepStrictEqual(yield* resolvedKeys(fixture), ["ABC-12", "ABC-13"]);
+      }),
+    ),
+  );
+
+  it.effect("never offers a dismissed key again", () =>
+    run({ known: ["ABC-12"] }, (fixture) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threadIssues = yield* ThreadIssueService.ThreadIssueService;
+        yield* startReactor(fixture);
+        const a = yield* seedThread({ id: "a", branch: "abc-12" });
+        yield* settleEvents(fixture);
+        const [linked] = yield* issuesOf(a);
+        yield* threadIssues.unlink({ threadId: a, key: linked! });
+        yield* settleEvents(fixture);
+        const { thread: dismissed } = yield* orchestrator.getThreadProjection(a);
+        assert.deepStrictEqual(dismissed.dismissedBranchIssueKeys, ["ABC-12"]);
+        assert.deepStrictEqual(dismissed.issues, []);
+
+        yield* updateThread(a, { branch: "abc-12-v2" });
+        yield* settleEvents(fixture);
+        assert.deepStrictEqual(yield* linkedKeys(a), []);
+        assert.deepStrictEqual(yield* resolvedKeys(fixture), ["ABC-12"]);
+      }),
+    ),
+  );
+
+  it.effect("an explicit link lifts a dismissal", () =>
+    run({ known: ["ABC-12"] }, (fixture) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threadIssues = yield* ThreadIssueService.ThreadIssueService;
+        yield* startReactor(fixture);
+        const a = yield* seedThread({ id: "a", branch: "abc-12" });
+        yield* settleEvents(fixture);
+        const [linked] = yield* issuesOf(a);
+        yield* threadIssues.unlink({ threadId: a, key: linked! });
+        yield* threadIssues.link({
+          threadId: a,
+          ref: { ...linked!, projectId: PROJECT_ID },
+          url: linked!.url,
+          displayKey: linked!.displayKey,
+          title: linked!.title,
+          source: "manual",
+        });
+        const { thread } = yield* orchestrator.getThreadProjection(a);
+        assert.deepStrictEqual(thread.dismissedBranchIssueKeys, []);
+        assert.deepStrictEqual(
+          thread.issues?.map((issue) => [issue.key, issue.source]),
+          [["ABC-12", "manual"]],
+        );
+      }),
+    ),
+  );
+
+  it.effect("retries a branch after a Jira failure", () =>
+    run({ known: ["ABC-12"] }, (fixture) =>
+      Effect.gen(function* () {
+        yield* startReactor(fixture);
+        yield* Ref.set(
+          fixture.resolveFailure,
+          new IssueOperationError({ operation: "resolveUrl", detail: "Jira is down." }),
+        );
+        const a = yield* seedThread({ id: "a", branch: "abc-12" });
+        yield* settleEvents(fixture);
+        assert.deepStrictEqual(yield* linkedKeys(a), []);
+
+        yield* Ref.set(fixture.resolveFailure, null);
+        yield* updateThread(a, { title: "Renamed" });
+        yield* settleEvents(fixture);
+        assert.deepStrictEqual(yield* linkedKeys(a), ["ABC-12"]);
+        assert.deepStrictEqual(yield* resolvedKeys(fixture), ["ABC-12", "ABC-12"]);
+      }),
+    ),
+  );
+
+  it.effect("a key Jira does not know is not retried", () =>
+    run({}, (fixture) =>
+      Effect.gen(function* () {
+        yield* startReactor(fixture);
+        const a = yield* seedThread({ id: "a", branch: "abc-12" });
+        yield* settleEvents(fixture);
+        yield* updateThread(a, { title: "Renamed" });
+        yield* settleEvents(fixture);
+        assert.deepStrictEqual(yield* resolvedKeys(fixture), ["ABC-12"]);
+        assert.deepStrictEqual(yield* linkedKeys(a), []);
+      }),
+    ),
+  );
+
+  it.effect("makes no Jira call while Jira is not connected", () =>
+    run({ connected: false, known: ["ABC-1"] }, (fixture) =>
+      Effect.gen(function* () {
+        yield* startReactor(fixture);
+        const a = yield* seedThread({ id: "a", branch: "ABC-1" });
+        yield* settleEvents(fixture);
+        assert.deepStrictEqual(yield* linkedKeys(a), []);
+        assert.deepStrictEqual(yield* Ref.get(fixture.resolveCalls), []);
+        assert.deepStrictEqual(yield* Ref.get(fixture.calls), []);
+      }),
+    ),
+  );
+
+  it.effect("ignores the branch of an archived thread", () =>
+    run({ known: ["ABC-12"] }, (fixture) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        yield* startReactor(fixture);
+        const a = yield* seedThread({ id: "a" });
+        yield* orchestrator.dispatch({
+          type: "thread.archive",
+          commandId: nextCommandId("archive"),
+          threadId: a,
+        });
+        yield* updateThread(a, { branch: "abc-12" });
+        yield* settleEvents(fixture);
+        assert.deepStrictEqual(yield* linkedKeys(a), []);
+        assert.deepStrictEqual(yield* resolvedKeys(fixture), []);
+      }),
+    ),
+  );
+
+  it.effect("does not backfill a branch that predates this process", () =>
+    run({ known: ["ABC-12", "ABC-13"] }, (fixture) =>
+      Effect.gen(function* () {
+        const a = yield* seedThread({ id: "a", branch: "abc-12" });
+        yield* startReactor(fixture);
+        // The first event the process sees for an existing thread only records its branch.
+        yield* updateThread(a, { title: "Renamed" });
+        yield* settleEvents(fixture);
+        assert.deepStrictEqual(yield* linkedKeys(a), []);
+        assert.deepStrictEqual(yield* resolvedKeys(fixture), []);
+
+        yield* updateThread(a, { branch: "abc-13" });
+        yield* settleEvents(fixture);
+        assert.deepStrictEqual(yield* linkedKeys(a), ["ABC-13"]);
       }),
     ),
   );

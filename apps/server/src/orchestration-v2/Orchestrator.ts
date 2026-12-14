@@ -118,7 +118,11 @@ import {
   syncThreadTicketLinks,
   unlinkThreadTicketLinks,
 } from "./threadTicketReducer.ts";
-import { setThreadPriorityValue, syncThreadIssueLinks } from "./threadIssueSyncReducer.ts";
+import {
+  applyBranchDismissal,
+  setThreadPriorityValue,
+  syncThreadIssueLinks,
+} from "./threadIssueSyncReducer.ts";
 import { recordThreadOpen } from "@t3tools/shared/paletteSearch";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import {
@@ -5977,30 +5981,33 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "thread.issue.unlink": {
           const links = thread.issues ?? [];
           const existing = links.find((link) => threadIssueKeysEqual(link, command));
-          if (command.type === "thread.issue.unlink") {
-            if (!existing) return thread;
-            return { ...thread, issues: links.filter((link) => link !== existing), updatedAt: now };
-          }
-          if (existing) return thread;
-          return {
-            ...thread,
-            issues: [
-              ...links,
-              {
-                tracker: command.tracker,
-                host: command.host.trim().toLowerCase(),
-                scope: command.scope.trim(),
-                key: command.key.trim(),
-                projectId: command.projectId,
-                url: command.url,
-                displayKey: command.displayKey,
-                title: command.title,
-                source: command.source,
-                linkedAt: DateTime.formatIso(now),
-              },
-            ],
-            updatedAt: now,
-          };
+          const next: OrchestrationV2AppThread =
+            command.type === "thread.issue.unlink"
+              ? existing
+                ? { ...thread, issues: links.filter((link) => link !== existing), updatedAt: now }
+                : thread
+              : existing
+                ? thread
+                : {
+                    ...thread,
+                    issues: [
+                      ...links,
+                      {
+                        tracker: command.tracker,
+                        host: command.host.trim().toLowerCase(),
+                        scope: command.scope.trim(),
+                        key: command.key.trim(),
+                        projectId: command.projectId,
+                        url: command.url,
+                        displayKey: command.displayKey,
+                        title: command.title,
+                        source: command.source,
+                        linkedAt: DateTime.formatIso(now),
+                      },
+                    ],
+                    updatedAt: now,
+                  };
+          return applyBranchDismissal(thread, command, next);
         }
         case "thread.pull-request-watch.checks-reopen": {
           const linked = threadPullRequestsOf(thread);

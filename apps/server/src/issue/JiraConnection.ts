@@ -70,7 +70,19 @@ const make = Effect.gen(function* () {
     if (Option.isNone(connected)) return Option.none<string>();
     const normalized = key.trim().toUpperCase();
     const prefix = normalized.slice(0, normalized.lastIndexOf("-"));
-    const own = yield* issues.projectScope(projectId, { scope: prefix }).pipe(Effect.option);
+    const own = yield* issues.projectScope(projectId, { scope: prefix }).pipe(
+      Effect.asSome,
+      Effect.catch((error) =>
+        // A project with no tracker, or none for this prefix, is an ordinary "not bound".
+        error._tag === "IssueUnavailableError" ||
+        (error._tag === "IssueOperationError" && error.reason === "not-found")
+          ? Effect.succeedNone
+          : Effect.logWarning("Could not read the project's issue binding", {
+              projectId,
+              reason: error._tag,
+            }).pipe(Effect.as(Option.none())),
+      ),
+    );
     if (Option.isSome(own) && own.value.tracker === JIRA) return Option.none<string>();
     return Option.some(`${connected.value.origin}/browse/${normalized}`);
   });

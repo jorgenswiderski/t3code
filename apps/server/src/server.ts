@@ -819,6 +819,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.provide(
       Layer.mergeAll(
         layerIssueService,
+        layerThreadIssueService,
         IssueTrackerRegistry.layer,
         IssueTrackerBindings.layer,
         ProjectionStoreV2.layer,

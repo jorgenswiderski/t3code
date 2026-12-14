@@ -1,7 +1,9 @@
 import {
+  branchTicketKeys,
   CommandId,
   type IssueTrackerAccountId,
   IssueTrackerKind,
+  type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
   type ProjectId,
   type ThreadId,
@@ -27,12 +29,14 @@ import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import * as IssuePriorityScale from "../issue/IssuePriorityScale.ts";
+import * as IssueService from "../issue/IssueService.ts";
 import * as JiraConnection from "../issue/JiraConnection.ts";
 import * as IssueTrackerRegistry from "../issue/IssueTrackerRegistry.ts";
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ThreadIssueService from "./ThreadIssueService.ts";
 import { type ThreadIssueLinkSyncResult, syncThreadIssueLinks } from "./threadIssueSyncReducer.ts";
 
 const SWEEP_INTERVAL = "2 minutes";
@@ -47,6 +51,46 @@ interface LinkEntry {
   readonly threadId: ThreadId;
   readonly link: ThreadIssueLink;
 }
+
+type ThreadPayloadEvent = Extract<
+  OrchestrationV2DomainEvent,
+  { readonly payload: OrchestrationV2AppThread }
+>;
+
+// A Record, so a thread event added to the union fails to compile until it is listed here.
+const THREAD_PAYLOAD_EVENT_TYPES: Record<ThreadPayloadEvent["type"], true> = {
+  "thread.created": true,
+  "thread.archived": true,
+  "thread.unarchived": true,
+  "thread.deleted": true,
+  "thread.settled": true,
+  "thread.unsettled": true,
+  "thread.snoozed": true,
+  "thread.unsnoozed": true,
+  "thread.pinned": true,
+  "thread.auto-settle-set": true,
+  "thread.unpinned": true,
+  "thread.pin-reordered": true,
+  "thread.active-reordered": true,
+  "thread.tags-updated": true,
+  "thread.visited": true,
+  "thread.marked-unread": true,
+  "thread.metadata-updated": true,
+  "thread.pull-request-synced": true,
+  "thread.issue-synced": true,
+  "thread.tool-overrides-updated": true,
+  "thread.runtime-mode-updated": true,
+  "thread.interaction-mode-updated": true,
+  "thread.auto-compact-updated": true,
+  "thread.model-selection-updated": true,
+  "thread.provider-switched": true,
+  "thread.guest-share-updated": true,
+  "thread.ticket-links-updated": true,
+  "thread.priority-updated": true,
+};
+
+const isThreadPayloadEvent = (event: OrchestrationV2DomainEvent): event is ThreadPayloadEvent =>
+  Object.hasOwn(THREAD_PAYLOAD_EVENT_TYPES, event.type);
 
 const isJira = (link: ThreadIssueLink) => link.tracker === JIRA;
 const isUnsynced = (link: ThreadIssueLink) =>
@@ -84,7 +128,11 @@ export const make = Effect.gen(function* () {
   const jira = yield* JiraConnection.JiraConnection;
   const priorityScale = yield* IssuePriorityScale.IssuePriorityScale;
   const random = yield* SecureRandom.SecureRandom;
+  const issues = yield* IssueService.IssueService;
+  const threadIssues = yield* ThreadIssueService.ThreadIssueService;
 
+  const lastBranch = new Map<ThreadId, string | null>();
+  const failedBranches = new Set<ThreadId>();
   let requestedSweepQueued = false;
   let periodicSweepQueued = false;
   // Requested sweeps wait for the first connected tick, whose full sweep covers earlier links.
@@ -271,11 +319,86 @@ export const make = Effect.gen(function* () {
     return worker.enqueue("requested");
   });
 
-  const onDomainEvent = (event: OrchestrationV2DomainEvent) =>
-    event.type === "thread.issue-synced" &&
-    (event.payload.issues ?? []).some((link) => isJira(link) && isUnsynced(link))
-      ? enqueueRequested
-      : Effect.void;
+  const linkBranchIssue = Effect.fn("IssueLinkSyncReactor.linkBranchIssue")(function* (
+    thread: OrchestrationV2AppThread,
+    key: string,
+  ) {
+    const url = yield* jira.browseUrlForKey(thread.projectId, key);
+    // Not connected, or the project's own binding covers this key's prefix.
+    if (Option.isNone(url)) return;
+    const resolved = yield* issues.resolveUrl(url.value, thread.projectId);
+    const ref = {
+      projectId: resolved.projectId,
+      tracker: resolved.tracker,
+      host: resolved.host,
+      scope: resolved.scope,
+      key: resolved.key,
+    };
+    const issue = resolved.issue ?? (yield* issues.linkMetadata(ref));
+    yield* threadIssues.link({
+      threadId: thread.id,
+      ref,
+      url: url.value,
+      displayKey: issue.displayKey,
+      title: issue.title,
+      source: "agent",
+    });
+  });
+
+  const detectBranchIssues = Effect.fn("IssueLinkSyncReactor.detectBranchIssues")(
+    function* (eventType: ThreadPayloadEvent["type"], thread: OrchestrationV2AppThread) {
+      const previous = lastBranch.get(thread.id);
+      lastBranch.set(thread.id, thread.branch);
+      const retry = failedBranches.delete(thread.id);
+      // A thread first seen after a restart only records its branch, so branches that predate
+      // this process (or a later Jira connect) gain no links; a thread that is new does detect.
+      const branchChanged =
+        previous === undefined ? eventType === "thread.created" : previous !== thread.branch;
+      if (!branchChanged && !retry) return;
+      if (thread.archivedAt !== null) return;
+      const skipped = new Set([
+        ...(thread.issues ?? []).filter(isJira).map((link) => link.key.toUpperCase()),
+        ...(thread.dismissedBranchIssueKeys ?? []).map((key) => key.toUpperCase()),
+      ]);
+      for (const key of branchTicketKeys(thread.branch)) {
+        if (skipped.has(key)) continue;
+        const outcome = yield* Effect.result(linkBranchIssue(thread, key));
+        if (outcome._tag === "Success") continue;
+        const { failure } = outcome;
+        // A key Jira does not know is final for this branch; any other failure retries on the thread's next event.
+        if (failure._tag === "IssueOperationError" && failure.reason === "not-found") continue;
+        failedBranches.add(thread.id);
+        yield* Effect.logWarning("branch issue detection skipped", {
+          threadId: thread.id,
+          key,
+          reason: failure._tag,
+        });
+      }
+    },
+    (effect, _eventType, thread) =>
+      effect.pipe(
+        Effect.catchCause((cause) => {
+          if (Cause.hasInterruptsOnly(cause)) return Effect.failCause(cause);
+          failedBranches.add(thread.id);
+          return Effect.logWarning("branch issue detection skipped", { threadId: thread.id });
+        }),
+      ),
+  );
+
+  const onDomainEvent = (event: OrchestrationV2DomainEvent) => {
+    if (event.type === "thread.deleted") {
+      lastBranch.delete(event.threadId);
+      failedBranches.delete(event.threadId);
+      return Effect.void;
+    }
+    const requested =
+      event.type === "thread.issue-synced" &&
+      (event.payload.issues ?? []).some((link) => isJira(link) && isUnsynced(link))
+        ? enqueueRequested
+        : Effect.void;
+    if (!isThreadPayloadEvent(event)) return requested;
+    return requested.pipe(Effect.andThen(detectBranchIssues(event.type, event.payload)));
+  };
 
   const start: IssueLinkSyncReactor["Service"]["start"] = Effect.fn("IssueLinkSyncReactor.start")(
     function* () {

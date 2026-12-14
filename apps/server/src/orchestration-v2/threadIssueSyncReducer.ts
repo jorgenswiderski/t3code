@@ -1,4 +1,6 @@
 import {
+  branchTicketKeys,
+  type OrchestrationV2AppThread,
   type OrchestrationV2InternalCommand,
   type PriorityRef,
   type ThreadIssueKey,
@@ -46,6 +48,27 @@ function nextLink(link: ThreadIssueLink, result: ThreadIssueLinkSyncResult): Thr
   }
   const { syncError: _syncError, ...rest } = link;
   return { ...rest, title: result.title, sync: result.sync };
+}
+
+/** Unlinking a Jira key the branch names dismisses it; an explicit link of it undismisses. Returns `next` by reference when nothing changes. */
+export function applyBranchDismissal(
+  before: OrchestrationV2AppThread,
+  command: { readonly type: "thread.issue.link" | "thread.issue.unlink" } & ThreadIssueKey,
+  next: OrchestrationV2AppThread,
+): OrchestrationV2AppThread {
+  if (command.tracker !== "jira") return next;
+  const key = command.key.trim().toUpperCase();
+  const dismissed = before.dismissedBranchIssueKeys ?? [];
+  if (command.type === "thread.issue.link") {
+    return dismissed.includes(key)
+      ? { ...next, dismissedBranchIssueKeys: dismissed.filter((entry) => entry !== key) }
+      : next;
+  }
+  const unlinked = (before.issues ?? []).some((link) => threadIssueKeysEqual(link, command));
+  if (!unlinked || dismissed.includes(key) || !branchTicketKeys(before.branch).includes(key)) {
+    return next;
+  }
+  return { ...next, dismissedBranchIssueKeys: [...dismissed, key] };
 }
 
 export function setThreadPriorityValue(

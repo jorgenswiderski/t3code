@@ -1,8 +1,21 @@
 import { describe, expect, it } from "@effect/vitest";
-import type { ThreadIssueLink, ThreadPriority } from "@t3tools/contracts";
+import {
+  IssueTrackerKind,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+  type OrchestrationV2AppThread,
+  type ThreadIssueLink,
+  type ThreadPriority,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 
 import { makeIssueSync, makeJiraIssueLink } from "./testkit/ticketFixtures.ts";
-import { setThreadPriorityValue, syncThreadIssueLinks } from "./threadIssueSyncReducer.ts";
+import {
+  applyBranchDismissal,
+  setThreadPriorityValue,
+  syncThreadIssueLinks,
+} from "./threadIssueSyncReducer.ts";
 
 describe("syncThreadIssueLinks", () => {
   const S = "2026-11-13T10:00:00.000Z";
@@ -130,5 +143,118 @@ describe("setThreadPriorityValue", () => {
     ],
   ])("%s", (_label, stored, source, priority, expected) => {
     expect(setThreadPriorityValue(stored, { source, priority })).toEqual(expected);
+  });
+});
+
+describe("applyBranchDismissal", () => {
+  const now = DateTime.makeUnsafe("2026-11-13T12:00:00.000Z");
+  const threadId = ThreadId.make("thread:dismissal");
+  const named = makeJiraIssueLink({ key: "ABC-12" });
+  const unnamed = makeJiraIssueLink({ key: "ABC-99" });
+  const linear = makeJiraIssueLink({
+    tracker: IssueTrackerKind.make("linear"),
+    host: "linear.app",
+    scope: "ABC",
+    key: "ABC-12",
+  });
+  const keyOf = ({ tracker, host, scope, key }: ThreadIssueLink) => ({ tracker, host, scope, key });
+  const unlinkOf = (link: ThreadIssueLink) => ({
+    type: "thread.issue.unlink" as const,
+    ...keyOf(link),
+  });
+  const linkOf = (link: ThreadIssueLink) => ({
+    type: "thread.issue.link" as const,
+    ...keyOf(link),
+  });
+
+  const makeThread = (
+    overrides: Partial<OrchestrationV2AppThread> = {},
+  ): OrchestrationV2AppThread => ({
+    id: threadId,
+    projectId: ProjectId.make("project:issue-sync"),
+    title: "Dismissal",
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: "feature/abc-12-login",
+    worktreePath: null,
+    activeProviderThreadId: null,
+    lineage: { rootThreadId: threadId, parentThreadId: null, relationshipToParent: null },
+    forkedFrom: null,
+    createdBy: "user",
+    creationSource: "web",
+    createdAt: now,
+    updatedAt: now,
+    archivedAt: null,
+    settledOverride: null,
+    settledAt: null,
+    lastVisitedAt: null,
+    deletedAt: null,
+    ...overrides,
+  });
+
+  /** What the orchestrator's own unlink case hands over as `next`. */
+  const afterUnlink = (before: OrchestrationV2AppThread, link: ThreadIssueLink) => ({
+    ...before,
+    issues: (before.issues ?? []).filter((existing) => existing !== link),
+  });
+
+  it("unlinking a branch-named key records it dismissed", () => {
+    const before = makeThread({ issues: [unnamed, named] });
+    const next = applyBranchDismissal(before, unlinkOf(named), afterUnlink(before, named));
+    expect(next.issues).toEqual([unnamed]);
+    expect(next.dismissedBranchIssueKeys).toEqual(["ABC-12"]);
+  });
+
+  it("keeps earlier dismissals and records a key once", () => {
+    const before = makeThread({ issues: [named], dismissedBranchIssueKeys: ["XYZ-1"] });
+    const next = applyBranchDismissal(before, unlinkOf(named), afterUnlink(before, named));
+    expect(next.dismissedBranchIssueKeys).toEqual(["XYZ-1", "ABC-12"]);
+    const relinked = { ...next, issues: [named] };
+    const again = afterUnlink(relinked, named);
+    expect(applyBranchDismissal(relinked, unlinkOf(named), again).dismissedBranchIssueKeys).toEqual(
+      ["XYZ-1", "ABC-12"],
+    );
+  });
+
+  it.each([
+    ["unlinking a key the branch does not name dismisses nothing", unnamed, "feature/abc-12-login"],
+    ["unlinking from a thread with no branch dismisses nothing", named, null],
+  ])("%s", (_label, link, branch) => {
+    const before = makeThread({ issues: [link], branch });
+    const next = afterUnlink(before, link);
+    expect(applyBranchDismissal(before, unlinkOf(link), next)).toBe(next);
+  });
+
+  it("unlinking an issue that was not linked dismisses nothing", () => {
+    const before = makeThread({ issues: [unnamed] });
+    expect(applyBranchDismissal(before, unlinkOf(named), before)).toBe(before);
+  });
+
+  it("an explicit link undismisses", () => {
+    const before = makeThread({ dismissedBranchIssueKeys: ["ABC-12", "XYZ-1"] });
+    const next = { ...before, issues: [named] };
+    expect(applyBranchDismissal(before, linkOf(named), next).dismissedBranchIssueKeys).toEqual([
+      "XYZ-1",
+    ]);
+  });
+
+  it("linking a key nobody dismissed returns next by reference", () => {
+    const before = makeThread({ dismissedBranchIssueKeys: ["XYZ-1"] });
+    const next = { ...before, issues: [named] };
+    expect(applyBranchDismissal(before, linkOf(named), next)).toBe(next);
+  });
+
+  it("a non-Jira unlink is untouched", () => {
+    const before = makeThread({ issues: [linear] });
+    const next = afterUnlink(before, linear);
+    expect(applyBranchDismissal(before, unlinkOf(linear), next)).toBe(next);
+  });
+
+  it("a non-Jira link does not undismiss a Jira key", () => {
+    const before = makeThread({ dismissedBranchIssueKeys: ["ABC-12"] });
+    const next = { ...before, issues: [linear] };
+    expect(applyBranchDismissal(before, linkOf(linear), next)).toBe(next);
   });
 });
