@@ -2159,10 +2159,29 @@ it.effect("sends Jira status and priority scale only to clients that ask, never 
     const jira = yield* makeTestJiraService({ configured: true, siteUrl: connected.siteUrl });
     const status = yield* Ref.make<JiraConnectionStatus>(connected);
     const scaleRefreshes = yield* PubSub.unbounded<typeof scale>();
+    const connectCalls = yield* Ref.make(0);
     const trackerServices = Layer.mergeAll(
       Layer.mock(JiraConnection.JiraConnection)({ legacyStatus: Ref.get(status) }),
+      Layer.mock(IssueTrackerConnections.IssueTrackerConnections)({
+        connect: (input) =>
+          Ref.update(connectCalls, (calls) => calls + 1).pipe(
+            Effect.andThen(Ref.set(status, connected)),
+            Effect.as({
+              tracker: input.tracker,
+              displayName: "Jira",
+              host: "atlassian.net",
+              scopeNoun: "project",
+              credential: { label: "API token", helpUrl: null },
+              connected: true,
+              account: "Ada Lovelace",
+              detail: null,
+              scopes: [],
+            }),
+          ),
+      }),
       Layer.mock(IssuePriorityScale.IssuePriorityScale)({
         scale: Effect.succeed(scale),
+        refresh: PubSub.publish(scaleRefreshes, scale).pipe(Effect.asVoid),
         stream: Stream.unwrap(
           Effect.gen(function* () {
             const refreshes = yield* PubSub.subscribe(scaleRefreshes);
@@ -2223,13 +2242,15 @@ it.effect("sends Jira status and priority scale only to clients that ask, never 
           }),
       }),
     );
-    const server = yield* RpcServer.makeNoSerialization(RpcGroup.make(WsSubscribeServerConfigRpc), {
+    const server = yield* RpcServer.makeNoSerialization(WsRpcGroup, {
       ...WS_RPC_SERVER_OPTIONS,
       onFromServer: (response) =>
         response._tag === "Chunk"
-          ? Effect.forEach(response.values, (event) => Queue.offer(responses, event), {
-              discard: true,
-            })
+          ? Effect.forEach(
+              response.values,
+              (event) => Queue.offer(responses, event as ServerConfigStreamEvent),
+              { discard: true },
+            )
           : Effect.void,
     }).pipe(
       Effect.provide(
@@ -2238,13 +2259,16 @@ it.effect("sends Jira status and priority scale only to clients that ask, never 
             sessionId: AuthSessionId.make("config-test"),
             subject: "config-test",
             method: "browser-session-cookie",
-            scopes: [],
+            scopes: [AuthOrchestrationReadScope, AuthSettingsWriteScope],
           },
           {},
           yield* ServerBrowser.ServerBrowser,
           () => Effect.void,
           { secretReferences: true },
-        ).pipe(Layer.provide(configRpcServices)),
+        ).pipe(
+          Layer.provide(configRpcServices),
+          Layer.merge(RpcAuthorization.layer([AuthOrchestrationReadScope, AuthSettingsWriteScope])),
+        ),
       ),
     );
     const subscribe = Effect.fn(function* (id: string, payload: { ticketTracker?: boolean }) {
@@ -2286,6 +2310,21 @@ it.effect("sends Jira status and priority scale only to clients that ask, never 
       type: "ticketTrackerUpdated",
       payload: { ticketPriorityScale: scale, jiraStatus: failing },
     });
+
+    yield* server.write(0, {
+      _tag: "Request",
+      id: RpcMessage.RequestId("connect"),
+      tag: WS_METHODS.issueTrackersConnect,
+      payload: { tracker: "jira", token: "jira-secret-456" },
+      headers: Headers.empty,
+    });
+    const reconnectedEvent = yield* opted.next;
+    assert.deepEqual(reconnectedEvent, {
+      version: 1,
+      type: "ticketTrackerUpdated",
+      payload: { ticketPriorityScale: scale, jiraStatus: connected },
+    });
+    assert.equal(yield* Ref.get(connectCalls), 1);
 
     yield* settings.updateSettings({
       jira: { siteUrl: connected.siteUrl, email: "other@example.com" },
