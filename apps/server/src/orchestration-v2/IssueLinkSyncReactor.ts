@@ -21,6 +21,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -51,10 +52,8 @@ const isUnsynced = (link: ThreadIssueLink) =>
 const isUnsettled = (thread: ProjectionStore.ProjectionThreadJiraIssueLinks) =>
   thread.settledOverride !== "settled" && thread.settledAt === null;
 
-function workspaceOf(api: StandaloneIssueTrackerApi, url: string): string | null {
-  const parsed = URL.parse(url);
-  return parsed === null ? null : (api.parseIssueUrl(parsed)?.workspace ?? null);
-}
+/** A URL that fails to parse has no hostname, so it matches no site. */
+const hostnameOf = (url: string): string | null => URL.parse(url)?.hostname.toLowerCase() ?? null;
 
 /** The result to dispatch for one link, or null when the reducer would change nothing. */
 function changedResult(
@@ -142,7 +141,8 @@ export const make = Effect.gen(function* () {
         let result: ThreadIssueLinkSyncResult;
         if (snapshot !== undefined) {
           // A key names a different issue on another site; never copy one site's data onto it.
-          if (workspaceOf(api, snapshot.url) !== workspaceOf(api, link.url)) continue;
+          const host = hostnameOf(link.url);
+          if (host === null || hostnameOf(snapshot.url) !== host) continue;
           const { key: _key, url: _url, title, ...sync } = snapshot;
           result = {
             type: "synced",
@@ -190,16 +190,32 @@ export const make = Effect.gen(function* () {
     if ((yield* Clock.currentTimeMillis) < pausedUntilMs) return;
     const api = yield* jiraTracker;
     if (api === null) return;
+    // The fork connects one Jira site; every account, bound ones included, is read against it.
+    const site = yield* jira.site;
+    if (Option.isNone(site)) return;
 
     const threads = yield* projections.getThreadsWithJiraIssueLinks();
     const selected: LinkEntry[] = [];
+    let otherSite = 0;
     for (const thread of threads) {
       const everyLink = scope === "full" || (scope === "periodic" && isUnsettled(thread));
       for (const link of thread.issues) {
         if (!isJira(link)) continue;
         // A settled thread still gets the first snapshot of an issue linked to it.
-        if (everyLink || isUnsynced(link)) selected.push({ threadId: thread.id, link });
+        if (!everyLink && !isUnsynced(link)) continue;
+        // The connected account cannot speak for an issue on another site, not even to say it is missing.
+        if (hostnameOf(link.url) !== site.value.hostname) {
+          otherSite += 1;
+          continue;
+        }
+        selected.push({ threadId: thread.id, link });
       }
+    }
+    if (otherSite > 0) {
+      yield* Effect.logInfo("issue link sync skipped links on another Jira site", {
+        site: site.value.hostname,
+        count: otherSite,
+      });
     }
     if (selected.length === 0) return;
 

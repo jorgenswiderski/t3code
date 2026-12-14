@@ -491,19 +491,24 @@ describe("IssueLinkSyncReactor sweeps", () => {
     ),
   );
 
-  it.effect("never writes a snapshot from another site", () =>
-    run({ issues: [remote("AAA-1", { title: "Acme's AAA-1" })] }, (fixture) =>
+  it.effect.each<[string, Remote]>([
+    ["a snapshot", remote("AAA-1", { title: "Acme's AAA-1" })[1]],
+    ["an unreachable status", "not_found"],
+  ])("never writes %s from another site", ([, answer]) =>
+    run({ issues: [["AAA-1", answer], remote("BBB-2")] }, (fixture) =>
       Effect.gen(function* () {
         const elsewhere = makeJiraIssueLink({
           key: "AAA-1",
           projectId: PROJECT_ID,
           url: "https://other.atlassian.net/browse/AAA-1",
         });
-        const a = yield* seedThread({ id: "a", links: [elsewhere] });
-        const before = yield* issuesOf(a);
-        yield* startReactor(fixture);
-        assert.strictEqual((yield* Ref.get(fixture.calls)).length, 1);
-        assert.deepStrictEqual(yield* issuesOf(a), before);
+        const a = yield* seedThread({ id: "a", links: [elsewhere, link("BBB-2")] });
+        const reactor = yield* startReactor(fixture);
+        yield* tick(fixture, reactor);
+        // The other site's key is never asked for, so it is not re-read on every sweep either.
+        assert.deepStrictEqual(yield* Ref.get(fixture.calls), [["BBB-2"], ["BBB-2"]]);
+        const [other] = yield* issuesOf(a);
+        assert.deepStrictEqual(other, { ...elsewhere, linkedAt: other!.linkedAt });
       }),
     ),
   );
