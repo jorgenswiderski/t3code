@@ -29,7 +29,7 @@ import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import { legacyTicketLinksToIssueLinks } from "./threadIssueSyncReducer.ts";
+import { legacyTicketLinksToIssueLinks, linksToAppend } from "./threadIssueSyncReducer.ts";
 
 const JIRA = IssueTrackerKind.make("jira");
 
@@ -38,8 +38,8 @@ export interface LegacyTicketImportReport {
   readonly links: number;
   readonly dismissed: number;
   readonly skippedOtherSite: number;
-  /** Links with no URL while no Jira site is known; they stay legacy. */
-  readonly skippedNoSite: number;
+  /** Threads left pending because no Jira site is known; a later start with a site imports them. */
+  readonly deferredNoSite: number;
   readonly credential: "written" | "present" | "none";
 }
 
@@ -126,7 +126,6 @@ const make = Effect.gen(function* () {
     let links = 0;
     let dismissed = 0;
     let skippedOtherSite = 0;
-    let skippedNoSite = 0;
     const pending = yield* projections.getThreadsPendingTicketImport().pipe(
       Effect.catch((error) =>
         Effect.logWarning("legacy ticket link import could not read threads", {
@@ -134,8 +133,11 @@ const make = Effect.gen(function* () {
         }).pipe(Effect.as([])),
       ),
     );
+    // Without a site no link can be checked against it, so every thread waits for a start that has one.
+    const deferredNoSite = siteOrigin === null ? pending.length : 0;
     const importedAt = DateTime.formatIso(yield* DateTime.now);
     for (const thread of pending) {
+      if (siteOrigin === null) break;
       const converted = legacyTicketLinksToIssueLinks({
         links: thread.ticketLinks,
         projectId: thread.projectId,
@@ -161,10 +163,9 @@ const make = Effect.gen(function* () {
         continue;
       }
       threads += 1;
-      links += converted.links.length;
+      links += linksToAppend(thread.issues, converted.links).length;
       dismissed += converted.dismissedKeys.length;
       skippedOtherSite += converted.skippedOtherSite;
-      skippedNoSite += converted.skippedNoSite;
     }
 
     const report: LegacyTicketImportReport = {
@@ -172,7 +173,7 @@ const make = Effect.gen(function* () {
       links,
       dismissed,
       skippedOtherSite,
-      skippedNoSite,
+      deferredNoSite,
       credential,
     };
     yield* Effect.logInfo("LegacyTicketImport report", report);

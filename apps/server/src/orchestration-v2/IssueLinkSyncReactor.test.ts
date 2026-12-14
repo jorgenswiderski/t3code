@@ -123,6 +123,7 @@ interface HarnessOptions {
   readonly prioritiesFail?: boolean;
   /** Keys Jira resolves for a branch; any other key is not found. */
   readonly known?: ReadonlyArray<string>;
+  readonly importDies?: boolean;
 }
 
 const makeHarness = Effect.fn("makeIssueLinkSyncHarness")(function* (options: HarnessOptions = {}) {
@@ -257,14 +258,17 @@ const makeHarness = Effect.fn("makeIssueLinkSyncHarness")(function* (options: Ha
         Layer.succeed(
           LegacyTicketImport.LegacyTicketImport,
           LegacyTicketImport.LegacyTicketImport.of({
-            run: Effect.succeed({
-              threads: 0,
-              links: 0,
-              dismissed: 0,
-              skippedOtherSite: 0,
-              skippedNoSite: 0,
-              credential: "none",
-            }),
+            run:
+              options.importDies === true
+                ? Effect.die(new Error("legacy import defect"))
+                : Effect.succeed({
+                    threads: 0,
+                    links: 0,
+                    dismissed: 0,
+                    skippedOtherSite: 0,
+                    deferredNoSite: 0,
+                    credential: "none",
+                  }),
           }),
         ),
       ),
@@ -444,6 +448,17 @@ const run = <A, E>(
   });
 
 describe("IssueLinkSyncReactor sweeps", () => {
+  it.effect("still sweeps when the legacy import dies", () =>
+    run({ importDies: true, issues: [remote("AAA-1")] }, (fixture) =>
+      Effect.gen(function* () {
+        const a = yield* seedThread({ id: "a", links: [link("AAA-1")] });
+        yield* startReactor(fixture);
+        assert.deepStrictEqual(yield* Ref.get(fixture.calls), [["AAA-1"]]);
+        assert.deepStrictEqual(syncOf(yield* issuesOf(a), "AAA-1"), { ...S, syncedAt: NOW });
+      }),
+    ),
+  );
+
   it.effect("does nothing while Jira is not connected", () =>
     run({ connected: false, issues: [remote("AAA-1")] }, (fixture) =>
       Effect.gen(function* () {

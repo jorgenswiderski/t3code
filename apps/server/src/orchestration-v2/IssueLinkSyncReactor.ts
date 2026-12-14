@@ -38,7 +38,11 @@ import * as LegacyTicketImport from "./LegacyTicketImport.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadIssueService from "./ThreadIssueService.ts";
-import { type ThreadIssueLinkSyncResult, syncThreadIssueLinks } from "./threadIssueSyncReducer.ts";
+import {
+  hostnameOf,
+  type ThreadIssueLinkSyncResult,
+  syncThreadIssueLinks,
+} from "./threadIssueSyncReducer.ts";
 
 const SWEEP_INTERVAL = "2 minutes";
 const JIRA = IssueTrackerKind.make("jira");
@@ -98,9 +102,6 @@ const isUnsynced = (link: ThreadIssueLink) =>
   link.sync === undefined && link.syncError === undefined;
 const isUnsettled = (thread: ProjectionStore.ProjectionThreadJiraIssueLinks) =>
   thread.settledOverride !== "settled" && thread.settledAt === null;
-
-/** A URL that fails to parse has no hostname, so it matches no site. */
-const hostnameOf = (url: string): string | null => URL.parse(url)?.hostname.toLowerCase() ?? null;
 
 /** The result to dispatch for one link, or null when the reducer would change nothing. */
 function changedResult(
@@ -407,6 +408,8 @@ export const make = Effect.gen(function* () {
       // The import may write the Jira credential, so it lands before the first sweep's connected check.
       yield* forkParked(
         legacyImport.run.pipe(
+          // A defect in the import must not stop every later sweep.
+          Effect.catchCause(logSkipped("legacy ticket import failed", {})),
           Effect.andThen(
             Effect.andThen(enqueuePeriodic, worker.drain).pipe(
               Effect.repeat(Schedule.spaced(SWEEP_INTERVAL)),

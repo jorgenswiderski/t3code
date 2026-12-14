@@ -82,40 +82,35 @@ export type ImportLegacyCommand = Extract<
 
 const JIRA = IssueTrackerKind.make("jira");
 
-const hostnameOf = (url: string): string | null => URL.parse(url)?.hostname.toLowerCase() ?? null;
+/** The import and the sync share this, so an imported link is one the sync reads. A URL that fails to parse matches no site. */
+export const hostnameOf = (url: string): string | null =>
+  URL.parse(url)?.hostname.toLowerCase() ?? null;
 
 /**
  * Upstream names a Jira issue by key alone, so a link on another site is never imported: it would
- * read as the connected site's issue. With no site, a link without a URL can't be placed.
+ * read as the connected site's issue.
  */
 export function legacyTicketLinksToIssueLinks(input: {
   readonly links: ReadonlyArray<ThreadTicketLink>;
   readonly projectId: ProjectId;
-  readonly siteOrigin: string | null;
+  readonly siteOrigin: string;
 }): {
   readonly links: ReadonlyArray<ThreadIssueLink>;
   readonly dismissedKeys: ReadonlyArray<string>;
   readonly skippedOtherSite: number;
-  readonly skippedNoSite: number;
 } {
-  const siteHost = input.siteOrigin === null ? null : hostnameOf(input.siteOrigin);
+  const siteHost = hostnameOf(input.siteOrigin);
   const links: ThreadIssueLink[] = [];
   const dismissedKeys: string[] = [];
   let skippedOtherSite = 0;
-  let skippedNoSite = 0;
   for (const link of input.links) {
     const key = link.key;
     if (link.source === "branch-dismissed") {
       if (!dismissedKeys.includes(key)) dismissedKeys.push(key);
       continue;
     }
-    const url =
-      link.url ?? (input.siteOrigin === null ? null : jiraBrowseUrl(input.siteOrigin, key));
-    if (url === null) {
-      skippedNoSite += 1;
-      continue;
-    }
-    if (siteHost !== null && hostnameOf(url) !== siteHost) {
+    const url = link.url ?? jiraBrowseUrl(input.siteOrigin, key);
+    if (siteHost === null || hostnameOf(url) !== siteHost) {
       skippedOtherSite += 1;
       continue;
     }
@@ -145,7 +140,20 @@ export function legacyTicketLinksToIssueLinks(input: {
       ...(link.syncError === null ? {} : { syncError: link.syncError }),
     });
   }
-  return { links, dismissedKeys, skippedOtherSite, skippedNoSite };
+  return { links, dismissedKeys, skippedOtherSite };
+}
+
+/** The incoming links an import appends: those not already linked, first of each key. */
+export function linksToAppend(
+  existing: ReadonlyArray<ThreadIssueLink>,
+  incoming: ReadonlyArray<ThreadIssueLink>,
+): ReadonlyArray<ThreadIssueLink> {
+  const appended: ThreadIssueLink[] = [];
+  for (const link of incoming) {
+    const present = (other: ThreadIssueLink) => threadIssueKeysEqual(other, link);
+    if (!existing.some(present) && !appended.some(present)) appended.push(link);
+  }
+  return appended;
 }
 
 /** Runs once per thread: an imported thread comes back by reference. Legacy `ticketLinks` stay. */
@@ -154,10 +162,7 @@ export function importLegacyTicketLinks(
   command: ImportLegacyCommand,
 ): OrchestrationV2AppThread {
   if (thread.ticketLinksImportedAt !== undefined) return thread;
-  const issues = [...(thread.issues ?? [])];
-  for (const link of command.links) {
-    if (!issues.some((existing) => threadIssueKeysEqual(existing, link))) issues.push(link);
-  }
+  const issues = [...(thread.issues ?? []), ...linksToAppend(thread.issues ?? [], command.links)];
   const dismissed = [...(thread.dismissedBranchIssueKeys ?? [])];
   for (const key of command.dismissedKeys) {
     const upper = key.trim().toUpperCase();

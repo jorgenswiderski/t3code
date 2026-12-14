@@ -262,6 +262,7 @@ export interface ProjectionThreadPendingTicketImport extends Pick<
   "id" | "projectId"
 > {
   readonly ticketLinks: NonNullable<OrchestrationV2AppThread["ticketLinks"]>;
+  readonly issues: NonNullable<OrchestrationV2AppThread["issues"]>;
 }
 
 export type ProjectionSettlementCandidate = Pick<
@@ -11515,6 +11516,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 id: thread.id,
                 projectId: thread.projectId,
                 ticketLinks: thread.ticketLinks ?? [],
+                issues: thread.issues ?? [],
               })),
             ),
           );

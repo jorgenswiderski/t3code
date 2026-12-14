@@ -75,7 +75,7 @@ const layerOrchestrator = Layer.mergeAll(
   IssueTrackerBindings.layer.pipe(Layer.provide(layerDatabase)),
 ).pipe(Layer.provide(NodeCrypto.layer));
 
-const makeLayer = (stored: Map<string, Uint8Array>) => {
+const makeLayer = (stored: Map<string, Uint8Array>, savedJira: boolean) => {
   const secretStore = Layer.succeed(
     ServerSecretStore.ServerSecretStore,
     ServerSecretStore.ServerSecretStore.of({
@@ -110,9 +110,9 @@ const makeLayer = (stored: Map<string, Uint8Array>) => {
     invalidate: () => Effect.void,
     label: (provider) => Effect.succeed(provider),
   });
-  const settings = ServerSettings.layerTest({
-    jira: { siteUrl: SITE, email: "me@example.com", apiToken: FAKE_TOKEN },
-  });
+  const settings = ServerSettings.layerTest(
+    savedJira ? { jira: { siteUrl: SITE, email: "me@example.com", apiToken: FAKE_TOKEN } } : {},
+  );
   return LegacyTicketImport.layer.pipe(
     Layer.provideMerge(
       Layer.mergeAll(layerOrchestrator, NodeCrypto.layer, secretStore, connection, resolver),
@@ -229,6 +229,7 @@ const run = <A, E>(
     stored: Map<string, Uint8Array>,
   ) => Effect.Effect<A, E, Layer.Success<ReturnType<typeof makeLayer>>>,
   initial: ReadonlyArray<readonly [string, Uint8Array]> = [],
+  options: { readonly savedJira?: boolean } = {},
 ) =>
   Effect.gen(function* () {
     yield* TestClock.setTime(Date.parse(SEEDED_AT));
@@ -236,7 +237,7 @@ const run = <A, E>(
     return yield* Effect.gen(function* () {
       yield* seedProject;
       return yield* body(stored);
-    }).pipe(Effect.provide(makeLayer(stored)));
+    }).pipe(Effect.provide(makeLayer(stored, options.savedJira ?? true)));
   });
 
 const url = (key: string, site = SITE) => `${site}/browse/${key}`;
@@ -273,7 +274,7 @@ describe("LegacyTicketImport", () => {
           links: 3,
           dismissed: 0,
           skippedOtherSite: 0,
-          skippedNoSite: 0,
+          deferredNoSite: 0,
           credential: "written",
         });
         const after = yield* threadOf(threadId);
@@ -358,7 +359,7 @@ describe("LegacyTicketImport", () => {
           links: 0,
           dismissed: 0,
           skippedOtherSite: 0,
-          skippedNoSite: 0,
+          deferredNoSite: 0,
           credential: "present",
         });
         assert.deepStrictEqual(yield* threadOf(threadId), unlinked);
@@ -450,6 +451,100 @@ describe("LegacyTicketImport", () => {
         yield* runImport;
 
         assert.strictEqual((yield* threadOf(threadId)).issues?.[0]?.url, url("CS-12"));
+      }),
+    ),
+  );
+
+  it.effect("with no known site nothing is stamped, and a later run with a site imports", () =>
+    run(
+      (stored) =>
+        Effect.gen(function* () {
+          const threadId = yield* seedThread({
+            id: "a",
+            tickets: [
+              { key: "PROJ-1", url: url("PROJ-1") },
+              { key: "OTH-1", url: url("OTH-1", "https://other.atlassian.net") },
+              { key: "CS-12" },
+            ],
+          });
+
+          const deferred = yield* runImport;
+
+          assert.deepStrictEqual(deferred, {
+            threads: 0,
+            links: 0,
+            dismissed: 0,
+            skippedOtherSite: 0,
+            deferredNoSite: 1,
+            credential: "none",
+          });
+          const untouched = yield* threadOf(threadId);
+          assert.isUndefined(untouched.ticketLinksImportedAt);
+          assert.deepStrictEqual(untouched.issues ?? [], []);
+
+          stored.set(
+            SECRET_NAME,
+            encodeIssueTrackerCredential({
+              token: "upstream-token",
+              fields: { site: "acme.atlassian.net", email: "me@example.com" },
+            }),
+          );
+          const imported = yield* runImport;
+
+          assert.deepStrictEqual(imported, {
+            threads: 1,
+            links: 2,
+            dismissed: 0,
+            skippedOtherSite: 1,
+            deferredNoSite: 0,
+            credential: "present",
+          });
+          assert.deepStrictEqual(
+            (yield* threadOf(threadId)).issues?.map((issue) => issue.url),
+            [url("PROJ-1"), url("CS-12")],
+          );
+        }),
+      [],
+      { savedJira: false },
+    ),
+  );
+
+  it.effect("counts only the links an import appends", () =>
+    run(() =>
+      Effect.gen(function* () {
+        const threadId = yield* seedThread({
+          id: "a",
+          tickets: [
+            { key: "PROJ-1", url: url("PROJ-1") },
+            { key: "PROJ-2", url: url("PROJ-2") },
+          ],
+        });
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        yield* orchestrator.dispatch({
+          type: "thread.issue.link",
+          commandId: nextCommandId("link"),
+          threadId,
+          tracker: JIRA,
+          host: "atlassian.net",
+          scope: "PROJ",
+          key: "PROJ-1",
+          projectId: PROJECT_ID,
+          url: url("PROJ-1"),
+          displayKey: "PROJ-1",
+          title: "Already linked",
+          source: "manual",
+        });
+
+        const report = yield* runImport;
+
+        assert.strictEqual(report.links, 1);
+        assert.deepStrictEqual(
+          (yield* threadOf(threadId)).issues?.map((issue) => [issue.key, issue.title]),
+          [
+            ["PROJ-1", "Already linked"],
+            ["PROJ-2", "PROJ-2"],
+          ],
+        );
       }),
     ),
   );
