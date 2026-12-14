@@ -24,6 +24,7 @@ import type {
 
 import { adfToMarkdown, hasUnwritableContent, markdownToAdf } from "./adf.ts";
 import * as JiraApi from "./JiraApi.ts";
+import { readIssueSnapshots, readPriorities } from "./jiraSnapshots.ts";
 
 const DESCRIPTOR: StandaloneIssueTrackerDescriptor = {
   tracker: JiraApi.KIND,
@@ -567,6 +568,9 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
             truncated: labels.truncated || people.truncated,
           })),
         ),
+
+      getIssueSnapshots: (input) => readIssueSnapshots(jira, input.keys),
+      listPriorities: () => readPriorities(jira),
     };
     return api;
   },

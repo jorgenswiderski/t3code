@@ -17,6 +17,7 @@ import {
   PullRequestReactionContent,
   PullRequestState,
 } from "./pullRequest.ts";
+import { ThreadIssueSyncFields } from "./threadTicket.ts";
 
 /**
  * Which tracker an issue lives in. Git hosts reuse their `SourceControlProviderKind` spelling
@@ -581,6 +582,7 @@ export const ThreadIssueLink = Schema.Struct({
   /** As the tracker named the issue when it was linked; opening it reads the live state. */
   displayKey: TrimmedNonEmptyString,
   title: TrimmedNonEmptyString,
+  ...ThreadIssueSyncFields,
 });
 export type ThreadIssueLink = typeof ThreadIssueLink.Type;
 

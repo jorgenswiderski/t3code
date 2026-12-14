@@ -57,6 +57,30 @@ export const TicketPriorityScaleEntry = Schema.Struct({
 });
 export type TicketPriorityScaleEntry = typeof TicketPriorityScaleEntry.Type;
 
+export const ThreadIssueSyncStatusCategory = Schema.Literals(["new", "indeterminate", "done"]);
+export type ThreadIssueSyncStatusCategory = typeof ThreadIssueSyncStatusCategory.Type;
+
+/** Jira's status and priority as the background sync last read them, kept on an issue link. */
+export const ThreadIssueSync = Schema.Struct({
+  statusName: Schema.String,
+  statusCategory: ThreadIssueSyncStatusCategory,
+  priority: Schema.NullOr(PriorityRef),
+  /** Jira LexoRank, compared by code unit. */
+  rank: Schema.NullOr(Schema.String),
+  syncedAt: IsoDateTime,
+});
+export type ThreadIssueSync = typeof ThreadIssueSync.Type;
+
+export const ThreadIssueSyncError = Schema.Literals(["not_found", "forbidden"]);
+export type ThreadIssueSyncError = typeof ThreadIssueSyncError.Type;
+
+/** Spread into upstream's `ThreadIssueLink`; optional so peers without the sync still decode links. */
+export const ThreadIssueSyncFields = {
+  sync: Schema.optional(ThreadIssueSync),
+  syncError: Schema.optional(ThreadIssueSyncError),
+} as const;
+
+/** Legacy: read only by the import until cleanup. */
 export const ThreadTicketSnapshot = Schema.Struct({
   title: Schema.String,
   statusName: Schema.String,
@@ -72,6 +96,7 @@ export type ThreadTicketSnapshot = typeof ThreadTicketSnapshot.Type;
 export const ThreadTicketSyncError = Schema.Literals(["not_found", "forbidden"]);
 export type ThreadTicketSyncError = typeof ThreadTicketSyncError.Type;
 
+/** Legacy: read only by the import until cleanup. */
 export const ThreadTicketLink = Schema.Struct({
   tracker: Schema.Literal("jira"),
   key: ThreadTicketKey,
@@ -92,7 +117,7 @@ export type ThreadPriority = typeof ThreadPriority.Type;
 
 export const EMPTY_THREAD_PRIORITY: ThreadPriority = { user: null, agent: null };
 
-/** Links read back from storage or a peer. Lenient so a value this build cannot read never fails a whole thread. */
+/** Legacy: read only by the import until cleanup. Lenient so a value this build cannot read never fails a whole thread. */
 export const StoredThreadTicketLinks = Schema.Array(ThreadTicketLink).pipe(
   Schema.catchDecoding(() => Effect.succeedSome([])),
 );
@@ -164,6 +189,18 @@ export function threadTicketSnapshotsEqual(
 ): boolean {
   return (
     a.title === b.title &&
+    a.statusName === b.statusName &&
+    a.statusCategory === b.statusCategory &&
+    a.rank === b.rank &&
+    (a.priority === null || b.priority === null
+      ? a.priority === b.priority
+      : a.priority.id === b.priority.id && a.priority.name === b.priority.name)
+  );
+}
+
+/** Ignores `syncedAt`, so re-reading unchanged Jira data is not a change. */
+export function threadIssueSyncsEqual(a: ThreadIssueSync, b: ThreadIssueSync): boolean {
+  return (
     a.statusName === b.statusName &&
     a.statusCategory === b.statusCategory &&
     a.rank === b.rank &&

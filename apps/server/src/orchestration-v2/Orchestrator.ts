@@ -754,6 +754,8 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.ticket.link":
     case "thread.ticket.unlink":
     case "thread.ticket-link.sync":
+    case "thread.issue-link.sync":
+    case "thread.issue.import-legacy":
     case "thread.priority.set":
     case "thread.group.set":
     case "thread.tool-overrides.set":

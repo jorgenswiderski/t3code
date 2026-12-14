@@ -445,4 +445,143 @@ describe("JiraIssueTracker", () => {
         });
       }),
   );
+
+  it.effect("reads snapshots for many keys in one request", () =>
+    Effect.gen(function* () {
+      const keys = Array.from({ length: 150 }, (_, index) => `ENG-${index + 1}`);
+      const { tracker, requests } = fakeJira({
+        "GET /rest/api/3/myself": () => JULIUS,
+        "GET /rest/api/3/field": () => [
+          { id: "summary", name: "Summary" },
+          {
+            id: "customfield_10300",
+            name: "Team rank",
+            schema: { custom: "com.pyxis.greenhopper.jira:gh-lexo-rank" },
+          },
+          {
+            id: "customfield_10019",
+            name: "Rank",
+            schema: { custom: "com.pyxis.greenhopper.jira:gh-lexo-rank" },
+          },
+        ],
+        "POST /rest/api/3/issue/bulkfetch": ({ body }) => {
+          const asked = (body as { issueIdsOrKeys: ReadonlyArray<string> }).issueIdsOrKeys;
+          return {
+            issues: asked
+              .filter((key) => key !== "ENG-2")
+              .map((key) => ({
+                key,
+                fields: {
+                  summary: `Issue ${key}`,
+                  status: key === "ENG-1" ? DONE : IN_PROGRESS,
+                  priority: key === "ENG-1" ? { id: "2", name: "High" } : null,
+                  customfield_10019: key === "ENG-1" ? "0|i0001:" : null,
+                },
+              })),
+            issueErrors: asked.includes("ENG-2")
+              ? [
+                  {
+                    issueIdOrKey: "ENG-2",
+                    status: 404,
+                    errorMessages: [
+                      "Issue does not exist or you do not have permission to see it.",
+                    ],
+                  },
+                ]
+              : [],
+          };
+        },
+      });
+      const api = yield* tracker;
+      const result = yield* api.getIssueSnapshots!({ cwd: "/w/web", host: "atlassian.net", keys });
+
+      const bulk = requests.filter((request) => request.path === "/rest/api/3/issue/bulkfetch");
+      expect(bulk).toHaveLength(2);
+      expect(
+        bulk.map(
+          (request) => (request.body as { issueIdsOrKeys: unknown[] }).issueIdsOrKeys.length,
+        ),
+      ).toEqual([100, 50]);
+      for (const request of bulk) {
+        expect((request.body as { fields: ReadonlyArray<string> }).fields).toEqual(
+          expect.arrayContaining(["summary", "status", "priority", "customfield_10019"]),
+        );
+      }
+      expect(result.found).toHaveLength(149);
+      expect(result.found[0]).toEqual({
+        key: "ENG-1",
+        url: "https://acme.atlassian.net/browse/ENG-1",
+        title: "Issue ENG-1",
+        statusName: "Done",
+        statusCategory: "done",
+        priority: { id: "2", name: "High" },
+        rank: "0|i0001:",
+      });
+      expect(result.found[1]).toMatchObject({
+        key: "ENG-3",
+        statusCategory: "indeterminate",
+        priority: null,
+        rank: null,
+      });
+      expect(result.missing).toEqual([{ key: "ENG-2", reason: "not_found" }]);
+
+      // The rank field is read once per site.
+      yield* api.getIssueSnapshots!({ cwd: "/w/web", host: "atlassian.net", keys: ["ENG-1"] });
+      expect(requests.filter((request) => request.path === "/rest/api/3/field")).toHaveLength(1);
+    }),
+  );
+
+  it.effect("lists priorities in Jira's order", () =>
+    Effect.gen(function* () {
+      const { tracker } = fakeJira({
+        "GET /rest/api/3/priority": () => [
+          {
+            id: "1",
+            name: "Highest",
+            iconUrl: "https://acme.atlassian.net/images/highest_new.svg",
+          },
+          { id: "10000", name: "Blocker" },
+          { id: "5", name: "Lowest", iconUrl: "https://acme.atlassian.net/images/lowest_new.svg" },
+        ],
+      });
+      const api = yield* tracker;
+      const priorities = yield* api.listPriorities!({ cwd: "/w/web", host: "atlassian.net" });
+      expect(priorities).toEqual([
+        {
+          id: "1",
+          name: "Highest",
+          iconUrl: "https://acme.atlassian.net/images/highest_new.svg",
+        },
+        { id: "10000", name: "Blocker", iconUrl: null },
+        { id: "5", name: "Lowest", iconUrl: "https://acme.atlassian.net/images/lowest_new.svg" },
+      ]);
+    }),
+  );
+
+  it.effect("falls back to the cloud gateway when the site refuses a scoped token", () =>
+    Effect.gen(function* () {
+      const cloudId = "0b6f4d3e-1c2a-4b5d-8e9f-0a1b2c3d4e5f";
+      const { tracker, requests } = fakeJira({
+        "GET /rest/api/3/myself": () =>
+          Response.json({ errorMessages: ["Client must be authenticated"] }, { status: 401 }),
+        "GET /_edge/tenant_info": () => ({ cloudId }),
+        [`GET /ex/jira/${cloudId}/rest/api/3/myself`]: () => JULIUS,
+      });
+      const api = yield* tracker;
+
+      expect(yield* api.getViewer({ cwd: "/w/web", host: "atlassian.net" })).toBe("Julius");
+      const tenant = requests.find((request) => request.path === "/_edge/tenant_info");
+      expect(tenant).toMatchObject({ url: "https://acme.atlassian.net", authorization: undefined });
+      expect(requests.at(-1)).toMatchObject({
+        url: "https://api.atlassian.com",
+        authorization: `Basic ${btoa("julius@acme.test:tok_stored")}`,
+      });
+
+      const before = requests.length;
+      expect(yield* api.getViewer({ cwd: "/w/web", host: "atlassian.net" })).toBe("Julius");
+      expect(requests.slice(before).map((request) => `${request.url}${request.path}`)).toEqual([
+        `https://api.atlassian.com/ex/jira/${cloudId}/rest/api/3/myself`,
+      ]);
+    }),
+  );
 });

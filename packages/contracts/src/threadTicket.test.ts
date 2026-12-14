@@ -7,19 +7,15 @@ import {
   DEFAULT_TICKET_PRIORITY_SCALE,
   EMPTY_THREAD_PRIORITY,
   findPriorityInScale,
-  isReadableThreadTicketLink,
   jiraBrowseUrl,
-  parseTicketReference,
   StoredThreadPriority,
   StoredThreadTicketLinks,
-  threadTicketSnapshotsEqual,
-  visibleThreadTicketLinks,
+  threadIssueSyncsEqual,
+  type ThreadIssueSync,
   type ThreadTicketLink,
-  type ThreadTicketSnapshot,
 } from "./threadTicket.ts";
 
-const snapshot: ThreadTicketSnapshot = {
-  title: "Fix login",
+const sync: ThreadIssueSync = {
   statusName: "In Progress",
   statusCategory: "indeterminate",
   priority: { id: "2", name: "High" },
@@ -44,33 +40,6 @@ const decodeUnknownLinks = Schema.decodeUnknownEffect(StoredThreadTicketLinks);
 const decodeLinks = Schema.decodeEffect(StoredThreadTicketLinks);
 const decodeUnknownPriority = Schema.decodeUnknownEffect(StoredThreadPriority);
 
-it("parseTicketReference reads keys and Jira URLs", () => {
-  const browse = "https://acme.atlassian.net/browse/PROJ-12";
-  expect(parseTicketReference("  proj-12 ")).toEqual({ key: "PROJ-12", url: null });
-  expect(parseTicketReference("https://acme.atlassian.net/browse/proj-12")).toEqual({
-    key: "PROJ-12",
-    url: browse,
-  });
-  expect(parseTicketReference(`${browse}?focusedCommentId=1`)).toEqual({
-    key: "PROJ-12",
-    url: browse,
-  });
-  expect(
-    parseTicketReference(
-      "https://acme.atlassian.net/jira/software/projects/PROJ/boards/1?selectedIssue=PROJ-7",
-    ),
-  ).toEqual({ key: "PROJ-7", url: "https://acme.atlassian.net/browse/PROJ-7" });
-  for (const input of [
-    "ftp://acme/browse/PROJ-1",
-    "PROJ-",
-    "12-34",
-    "",
-    "https://acme.atlassian.net/",
-  ]) {
-    expect(parseTicketReference(input)).toBeNull();
-  }
-});
-
 it("branchTicketKeys finds distinct upper-cased keys", () => {
   expect(branchTicketKeys("feat/proj-12-and-ABC_2-7")).toEqual(["PROJ-12", "ABC_2-7"]);
   expect(branchTicketKeys("PROJ-12/PROJ-12-again")).toEqual(["PROJ-12"]);
@@ -86,19 +55,19 @@ it("jiraBrowseUrl drops trailing slashes", () => {
   );
 });
 
-it("threadTicketSnapshotsEqual ignores syncedAt only", () => {
-  expect(
-    threadTicketSnapshotsEqual(snapshot, { ...snapshot, syncedAt: "2026-11-13T11:00:00.000Z" }),
-  ).toBe(true);
-  expect(
-    threadTicketSnapshotsEqual(snapshot, { ...snapshot, priority: { id: "2", name: "Highest" } }),
-  ).toBe(false);
-  expect(threadTicketSnapshotsEqual(snapshot, { ...snapshot, rank: "0|b" })).toBe(false);
-  expect(threadTicketSnapshotsEqual(snapshot, { ...snapshot, priority: null })).toBe(false);
-  expect(threadTicketSnapshotsEqual({ ...snapshot, priority: null }, snapshot)).toBe(false);
-  expect(
-    threadTicketSnapshotsEqual({ ...snapshot, priority: null }, { ...snapshot, priority: null }),
-  ).toBe(true);
+it("threadIssueSyncsEqual ignores syncedAt only", () => {
+  expect(threadIssueSyncsEqual(sync, { ...sync, syncedAt: "2026-11-13T11:00:00.000Z" })).toBe(true);
+  expect(threadIssueSyncsEqual(sync, { ...sync, priority: { id: "2", name: "Highest" } })).toBe(
+    false,
+  );
+  expect(threadIssueSyncsEqual(sync, { ...sync, rank: "0|b" })).toBe(false);
+  expect(threadIssueSyncsEqual(sync, { ...sync, statusName: "Done" })).toBe(false);
+  expect(threadIssueSyncsEqual(sync, { ...sync, statusCategory: "done" })).toBe(false);
+  expect(threadIssueSyncsEqual(sync, { ...sync, priority: null })).toBe(false);
+  expect(threadIssueSyncsEqual({ ...sync, priority: null }, sync)).toBe(false);
+  expect(threadIssueSyncsEqual({ ...sync, priority: null }, { ...sync, priority: null })).toBe(
+    true,
+  );
 });
 
 it("findPriorityInScale matches id, then name", () => {
@@ -123,23 +92,6 @@ it("findPriorityInScale matches id, then name", () => {
   });
   expect(findPriorityInScale(DEFAULT_TICKET_PRIORITY_SCALE, "Urgent")).toBeNull();
   expect(findPriorityInScale(DEFAULT_TICKET_PRIORITY_SCALE, {})).toBeNull();
-});
-
-it("visibleThreadTicketLinks and isReadableThreadTicketLink hide dismissed and unsynced links", () => {
-  const manual = link({ key: "PROJ-1", snapshot });
-  const agent = link({ key: "PROJ-2", source: "agent" });
-  const branch = link({ key: "PROJ-3", source: "branch", snapshot, syncError: "forbidden" });
-  const dismissed = link({ key: "PROJ-4", source: "branch-dismissed", snapshot });
-
-  expect(visibleThreadTicketLinks([manual, agent, branch, dismissed])).toEqual([
-    manual,
-    agent,
-    branch,
-  ]);
-  expect(isReadableThreadTicketLink(manual)).toBe(true);
-  expect(isReadableThreadTicketLink(agent)).toBe(false);
-  expect(isReadableThreadTicketLink(branch)).toBe(false);
-  expect(isReadableThreadTicketLink(dismissed)).toBe(false);
 });
 
 it.effect("stored forms read an unreadable value as empty", () =>

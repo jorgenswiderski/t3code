@@ -35,6 +35,8 @@ import {
   OrchestrationV2TurnItemJson,
   withMessageSenderNote,
 } from "./orchestrationV2.ts";
+import { ThreadIssueKey, ThreadIssueLink, ThreadIssueLinkSource } from "./issue.ts";
+import { IsoDateTime, ProjectId } from "./baseSchemas.ts";
 import { EMPTY_THREAD_PRIORITY } from "./threadTicket.ts";
 
 const now = DateTime.makeUnsafe("2026-04-20T00:00:00.000Z");
@@ -839,6 +841,102 @@ describe("thread tickets and priority", () => {
       expect(event.type).toBe(type);
     },
   );
+});
+
+describe("issue link sync snapshots", () => {
+  const decodePreSyncLink = Schema.decodeUnknownSync(
+    Schema.Struct({
+      ...ThreadIssueKey.fields,
+      projectId: ProjectId,
+      url: TrimmedNonEmptyString,
+      source: ThreadIssueLinkSource,
+      linkedAt: IsoDateTime,
+      displayKey: TrimmedNonEmptyString,
+      title: TrimmedNonEmptyString,
+    }),
+  );
+  const decodeLink = Schema.decodeUnknownSync(ThreadIssueLink);
+  const decodeAppThreadJson = Schema.decodeUnknownSync(OrchestrationV2AppThreadJson);
+  const encodeAppThreadJson = Schema.encodeSync(OrchestrationV2AppThreadJson);
+  const issueLink = {
+    tracker: "jira",
+    host: "atlassian.net",
+    scope: "PROJ",
+    key: "PROJ-1",
+    projectId: "project-1",
+    url: "https://acme.atlassian.net/browse/PROJ-1",
+    source: "agent",
+    linkedAt: "2026-04-20T00:00:00.000Z",
+    displayKey: "PROJ-1",
+    title: "Fix login",
+  };
+  const sync = {
+    statusName: "In Progress",
+    statusCategory: "indeterminate",
+    priority: { id: "2", name: "High" },
+    rank: "0|a",
+    syncedAt: "2026-04-20T00:00:00.000Z",
+  };
+
+  it("a synced issue link decodes under the pre-sync link schema", () => {
+    const synced = { ...issueLink, sync, syncError: "forbidden" };
+
+    expect(decodePreSyncLink(synced)).toEqual(issueLink);
+    expect(decodeLink(synced)).toEqual(synced);
+    expect(decodeLink(issueLink)).toEqual(issueLink);
+  });
+
+  it("AppThread re-encodes legacy ticketLinks unchanged", () => {
+    const stored = {
+      createdBy: "user",
+      creationSource: "web",
+      id: "thread-1",
+      projectId: "project-1",
+      title: "Thread",
+      providerInstanceId: "codex",
+      modelSelection: { instanceId: "codex", model: "gpt-5-codex" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: "feat/PROJ-1-login",
+      worktreePath: null,
+      ticketLinks: [
+        {
+          tracker: "jira",
+          key: "PROJ-1",
+          url: "https://acme.atlassian.net/browse/PROJ-1",
+          source: "branch",
+          linkedAt: "2026-04-20T00:00:00.000Z",
+          snapshot: { title: "Fix login", ...sync },
+          syncError: null,
+        },
+        {
+          tracker: "jira",
+          key: "PROJ-2",
+          url: null,
+          source: "branch-dismissed",
+          linkedAt: "2026-04-20T00:00:00.000Z",
+          snapshot: null,
+          syncError: "not_found",
+        },
+      ],
+      priority: { user: { id: "2", name: "High" }, agent: null },
+      issues: [{ ...issueLink, sync }],
+      dismissedBranchIssueKeys: ["PROJ-2"],
+      ticketLinksImportedAt: "2026-04-21T00:00:00.000Z",
+      lastVisitedAt: null,
+      settledAt: null,
+      settledOverride: null,
+      activeProviderThreadId: null,
+      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: "thread-1" },
+      forkedFrom: null,
+      createdAt: "2026-04-20T00:00:00.000Z",
+      updatedAt: "2026-04-20T00:00:00.000Z",
+      archivedAt: null,
+      deletedAt: null,
+    };
+
+    expect(encodeAppThreadJson(decodeAppThreadJson(stored))).toEqual(stored);
+  });
 });
 
 describe("repositoryRewindCheckpoint", () => {

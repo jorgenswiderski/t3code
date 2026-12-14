@@ -62,6 +62,8 @@ import {
   ThreadTicketKey,
   ThreadTicketSnapshot,
   ThreadTicketSyncError,
+  ThreadIssueSync,
+  ThreadIssueSyncError,
 } from "./threadTicket.ts";
 import {
   OrchestrationSearchThreadsInput,
@@ -619,11 +621,16 @@ export const OrchestrationV2AppThread = Schema.Struct({
   worktreePath: Schema.NullOr(TrimmedNonEmptyString),
   linkedPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
   pullRequests: Schema.optional(Schema.Array(ThreadPullRequestLink)),
+  /** Legacy: read only by the import until cleanup. */
   ticketLinks: Schema.optional(StoredThreadTicketLinks),
   priority: Schema.optional(StoredThreadPriority),
   branchPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
   /** Issues linked to this thread; optional so pre-linking servers still decode. */
   issues: Schema.optional(Schema.Array(ThreadIssueLink)),
+  /** Issue keys found in the branch name that the user unlinked; branch detection skips them. */
+  dismissedBranchIssueKeys: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  /** When `ticketLinks` was imported into `issues`, so the import runs once per thread. */
+  ticketLinksImportedAt: Schema.optional(IsoDateTime),
   activeProviderThreadId: Schema.NullOr(ProviderThreadId),
   historyOrigin: Schema.optional(OrchestrationV2ThreadHistoryOrigin),
   linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
@@ -4350,6 +4357,29 @@ export type OrchestrationV2Command = typeof OrchestrationV2Command.Type;
 
 // Excluded from dispatchCommand so only the server can send these.
 const OrchestrationV2InternalCommand = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("thread.issue-link.sync"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    ...ThreadIssueKey.fields,
+    observedAt: IsoDateTime,
+    result: Schema.Union([
+      Schema.Struct({
+        type: Schema.Literal("synced"),
+        title: TrimmedNonEmptyString,
+        sync: ThreadIssueSync,
+      }),
+      Schema.Struct({ type: Schema.Literal("unreachable"), syncError: ThreadIssueSyncError }),
+    ]),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("thread.issue.import-legacy"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    links: Schema.Array(ThreadIssueLink),
+    dismissedKeys: Schema.Array(TrimmedNonEmptyString),
+    importedAt: IsoDateTime,
+  }),
   Schema.Struct({
     type: Schema.Literal("thread.ticket-link.sync"),
     commandId: CommandId,
