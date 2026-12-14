@@ -17,7 +17,7 @@ If available, call link_issue for each issue you take on or file, even via CLI; 
 
 /** Appended only while Jira is connected, so users without it pay no prompt text. */
 const TICKET_LINKING_INSTRUCTIONS = `<ticket_linking>
-Link each Jira ticket the work is for with link_ticket as soon as the prompt, branch, PR or commit shows it; alreadyLinked is success. Skip tickets named only as background. With a ticket linked, set no provisional priority: Jira's applies. Otherwise, plain questions included, call set_thread_priority once with a provisional priority for the request's urgency and importance, and again only if that changes. Set userRequested only if the user asked for that exact priority; urgent wording is not that. Unlink only on request or for a clearly wrong link. If linking fails, say so.
+Link each Jira ticket the work is for with link_issue (its key, or its URL) as soon as the prompt, branch, PR or commit shows it; alreadyLinked is success. Skip tickets named only as background. With a ticket linked, set no provisional priority: Jira's applies. Otherwise, plain questions included, call set_thread_priority once with a provisional priority for the request's urgency and importance, and again only if that changes. Set userRequested only if the user asked for that exact priority; urgent wording is not that. Unlink with unlink_issue only on request or for a clearly wrong link. If linking fails, say so.
 </ticket_linking>`;
 
 /** Omit model and effort when the harness manages them dynamically. */
@@ -29,7 +29,7 @@ export function buildRuntimeInstructions(runtime: {
   readonly reasoningEffort?: string | undefined;
   /** False when the session's system prompt already carries the linking instructions. */
   readonly pullRequestLinking?: boolean;
-  /** True while Jira is connected: the ticket and priority tools exist. */
+  /** True while Jira is connected: Jira tickets are linked as issues and the priority tool exists. */
   readonly ticketLinking?: boolean;
   /** Adds the folder list of a multi-folder thread. */
   readonly runtimePolicy?: Pick<ProviderAdapterV2RuntimePolicy, "cwd" | "workspace"> | undefined;

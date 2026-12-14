@@ -8,7 +8,7 @@ import * as WorkspacePreviewRevisions from "./assets/WorkspacePreviewRevisions.t
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReactor.ts";
-import * as ThreadTicketService from "./orchestration-v2/ThreadTicketService.ts";
+import * as ThreadPriorityService from "./orchestration-v2/ThreadPriorityService.ts";
 import * as IssueLinkSyncReactor from "./orchestration-v2/IssueLinkSyncReactor.ts";
 import * as LegacyTicketImport from "./orchestration-v2/LegacyTicketImport.ts";
 import * as IssuePriorityScale from "./issue/IssuePriorityScale.ts";
@@ -696,6 +696,13 @@ const layerTaskFolders = TaskFolders.layer.pipe(
 );
 
 const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
+  // Sessions ask it whether to teach agents ticket linking; without it they read "no".
+  Layer.provide(
+    JiraConnection.layer.pipe(
+      Layer.provide(layerIssueService),
+      Layer.provide(RuntimeLayer.layerProjectService),
+    ),
+  ),
   Layer.provide(
     WorkflowForge.layer.pipe(
       Layer.provide(layerIssueService),
@@ -857,7 +864,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
 )
   .pipe(
     Layer.provideMerge(layerIssuePriorityScale),
-    Layer.provideMerge(ThreadTicketService.layer.pipe(Layer.provide(ProjectionStoreV2.layer))),
+    Layer.provideMerge(ThreadPriorityService.layer.pipe(Layer.provide(ProjectionStoreV2.layer))),
     Layer.provideMerge(layerOrchestrationApplication),
     // One hub, which the feeders above and the workflow store inside the runtime publish to.
     Layer.provideMerge(MilestoneHub.layer),

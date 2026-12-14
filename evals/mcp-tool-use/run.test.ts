@@ -336,7 +336,8 @@ it("rebuilds the template from this checkout and sends a child T3's task prompt"
   assert.notEqual(prompt?.text, childCase.prompt);
 });
 
-const TICKET_TOOLS = ["link_ticket", "unlink_ticket", "set_thread_priority"].map(
+const TICKET_TOOLS = ["set_thread_priority"].map((name) => `mcp__t3-code__${name}`);
+const RETIRED_TICKET_TOOLS = ["link_ticket", "unlink_ticket"].map(
   (name) => `mcp__t3-code__${name}`,
 );
 
@@ -347,17 +348,17 @@ it("lists ticket tools and names them in T3's text only while a case connects Ji
     keepUserInstructions: false,
     tickets: true,
   });
-  assert.notIncludeMembers(
-    off.t3.map((tool) => tool.name),
-    TICKET_TOOLS.slice(0, 1),
-  );
   assert.isEmpty(off.t3.filter((tool) => TICKET_TOOLS.includes(tool.name)));
   assert.includeMembers(
     on.t3.map((tool) => tool.name),
-    TICKET_TOOLS,
+    [...TICKET_TOOLS, "mcp__t3-code__link_issue", "mcp__t3-code__unlink_issue"],
   );
+  assert.isEmpty([...on.t3, ...off.t3].filter((tool) => RETIRED_TICKET_TOOLS.includes(tool.name)));
   assert.notInclude(off.system.map((block) => String(block.text)).join("\n"), "<ticket_linking>");
-  assert.include(on.system.map((block) => String(block.text)).join("\n"), "<ticket_linking>");
+  const onText = on.system.map((block) => String(block.text)).join("\n");
+  assert.include(onText, "<ticket_linking>");
+  assert.include(onText, "with link_issue");
+  assert.notMatch(onText, /\b(?:link|unlink)_ticket\b/);
 
   const codexTemplate = JSON.parse(
     NodeZlib.gunzipSync(
@@ -377,6 +378,9 @@ it("lists ticket tools and names them in T3's text only while a case connects Ji
   assert.includeMembers(
     codexOn.t3.map((tool) => tool.name),
     TICKET_TOOLS,
+  );
+  assert.isEmpty(
+    [...codexOn.t3, ...codexOff.t3].filter((tool) => RETIRED_TICKET_TOOLS.includes(tool.name)),
   );
   assert.notInclude(JSON.stringify(codexOff.codex?.input), "<ticket_linking>");
   assert.include(JSON.stringify(codexOn.codex?.input), "<ticket_linking>");

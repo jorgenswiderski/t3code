@@ -40,7 +40,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as HtmlRender from "../htmlRender/HtmlRender.ts";
-import * as JiraService from "../jira/JiraService.ts";
+import * as JiraConnection from "../issue/JiraConnection.ts";
 import * as MilestoneEvents from "../milestones/MilestoneEvents.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -333,10 +333,8 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     { error: "linked_environments_off", message: linksDisabled },
     { status: 403, headers: { "cache-control": "no-store" } },
   );
-  const jira = yield* Effect.serviceOption(JiraService.JiraService);
-  const ticketTrackerOn = Option.isSome(jira)
-    ? jira.value.isConfigured.pipe(Effect.orElseSucceed(() => false))
-    : Effect.succeed(false);
+  const jira = yield* Effect.serviceOption(JiraConnection.JiraConnection);
+  const ticketTrackerOn = Option.isSome(jira) ? jira.value.isConnected : Effect.succeed(false);
   const settingsFlags = serverSettings.getSettings.pipe(
     Effect.map((settings) => ({
       agentFeedback: settings.agentFeedback.mode,

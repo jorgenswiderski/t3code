@@ -47,8 +47,7 @@ import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as JiraService from "../jira/JiraService.ts";
-import { makeTestJiraService } from "../jira/testing/JiraServiceTest.ts";
+import * as JiraConnection from "../issue/JiraConnection.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
   CodexProviderCapabilitiesV2,
@@ -655,7 +654,7 @@ function layerTest(input: {
   readonly serverSettingsLayer?: ReturnType<typeof ServerSettings.layerTest>;
   readonly installationGateLayer?: Layer.Layer<ProviderInstallationGate.ProviderInstallationGate>;
   readonly portDiscoveryLayer?: Layer.Layer<PortScanner.PortDiscovery>;
-  readonly jiraLayer?: Layer.Layer<JiraService.JiraService>;
+  readonly jiraLayer?: Layer.Layer<JiraConnection.JiraConnection>;
 }) {
   const layerConfiguredEventSink =
     input.flakyReleaseWrites !== undefined
@@ -1057,9 +1056,9 @@ it.effect("ProviderSessionManagerV2 opens independent sessions concurrently", ()
 );
 
 // The flag is read live by the adapter, so these pin where it comes from, which typecheck cannot.
-it.effect("ProviderSessionManagerV2 tells adapters whether Jira is configured", () =>
+it.effect("ProviderSessionManagerV2 tells adapters whether Jira is connected", () =>
   Effect.gen(function* () {
-    const openedWith = (jira: Layer.Layer<JiraService.JiraService> | undefined) =>
+    const openedWith = (jira: Layer.Layer<JiraConnection.JiraConnection> | undefined) =>
       Effect.gen(function* () {
         const state = yield* Ref.make(emptyState);
         const seen = yield* Ref.make<ReadonlyArray<boolean | undefined>>([]);
@@ -1095,10 +1094,18 @@ it.effect("ProviderSessionManagerV2 tells adapters whether Jira is configured", 
         return yield* Ref.get(seen);
       });
 
-    const configured = yield* makeTestJiraService({ configured: true });
-    const unconfigured = yield* makeTestJiraService({ configured: false });
-    assert.deepEqual(yield* openedWith(configured.layer), [true]);
-    assert.deepEqual(yield* openedWith(unconfigured.layer), [false]);
+    const connection = (connected: boolean) =>
+      Layer.succeed(
+        JiraConnection.JiraConnection,
+        JiraConnection.JiraConnection.of({
+          site: Effect.succeedNone,
+          isConnected: Effect.succeed(connected),
+          browseUrlForKey: () => Effect.succeedNone,
+          legacyStatus: Effect.die("unused by the session manager"),
+        }),
+      );
+    assert.deepEqual(yield* openedWith(connection(true)), [true]);
+    assert.deepEqual(yield* openedWith(connection(false)), [false]);
     assert.deepEqual(yield* openedWith(undefined), [false]);
   }),
 );

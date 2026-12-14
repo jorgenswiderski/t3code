@@ -23,6 +23,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
@@ -51,8 +52,7 @@ import * as GitManager from "../git/GitManager.ts";
 import * as PullRequestReviewGuideService from "../pullRequest/PullRequestReviewGuideService.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerConfig from "../config.ts";
-import * as JiraService from "../jira/JiraService.ts";
-import * as JiraServiceTest from "../jira/testing/JiraServiceTest.ts";
+import * as JiraConnection from "../issue/JiraConnection.ts";
 import * as ServerHttp from "../http.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
@@ -1315,7 +1315,7 @@ it.effect("gives outside clients an upload URL on the origin their request reach
 );
 
 const listTicketToolNames = Effect.fn("McpHttpServerTest.listTicketToolNames")(function* (
-  jira: Layer.Layer<JiraService.JiraService> | undefined,
+  jira: Layer.Layer<JiraConnection.JiraConnection> | undefined,
 ) {
   const token = "ticketsToken";
   const scope: McpInvocationContext.McpThreadInvocationScope = {
@@ -1400,22 +1400,32 @@ const listTicketToolNames = Effect.fn("McpHttpServerTest.listTicketToolNames")(f
       );
 });
 
-it.effect("lists ticket tools only while Jira is configured", () =>
+it.effect("lists ticket tools only while Jira is connected", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const jira = yield* JiraServiceTest.makeTestJiraService();
-      const listed = yield* listTicketToolNames(jira.layer);
+      const connected = yield* Ref.make(false);
+      const listed = yield* listTicketToolNames(
+        Layer.succeed(
+          JiraConnection.JiraConnection,
+          JiraConnection.JiraConnection.of({
+            site: Effect.succeedNone,
+            isConnected: Ref.get(connected),
+            browseUrlForKey: () => Effect.succeedNone,
+            legacyStatus: Effect.die("unused by the tool list"),
+          }),
+        ),
+      );
 
       expect(yield* listed()).toEqual(["always"]);
-      yield* jira.controller.update({ configured: true });
+      yield* Ref.set(connected, true);
       expect(yield* listed()).toEqual(["tickets_probe", "always"]);
-      yield* jira.controller.update({ configured: false });
+      yield* Ref.set(connected, false);
       expect(yield* listed()).toEqual(["always"]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.effect("omits ticket tools when the server has no Jira service", () =>
+it.effect("omits ticket tools when the server has no Jira connection", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const listed = yield* listTicketToolNames(undefined);

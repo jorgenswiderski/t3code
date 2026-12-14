@@ -1,5 +1,6 @@
 import {
   EnvironmentId,
+  IssueOperationError,
   IssueTrackerKind,
   ProjectId,
   ProviderInstanceId,
@@ -21,8 +22,14 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import type { Tool } from "effect/ai";
 
+import * as ServerSecretStore from "../../../auth/ServerSecretStore.ts";
 import * as IssueService from "../../../issue/IssueService.ts";
+import {
+  encodeIssueTrackerCredential,
+  issueTrackerSecretName,
+} from "../../../issue/IssueTrackerHostLive.ts";
 import * as IssueTrackerRegistry from "../../../issue/IssueTrackerRegistry.ts";
+import * as JiraConnection from "../../../issue/JiraConnection.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadIssueService from "../../../orchestration-v2/ThreadIssueService.ts";
 import { v2PullRequestThread } from "../../../orchestration-v2/testkit/pullRequestFixtures.ts";
@@ -38,6 +45,7 @@ import { IssuesToolkit } from "./tools.ts";
 const PROJECT_ID = ProjectId.make("project-1");
 const THREAD_ID = ThreadId.make("thread-1");
 const GITHUB = IssueTrackerKind.make("github");
+const JIRA = IssueTrackerKind.make("jira");
 
 const invocation = (
   capabilities: ReadonlyArray<McpInvocationContext.McpCapability>,
@@ -148,34 +156,58 @@ const projectLayer = Layer.mock(ProjectService.ProjectService)({
 const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (
   issues: ReadonlyArray<ThreadIssueLink> = [],
   issueLayer?: Layer.Layer<IssueService.IssueService>,
+  jiraSite?: string,
 ) {
   const links = yield* Ref.make<ReadonlyArray<ThreadIssueService.LinkThreadIssueInput>>([]);
+  const issueService =
+    issueLayer ??
+    Layer.mock(IssueService.IssueService)({
+      detail: () => Effect.succeed(detail),
+      linkMetadata: () => Effect.succeed(detail),
+      projectScope: (projectId) =>
+        Effect.succeed({
+          projectId,
+          tracker: GITHUB,
+          host: "github.com",
+          scope: "t3tools/t3code",
+        }),
+      resolveUrl: (url) =>
+        Effect.succeed({
+          projectId: PROJECT_ID,
+          tracker: GITHUB,
+          host: "github.com",
+          scope: "t3tools/t3code",
+          key: url.split("/").at(-1)!,
+          writable: true,
+        }),
+    });
+  const jiraConnection = JiraConnection.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        issueService,
+        Layer.mock(ServerSecretStore.ServerSecretStore)({
+          get: (name) =>
+            Effect.succeed(
+              jiraSite !== undefined && name === issueTrackerSecretName(JIRA)
+                ? Option.some(
+                    encodeIssueTrackerCredential({
+                      token: "secret",
+                      fields: { site: jiraSite, email: "me@acme.test" },
+                    }),
+                  )
+                : Option.none(),
+            ),
+        }),
+      ),
+    ),
+  );
   const layerDependencies = Layer.mergeAll(
     projectLayer,
     Layer.mock(Orchestrator.OrchestratorV2)({
       getThreadShell: (id) => Effect.succeed(id === THREAD_ID ? makeThread(issues) : null),
     }),
-    issueLayer ??
-      Layer.mock(IssueService.IssueService)({
-        detail: () => Effect.succeed(detail),
-        linkMetadata: () => Effect.succeed(detail),
-        projectScope: (projectId) =>
-          Effect.succeed({
-            projectId,
-            tracker: GITHUB,
-            host: "github.com",
-            scope: "t3tools/t3code",
-          }),
-        resolveUrl: (url) =>
-          Effect.succeed({
-            projectId: PROJECT_ID,
-            tracker: GITHUB,
-            host: "github.com",
-            scope: "t3tools/t3code",
-            key: url.split("/").at(-1)!,
-            writable: true,
-          }),
-      }),
+    issueService,
+    jiraConnection,
     Layer.mock(ThreadIssueService.ThreadIssueService)({
       link: (input) =>
         Ref.update(links, (recorded) => [...recorded, input]).pipe(
@@ -459,4 +491,130 @@ describe("issue toolkit handlers", () => {
       expect(unlinked.wasLinked).toBe(true);
     }),
   );
+
+  describe("a bare Jira key with Jira connected", () => {
+    const LINEAR = IssueTrackerKind.make("linear");
+    const site = "https://acme.atlassian.net";
+
+    const makeProjectIssues = (binding: { tracker: IssueTrackerKind; scope: string }) => {
+      const resolvedUrls: Array<string> = [];
+      const selects: Array<{ key?: string | undefined; scope?: string | undefined } | undefined> =
+        [];
+      const layer = Layer.mock(IssueService.IssueService)({
+        linkMetadata: (ref) =>
+          Effect.succeed({
+            ...detail,
+            tracker: ref.tracker,
+            key: ref.key,
+            displayKey: ref.key,
+            url: `https://tracker.test/${ref.key}`,
+          }),
+        projectScope: (projectId, select) => {
+          selects.push(select);
+          const covers =
+            select?.scope === undefined || select.scope.toUpperCase() === binding.scope;
+          return covers
+            ? Effect.succeed({
+                projectId,
+                tracker: binding.tracker,
+                host: "tracker.test",
+                scope: binding.scope,
+              })
+            : Effect.fail(
+                new IssueOperationError({
+                  operation: "scope",
+                  reason: "not-found",
+                  detail: `This project does not track ${select.scope}.`,
+                }),
+              );
+        },
+        resolveUrl: (url) => {
+          resolvedUrls.push(url);
+          const key = url.split("/").at(-1)!;
+          return Effect.succeed({
+            projectId: PROJECT_ID,
+            tracker: JIRA,
+            host: "atlassian.net",
+            scope: key.slice(0, key.lastIndexOf("-")),
+            key,
+            writable: true,
+          });
+        },
+      });
+      return { layer, resolvedUrls, selects };
+    };
+
+    it.effect("links through the connected site in a project without a Jira binding", () =>
+      Effect.gen(function* () {
+        const { layer, resolvedUrls } = makeProjectIssues({
+          tracker: GITHUB,
+          scope: "t3tools/t3code",
+        });
+        const harness = yield* makeHarness([], layer, "acme");
+        const result = yield* harness.call("link_issue", { key: "acme-7" });
+        expect(resolvedUrls).toEqual([`${site}/browse/ACME-7`]);
+        expect(result).toEqual({
+          projectId: PROJECT_ID,
+          tracker: "jira",
+          host: "atlassian.net",
+          scope: "ACME",
+          key: "ACME-7",
+          url: `${site}/browse/ACME-7`,
+          alreadyLinked: false,
+        });
+        expect((yield* Ref.get(harness.links)).map((link) => link.url)).toEqual([
+          `${site}/browse/ACME-7`,
+        ]);
+      }),
+    );
+
+    it.effect("leaves a key to the project's own tracker when a binding covers its prefix", () =>
+      Effect.gen(function* () {
+        const { layer, resolvedUrls } = makeProjectIssues({ tracker: LINEAR, scope: "ENG" });
+        const harness = yield* makeHarness([], layer, "acme");
+        const result = yield* harness.call("link_issue", { key: "ENG-7" });
+        expect(resolvedUrls).toEqual([]);
+        expect(result).toMatchObject({ tracker: "linear", scope: "ENG", key: "ENG-7" });
+      }),
+    );
+
+    it.effect("leaves a bare issue number to the project's own tracker", () =>
+      Effect.gen(function* () {
+        const { layer, resolvedUrls } = makeProjectIssues({
+          tracker: GITHUB,
+          scope: "t3tools/t3code",
+        });
+        const harness = yield* makeHarness([], layer, "acme");
+        const result = yield* harness.call("link_issue", { key: "42" });
+        expect(resolvedUrls).toEqual([]);
+        expect(result).toMatchObject({ tracker: "github", key: "42" });
+      }),
+    );
+
+    it.effect("unlinks by key the same way", () =>
+      Effect.gen(function* () {
+        const { layer, resolvedUrls } = makeProjectIssues({
+          tracker: GITHUB,
+          scope: "t3tools/t3code",
+        });
+        const harness = yield* makeHarness([], layer, "acme");
+        const unlinked = yield* harness.call("unlink_issue", { key: "ACME-7" });
+        expect(unlinked).toMatchObject({ key: "ACME-7", wasLinked: false });
+        expect(resolvedUrls).toEqual([`${site}/browse/ACME-7`]);
+      }),
+    );
+
+    it.effect("is not resolved while Jira is not connected", () =>
+      Effect.gen(function* () {
+        const { layer, resolvedUrls } = makeProjectIssues({
+          tracker: GITHUB,
+          scope: "t3tools/t3code",
+        });
+        const harness = yield* makeHarness([], layer);
+        const error = yield* harness.call("link_issue", { key: "ACME-7" }).pipe(Effect.result);
+        expect(resolvedUrls).toEqual([]);
+        expect(error._tag).toBe("Success");
+      }),
+    );
+  });
 });

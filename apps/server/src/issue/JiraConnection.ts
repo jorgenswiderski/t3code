@@ -10,6 +10,7 @@ import * as IssueService from "./IssueService.ts";
 import { decodeIssueTrackerCredential, issueTrackerSecretName } from "./IssueTrackerHostLive.ts";
 
 const JIRA = IssueTrackerKind.make("jira");
+const JIRA_KEY = /^[A-Z][A-Z0-9_]*-\d+$/;
 
 export interface JiraSite {
   readonly origin: string;
@@ -22,7 +23,7 @@ export class JiraConnection extends Context.Service<
     /** The connected site, from the first Jira account; None when no Jira credential is stored. */
     readonly site: Effect.Effect<Option.Option<JiraSite>>;
     readonly isConnected: Effect.Effect<boolean>;
-    /** A browse URL for a bare key, or None when the project's own binding covers the key's prefix or Jira is not connected. */
+    /** A browse URL for a bare Jira key, or None when the text is not a Jira key, Jira is not connected, or a binding of the project covers the key's prefix. */
     readonly browseUrlForKey: (
       projectId: ProjectId,
       key: string,
@@ -66,9 +67,11 @@ const make = Effect.gen(function* () {
     projectId: ProjectId,
     key: string,
   ) {
+    const normalized = key.trim().toUpperCase();
+    // A bare issue number or another tracker's reference is never a Jira key.
+    if (!JIRA_KEY.test(normalized)) return Option.none<string>();
     const connected = yield* site;
     if (Option.isNone(connected)) return Option.none<string>();
-    const normalized = key.trim().toUpperCase();
     const prefix = normalized.slice(0, normalized.lastIndexOf("-"));
     const own = yield* issues.projectScope(projectId, { scope: prefix }).pipe(
       Effect.asSome,
@@ -83,7 +86,7 @@ const make = Effect.gen(function* () {
             }).pipe(Effect.as(Option.none())),
       ),
     );
-    if (Option.isSome(own) && own.value.tracker === JIRA) return Option.none<string>();
+    if (Option.isSome(own)) return Option.none<string>();
     return Option.some(`${connected.value.origin}/browse/${normalized}`);
   });
 

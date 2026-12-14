@@ -1146,46 +1146,6 @@
       }
     ]
   ],
-  "75d587aa2b9fd0e7": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Linked ", ["count"], " Jira ticket"],
-        "other": ["Linked ", ["count"], " Jira tickets"]
-      }
-    ]
-  ],
-  "386faa03e4d79074": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Tried to link ", ["count"], " Jira ticket"],
-        "other": ["Tried to link ", ["count"], " Jira tickets"]
-      }
-    ]
-  ],
-  "fea2c9107dfb6d7b": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Unlinked ", ["count"], " Jira ticket"],
-        "other": ["Unlinked ", ["count"], " Jira tickets"]
-      }
-    ]
-  ],
-  "61b774571aede031": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Tried to unlink ", ["count"], " Jira ticket"],
-        "other": ["Tried to unlink ", ["count"], " Jira tickets"]
-      }
-    ]
-  ],
   "f558d814aa574697": "Set thread priority",
   "f5ca8b1e81bf94af": "Tried to set thread priority",
   "d5a3e620a8c7c609": [

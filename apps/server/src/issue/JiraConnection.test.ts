@@ -69,6 +69,12 @@ const bound = (tracker: string): Scope => ({
   scope: "ABC",
 });
 
+const notBound = new IssueOperationError({
+  operation: "scope",
+  reason: "not-found",
+  detail: "This project does not track ABC.",
+});
+
 const withWarnings = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {
     const warnings: Array<string> = [];
@@ -106,15 +112,24 @@ describe("JiraConnection.browseUrlForKey", () => {
     ),
   );
 
-  it.effect("is the browse URL on the connected site when the project is bound elsewhere", () =>
-    run({ connected: true, projectScope: Effect.succeed(bound("linear")) }, (connection) =>
+  it.effect("is None when another tracker's binding in the project covers the key's prefix", () =>
+    run({ connected: true, projectScope: Effect.succeed(bound("linear")) }, (connection, scopes) =>
       Effect.gen(function* () {
-        assert.deepStrictEqual(
-          yield* connection.browseUrlForKey(PROJECT_ID, "abc-12"),
-          Option.some("https://acme.atlassian.net/browse/ABC-12"),
-        );
+        assert.isTrue(Option.isNone(yield* connection.browseUrlForKey(PROJECT_ID, "abc-12")));
+        assert.deepStrictEqual(scopes, ["ABC"]);
       }),
     ),
+  );
+
+  it.effect.each(["42", "ABC", "ABC-", "-12", "ABC-1x", "owner/repo#42"])(
+    "is None for %s, which is not a Jira key, without asking about the project",
+    (key) =>
+      run({ connected: true, projectScope: Effect.fail(notBound) }, (connection, scopes) =>
+        Effect.gen(function* () {
+          assert.isTrue(Option.isNone(yield* connection.browseUrlForKey(PROJECT_ID, key)));
+          assert.deepStrictEqual(scopes, []);
+        }),
+      ),
   );
 
   it.effect.each<[string, IssueOperationError | IssueUnavailableError]>([

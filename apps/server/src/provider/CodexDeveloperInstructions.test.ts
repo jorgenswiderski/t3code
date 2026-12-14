@@ -7,6 +7,19 @@ import {
 } from "./CodexDeveloperInstructions.ts";
 
 describe("buildCodexAdditionalContext", () => {
+  it("tells Codex to link Jira tickets with link_issue", () => {
+    const text = Object.values(
+      buildCodexAdditionalContext(
+        { model: "custom-model", modelName: "Custom Model", ticketLinking: true },
+        { browser: true, device: true },
+      ),
+    )
+      .map((entry) => entry.value)
+      .join("\n");
+    NodeAssert.match(text, /with link_issue/);
+    NodeAssert.doesNotMatch(text, /\b(?:link|unlink)_ticket\b/);
+  });
+
   describe.each([
     { model: "custom-model", modelName: "Custom 🦊 Model", reasoningEffort: "xhigh" },
     {
