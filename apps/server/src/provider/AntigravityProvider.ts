@@ -263,14 +263,21 @@ const RUNTIME_MODES_WITHOUT_AUTO = [
   "full-access",
 ] as const;
 
-/** Auto is offered only where the session advertises agy's own Auto; elsewhere it runs Supervised. */
+const RUNTIME_MODES_WITH_AUTO = [
+  "approval-required",
+  "auto-accept-edits",
+  "auto",
+  "full-access",
+] as const;
+
+/** A session that lacks agy's own Auto drops Auto from the picker. */
 function antigravityRuntimeModes(
   sessionSetupResult: AcpSessionRuntime.AcpSessionRuntimeStartResult["sessionSetupResult"],
 ): ReadonlyArray<RuntimeMode> {
   return parseSessionModeState(sessionSetupResult)?.availableModes.some(
     (mode) => mode.id === "auto",
   )
-    ? ["approval-required", "auto-accept-edits", "auto", "full-access"]
+    ? RUNTIME_MODES_WITH_AUTO
     : RUNTIME_MODES_WITHOUT_AUTO;
 }
 
@@ -292,7 +299,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       presentation: {
         displayName: "Antigravity",
         showInteractionModeToggle: false,
-        supportedRuntimeModes: options.rememberedRuntimeModes ?? RUNTIME_MODES_WITHOUT_AUTO,
+        // Only a session reports Auto and health checks open none, so assume agy's default until
+        // one shows the account lacks it; until then an unsupported Auto pick runs agy's Default mode.
+        supportedRuntimeModes: options.rememberedRuntimeModes ?? RUNTIME_MODES_WITH_AUTO,
       },
       enabled: settings.enabled,
       checkedAt,
