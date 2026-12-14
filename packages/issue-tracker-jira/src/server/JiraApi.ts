@@ -3,6 +3,8 @@
  * sent to the site saved beside them, or through Atlassian's gateway when the site refuses a
  * scoped token. Jira writes its refusals for people, so they pass through.
  */
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- a sync hash keeps a Digest service out of the JiraApi layer's requirements.
+import * as NodeCrypto from "node:crypto";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -318,7 +320,7 @@ export const make = Effect.gen(function* () {
       Effect.flatMap((credential) => toSite(operation, credential)),
     );
 
-  // Keyed by the whole credential, so a replaced token is checked again.
+  // Keyed by a hash of the whole credential, so a replaced token is checked again.
   const routes = yield* Ref.make(new Map<string, string>());
   const rankFields = yield* Ref.make(new Map<string, string | null>());
 
@@ -327,7 +329,9 @@ export const make = Effect.gen(function* () {
    * endpoint that never answers anonymously and Atlassian's gateway knows the site's cloud id.
    */
   const routeFor = Effect.fn("JiraApi.routeFor")(function* (site: JiraSite) {
-    const key = `${site.origin}\u0000${site.email}\u0000${site.token}`;
+    const key = NodeCrypto.createHash("sha256")
+      .update(`${site.origin}\u0000${site.email}\u0000${site.token}`)
+      .digest("base64url");
     const known = (yield* Ref.get(routes)).get(key);
     if (known !== undefined) return known;
     const remember = (base: string) =>
@@ -341,7 +345,10 @@ export const make = Effect.gen(function* () {
       )
       .pipe(Effect.timeout(REQUEST_TIMEOUT), Effect.option);
     if (Option.isNone(checked)) return site.origin;
-    if (checked.value.status !== 401) return yield* remember(site.origin);
+    const status = checked.value.status;
+    if (status >= 200 && status < 300) return yield* remember(site.origin);
+    // A rate limit or outage says nothing about the token, so the next request checks again.
+    if (status !== 401) return site.origin;
     // The cloud id is public, so the credential is not sent for it.
     const tenant = yield* httpClient
       .execute(

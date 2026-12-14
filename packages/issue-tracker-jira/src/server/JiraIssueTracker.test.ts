@@ -584,4 +584,28 @@ describe("JiraIssueTracker", () => {
       ]);
     }),
   );
+
+  it.effect("checks the route again after the site fails the first check", () =>
+    Effect.gen(function* () {
+      const cloudId = "0b6f4d3e-1c2a-4b5d-8e9f-0a1b2c3d4e5f";
+      let siteCalls = 0;
+      const { tracker, requests } = fakeJira({
+        // The route check and the request itself meet an outage, then the site refuses the token.
+        "GET /rest/api/3/myself": () =>
+          ++siteCalls <= 2
+            ? new Response(null, { status: 503 })
+            : Response.json({ errorMessages: ["Client must be authenticated"] }, { status: 401 }),
+        "GET /_edge/tenant_info": () => ({ cloudId }),
+        [`GET /ex/jira/${cloudId}/rest/api/3/myself`]: () => JULIUS,
+      });
+      const api = yield* tracker;
+
+      const outage = yield* api
+        .getViewer({ cwd: "/w/web", host: "atlassian.net" })
+        .pipe(Effect.flip);
+      expect(outage.detail).toBe("Jira returned HTTP 503.");
+      expect(yield* api.getViewer({ cwd: "/w/web", host: "atlassian.net" })).toBe("Julius");
+      expect(requests.at(-1)?.url).toBe("https://api.atlassian.com");
+    }),
+  );
 });
