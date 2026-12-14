@@ -25,7 +25,7 @@ When an agent below **Full access** opens a PR using T3 Code's built-in pull req
 
 Providers enforce permissions differently, and some read-only actions proceed even in **Supervised**:
 
-- **Auto mode**: Supported by Codex, Claude, Grok Build, Antigravity (account-dependent; falls back to Supervised if unavailable), Muse Code, and fx. Providers without an equivalent (including OpenCode) fall back to asking.
+- **Auto mode**: Supported by Codex, Claude, Grok Build, Antigravity (account-dependent; without it, edits and commands ask), Muse Code, and fx. Providers without an equivalent (including OpenCode) fall back to asking.
 - **Claude**: In **Auto**, asks about actions its review leaves open (unavailable if disabled in Claude settings or by the model). In **Auto** and **Full access**, Claude's own settings or hooks can still require approval for an action; in **Full access**, its settings can also disable bypass permissions or block dangerous removals. While an approval is pending, typing a reply declines it with feedback directly to that agent or subagent.
 - **Codex**: In **Full access**, skips dangerous-command prompts, though managed network restrictions can still prompt unless commands were allowed for the session.
 - **Grok Build**: Restricted modes enable the SDK sandbox where supported. See the [Windows permission limits](./providers-grok.md#capabilities-and-limits).
