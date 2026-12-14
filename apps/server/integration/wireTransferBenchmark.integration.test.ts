@@ -216,6 +216,7 @@ import * as WorkspaceFileSystem from "../src/workspace/WorkspaceFileSystem.ts";
 import * as WorkspaceFolders from "../src/workspace/WorkspaceFolders.ts";
 import * as WorkspacePaths from "../src/workspace/WorkspacePaths.ts";
 import * as Ws from "../src/ws.ts";
+import { layerIssueTrackerStatusTest } from "../src/issue/testing/IssueTrackerStatusTest.ts";
 import { makeTestJiraService } from "../src/jira/testing/JiraServiceTest.ts";
 import {
   diffWebSocketTransferTotals,
@@ -1432,6 +1433,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
       const layerAllServices = Layer.mergeAll(
         layerUnusedServices,
         Layer.unwrap(makeTestJiraService().pipe(Effect.map((jira) => jira.layer))),
+        layerIssueTrackerStatusTest,
         layerThreadManagement,
         layerGitWorkflow,
         layerVcs,

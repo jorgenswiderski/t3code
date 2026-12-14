@@ -1,8 +1,11 @@
 import {
   DEFAULT_TICKET_PRIORITY_SCALE as SCALE,
   EMPTY_THREAD_PRIORITY,
+  IssueTrackerKind,
   jiraBrowseUrl,
+  ProjectId,
   type PriorityRef,
+  type ThreadIssueLink,
   type ThreadPriority,
   type ThreadTicketKey,
   type ThreadTicketLink,
@@ -69,10 +72,40 @@ function link(
   };
 }
 
+// Priority comes from issue links, so each legacy link is mirrored as the issue link it migrates to.
+const issueLinkOf = (legacy: ThreadTicketLink): ThreadIssueLink => ({
+  tracker: IssueTrackerKind.make("jira"),
+  host: "atlassian.net",
+  scope: legacy.key.slice(0, legacy.key.lastIndexOf("-")),
+  key: legacy.key,
+  projectId: ProjectId.make("project-1"),
+  url: `https://acme.atlassian.net/browse/${legacy.key}`,
+  source: "manual",
+  linkedAt: legacy.linkedAt,
+  displayKey: legacy.key,
+  title: legacy.key,
+  ...(legacy.snapshot === null
+    ? {}
+    : {
+        sync: {
+          statusName: legacy.snapshot.statusName,
+          statusCategory: legacy.snapshot.statusCategory,
+          priority: legacy.snapshot.priority,
+          rank: legacy.snapshot.rank,
+          syncedAt: legacy.snapshot.syncedAt,
+        },
+      }),
+  ...(legacy.syncError === null ? {} : { syncError: legacy.syncError }),
+});
+
 const thread = (
   ticketLinks: ReadonlyArray<ThreadTicketLink> = [],
   priority: Partial<ThreadPriority> = {},
-) => ({ ticketLinks, priority: { ...EMPTY_THREAD_PRIORITY, ...priority } });
+) => ({
+  ticketLinks,
+  issues: ticketLinks.filter((legacy) => legacy.source !== "branch-dismissed").map(issueLinkOf),
+  priority: { ...EMPTY_THREAD_PRIORITY, ...priority },
+});
 
 describe("priorityGlyphFromPosition", () => {
   it.each([

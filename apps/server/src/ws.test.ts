@@ -28,6 +28,7 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2ThreadFamily,
   OrchestrationV2WorktreeThreadIds,
+  type JiraConnectionStatus,
   EnvironmentId,
   EventId,
   GitManagerError,
@@ -91,6 +92,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -217,6 +219,9 @@ import * as WorkspacePaths from "./workspace/WorkspacePaths.ts";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as ServerConfigModule from "./config.ts";
+import * as IssuePriorityScale from "./issue/IssuePriorityScale.ts";
+import * as JiraConnection from "./issue/JiraConnection.ts";
+import { layerIssueTrackerStatusTest } from "./issue/testing/IssueTrackerStatusTest.ts";
 import { makeTestJiraService } from "./jira/testing/JiraServiceTest.ts";
 import * as Keybindings from "./keybindings.ts";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
@@ -1706,6 +1711,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(WorkspaceFileSystem.WorkspaceFileSystem)({}),
   Layer.mock(WorktreeSetupTracker.WorktreeSetupTracker)({}),
   Layer.unwrap(makeTestJiraService().pipe(Effect.map((jira) => jira.layer))),
+  layerIssueTrackerStatusTest,
   FeatureFlags.layerTest(),
 );
 
@@ -2150,12 +2156,21 @@ it.effect("sends Jira status and priority scale only to clients that ask, never 
       accountName: "Ada Lovelace",
       error: null,
     };
-    const jira = yield* makeTestJiraService({
-      configured: true,
-      siteUrl: connected.siteUrl,
-      status: connected,
-      priorityScale: scale,
-    });
+    const jira = yield* makeTestJiraService({ configured: true, siteUrl: connected.siteUrl });
+    const status = yield* Ref.make<JiraConnectionStatus>(connected);
+    const scaleRefreshes = yield* PubSub.unbounded<typeof scale>();
+    const trackerServices = Layer.mergeAll(
+      Layer.mock(JiraConnection.JiraConnection)({ legacyStatus: Ref.get(status) }),
+      Layer.mock(IssuePriorityScale.IssuePriorityScale)({
+        scale: Effect.succeed(scale),
+        stream: Stream.unwrap(
+          Effect.gen(function* () {
+            const refreshes = yield* PubSub.subscribe(scaleRefreshes);
+            return Stream.concat(Stream.make(scale), Stream.fromSubscription(refreshes));
+          }),
+        ),
+      }),
+    );
     yield* settings.updateSettings({
       jira: { siteUrl: connected.siteUrl, email: "me@example.com", apiToken: "jira-secret-123" },
     });
@@ -2163,6 +2178,7 @@ it.effect("sends Jira status and priority scale only to clients that ask, never 
     const configRpcServices = Layer.mergeAll(
       layerUnusedConfigRpcServices,
       jira.layer,
+      trackerServices,
       Layer.mock(ExternalLauncher.ExternalLauncher)({
         resolveAvailableEditors: () => Effect.succeed([]),
         resolveSettledAvailableEditors: () => Effect.succeed([]),
@@ -2262,7 +2278,8 @@ it.effect("sends Jira status and priority scale only to clients that ask, never 
       accountName: null,
       error: { kind: "auth" as const, message: "Rejected.", since: "2026-11-13T00:00:00.000Z" },
     };
-    yield* jira.controller.update({ status: failing });
+    yield* Ref.set(status, failing);
+    yield* PubSub.publish(scaleRefreshes, scale);
     const trackerEvent = yield* opted.next;
     assert.deepEqual(trackerEvent, {
       version: 1,
@@ -2279,7 +2296,8 @@ it.effect("sends Jira status and priority scale only to clients that ask, never 
     yield* server.write(0, { _tag: "Interrupt", requestId: opted.requestId, interruptors: [] });
 
     const plain = yield* subscribe("plain", {});
-    yield* jira.controller.update({ status: connected });
+    yield* Ref.set(status, connected);
+    yield* PubSub.publish(scaleRefreshes, scale);
     yield* settings.updateSettings({ defaultAutoPull: true });
     assert.equal((yield* plain.next).type, "settingsUpdated");
     yield* server.write(0, { _tag: "Interrupt", requestId: plain.requestId, interruptors: [] });

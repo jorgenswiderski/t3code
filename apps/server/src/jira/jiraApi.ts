@@ -1,6 +1,5 @@
 import {
   DEFAULT_TICKET_PRIORITY_SCALE,
-  type PriorityGlyph,
   type TicketPriorityScaleEntry,
   type ThreadTicketKey,
   type ThreadTicketSnapshot,
@@ -10,6 +9,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
+import { jiraPriorityGlyph } from "../issue/IssuePriorityScale.ts";
 import {
   JiraAuthError,
   JiraResponseError,
@@ -124,37 +124,6 @@ const Priorities = Schema.Array(
   }),
 );
 
-// Jira's stock priority icons and default names, including the older Blocker…Trivial set.
-const GLYPH_WORDS: Readonly<Record<string, PriorityGlyph>> = {
-  highest: "highest",
-  blocker: "highest",
-  critical: "highest",
-  high: "high",
-  major: "high",
-  medium: "medium",
-  low: "low",
-  minor: "low",
-  lowest: "lowest",
-  trivial: "lowest",
-};
-
-/** The glyph Jira's icon, else the name, points to; undefined leaves it to the priority's position. */
-function jiraPriorityGlyph(iconUrl: string | undefined, name: string): PriorityGlyph | undefined {
-  const icon = iconUrl
-    ?.split(/[?#]/)[0]
-    ?.split("/")
-    .pop()
-    ?.replace(/\.[a-z]+$/i, "")
-    .toLowerCase()
-    // Newer Cloud sites serve the stock icons as `<word>_new.svg`.
-    .replace(/_new$/, "");
-  return (
-    (icon && Object.hasOwn(GLYPH_WORDS, icon) ? GLYPH_WORDS[icon] : undefined) ??
-    (Object.hasOwn(GLYPH_WORDS, name.trim().toLowerCase())
-      ? GLYPH_WORDS[name.trim().toLowerCase()]
-      : undefined)
-  );
-}
 const Fields = Schema.Array(
   Schema.Struct({
     id: Schema.String,

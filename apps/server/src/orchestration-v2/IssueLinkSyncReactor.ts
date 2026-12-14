@@ -26,6 +26,7 @@ import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
+import * as IssuePriorityScale from "../issue/IssuePriorityScale.ts";
 import * as JiraConnection from "../issue/JiraConnection.ts";
 import * as IssueTrackerRegistry from "../issue/IssueTrackerRegistry.ts";
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
@@ -37,6 +38,7 @@ import { type ThreadIssueLinkSyncResult, syncThreadIssueLinks } from "./threadIs
 const SWEEP_INTERVAL = "2 minutes";
 const JIRA = IssueTrackerKind.make("jira");
 const JIRA_HOST = "atlassian.net";
+const SCALE_MAX_AGE_MILLIS = 60 * 60 * 1000;
 
 /** periodic: unsettled threads and unsynced links; full: every thread; requested: unsynced links only. */
 type SweepScope = "periodic" | "full" | "requested";
@@ -80,6 +82,7 @@ export const make = Effect.gen(function* () {
   const registry = yield* IssueTrackerRegistry.IssueTrackerRegistry;
   const bindings = yield* IssueTrackerBindings.IssueTrackerBindingsRepository;
   const jira = yield* JiraConnection.JiraConnection;
+  const priorityScale = yield* IssuePriorityScale.IssuePriorityScale;
   const random = yield* SecureRandom.SecureRandom;
 
   let requestedSweepQueued = false;
@@ -178,16 +181,26 @@ export const make = Effect.gen(function* () {
 
   const sweep = Effect.fn("IssueLinkSyncReactor.sweep")(function* (requested: SweepScope) {
     let scope = requested;
+    let connecting = false;
     if (scope === "requested") {
       if (!wasConnected) return;
     } else {
       const connected = yield* jira.isConnected;
-      const connecting = connected && !wasConnected;
+      connecting = connected && !wasConnected;
+      const disconnecting = !connected && wasConnected;
       wasConnected = connected;
+      if (disconnecting) yield* priorityScale.refresh;
       if (!connected) return;
       if (connecting) scope = "full";
     }
-    if ((yield* Clock.currentTimeMillis) < pausedUntilMs) return;
+    const now = yield* Clock.currentTimeMillis;
+    if (now < pausedUntilMs) return;
+    if (scope !== "requested") {
+      const lastRead = yield* priorityScale.lastReadAtMillis;
+      if (connecting || Option.isNone(lastRead) || now - lastRead.value >= SCALE_MAX_AGE_MILLIS) {
+        yield* priorityScale.refresh;
+      }
+    }
     const api = yield* jiraTracker;
     if (api === null) return;
     // The fork connects one Jira site; every account, bound ones included, is read against it.

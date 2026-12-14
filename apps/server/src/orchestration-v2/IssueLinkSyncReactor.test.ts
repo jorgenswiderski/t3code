@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, describe, it } from "@effect/vitest";
 import {
   CommandId,
+  DEFAULT_TICKET_PRIORITY_SCALE,
   EventId,
   IssueTrackerKind,
   type ModelSelection,
@@ -11,12 +12,14 @@ import {
   ThreadId,
   type ThreadIssueLink,
   type ThreadIssueSync,
+  type TicketPriorityScaleEntry,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import {
   IssueTrackerError,
   type StandaloneIssueTrackerApi,
   type TrackerIssueSnapshot,
+  type TrackerPriority,
 } from "@t3tools/source-control-core/server/IssueTracker";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -24,9 +27,11 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Stream from "effect/Stream";
 import type * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as IssuePriorityScale from "../issue/IssuePriorityScale.ts";
 import * as JiraConnection from "../issue/JiraConnection.ts";
 import * as IssueTrackerRegistry from "../issue/IssueTrackerRegistry.ts";
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
@@ -84,9 +89,30 @@ const remote = (
   return [key, { key, url: `${SITE}/browse/${key}`, title: "Fix login", ...sync, ...overrides }];
 };
 
+const PRIORITIES: ReadonlyArray<TrackerPriority> = [
+  {
+    id: "1",
+    name: "Urgent",
+    iconUrl: "https://acme.atlassian.net/images/icons/priorities/highest.svg",
+  },
+  {
+    id: "2",
+    name: "Normal",
+    iconUrl: "https://acme.atlassian.net/images/icons/priorities/medium_new.svg",
+  },
+  { id: "3", name: "P3", iconUrl: null },
+];
+const PRIORITY_SCALE: ReadonlyArray<TicketPriorityScaleEntry> = [
+  { id: "1", name: "Urgent", automaticGlyph: "highest" },
+  { id: "2", name: "Normal", automaticGlyph: "medium" },
+  { id: "3", name: "P3" },
+];
+
 interface HarnessOptions {
   readonly connected?: boolean;
   readonly issues?: ReadonlyArray<readonly [string, Remote]>;
+  readonly priorities?: ReadonlyArray<TrackerPriority>;
+  readonly prioritiesFail?: boolean;
 }
 
 const makeHarness = Effect.fn("makeIssueLinkSyncHarness")(function* (options: HarnessOptions = {}) {
@@ -99,6 +125,9 @@ const makeHarness = Effect.fn("makeIssueLinkSyncHarness")(function* (options: Ha
   const calls = yield* Ref.make<ReadonlyArray<ReadonlyArray<string>>>([]);
   const fetched = yield* Queue.unbounded<void>();
   const gate = yield* Ref.make<Deferred.Deferred<void> | null>(null);
+  const priorities = yield* Ref.make(options.priorities ?? PRIORITIES);
+  const prioritiesFail = yield* Ref.make(options.prioritiesFail ?? false);
+  const priorityReads = yield* Ref.make(0);
 
   const tracker = {
     kind: JIRA,
@@ -109,6 +138,19 @@ const makeHarness = Effect.fn("makeIssueLinkSyncHarness")(function* (options: Ha
         ? null
         : { host: "atlassian.net", workspace: url.hostname, scope: key.split("-")[0]!, key };
     },
+    listPriorities: () =>
+      Effect.gen(function* () {
+        yield* Ref.update(priorityReads, (count) => count + 1);
+        if (yield* Ref.get(prioritiesFail)) {
+          return yield* new IssueTrackerError({
+            tracker: JIRA,
+            operation: "listPriorities",
+            reason: "failed",
+            detail: "down",
+          });
+        }
+        return yield* Ref.get(priorities);
+      }),
     getIssueSnapshots: ({ keys }: { readonly keys: ReadonlyArray<string> }) =>
       Effect.gen(function* () {
         yield* Ref.update(calls, (recorded) => [...recorded, [...keys].toSorted()]);
@@ -129,35 +171,54 @@ const makeHarness = Effect.fn("makeIssueLinkSyncHarness")(function* (options: Ha
       }),
   } as unknown as StandaloneIssueTrackerApi;
 
+  const registryLayer = Layer.succeed(
+    IssueTrackerRegistry.IssueTrackerRegistry,
+    IssueTrackerRegistry.fromTrackers([tracker]),
+  );
+  const connectionLayer = Layer.succeed(
+    JiraConnection.JiraConnection,
+    JiraConnection.JiraConnection.of({
+      site: Ref.get(connected).pipe(
+        Effect.map((on) =>
+          on ? Option.some({ origin: SITE, hostname: "acme.atlassian.net" }) : Option.none(),
+        ),
+      ),
+      isConnected: Ref.get(connected).pipe(
+        Effect.tap(() => Queue.offer(connectionChecks, undefined)),
+      ),
+      browseUrlForKey: () => Effect.succeedNone,
+      legacyStatus: Effect.die("unused by the sync"),
+    }),
+  );
+  const scaleLayer = IssuePriorityScale.layer.pipe(
+    Layer.provide(Layer.mergeAll(registryLayer, connectionLayer)),
+  );
+
   const layer = IssueLinkSyncReactor.layer.pipe(
     Layer.provideMerge(
       Layer.mergeAll(
         layerOrchestrator,
         NodeCrypto.layer,
-        Layer.succeed(
-          IssueTrackerRegistry.IssueTrackerRegistry,
-          IssueTrackerRegistry.fromTrackers([tracker]),
-        ),
-        Layer.succeed(
-          JiraConnection.JiraConnection,
-          JiraConnection.JiraConnection.of({
-            site: Ref.get(connected).pipe(
-              Effect.map((on) =>
-                on ? Option.some({ origin: SITE, hostname: "acme.atlassian.net" }) : Option.none(),
-              ),
-            ),
-            isConnected: Ref.get(connected).pipe(
-              Effect.tap(() => Queue.offer(connectionChecks, undefined)),
-            ),
-            browseUrlForKey: () => Effect.succeedNone,
-            legacyStatus: Effect.die("unused by the sync"),
-          }),
-        ),
+        registryLayer,
+        connectionLayer,
+        scaleLayer,
       ),
     ),
   );
 
-  return { connected, connectionChecks, issues, failure, calls, fetched, gate, layer };
+  return {
+    connected,
+    connectionChecks,
+    issues,
+    failure,
+    calls,
+    fetched,
+    gate,
+    priorities,
+    prioritiesFail,
+    priorityReads,
+    layer,
+  };
 });
 
 type Harness = Effect.Success<ReturnType<typeof makeHarness>>;
@@ -261,6 +322,7 @@ const startReactor = Effect.fn("startIssueLinkSync")(function* (fixture: Harness
   yield* reactor.drain;
   // A sweep's read markers are consumed here, so a later wait sees only its own read.
   yield* Queue.clear(fixture.fetched);
+  yield* Queue.clear(fixture.connectionChecks);
   return reactor;
 });
 
@@ -268,6 +330,7 @@ const tick = Effect.fn("tickIssueLinkSync")(function* (
   fixture: Harness,
   reactor: IssueLinkSyncReactor.IssueLinkSyncReactor["Service"],
 ) {
+  yield* Queue.clear(fixture.connectionChecks);
   yield* TestClock.adjust("2 minutes");
   yield* Queue.take(fixture.connectionChecks);
   yield* reactor.drain;
@@ -600,6 +663,76 @@ describe("IssueLinkSyncReactor immediate fetch", () => {
         // Still connected: the periodic sweep skips the settled thread again.
         yield* tick(fixture, reactor);
         assert.strictEqual((yield* Ref.get(fixture.calls)).length, 1);
+      }),
+    ),
+  );
+});
+
+describe("IssueLinkSyncReactor priority scale", () => {
+  const currentScale = Effect.flatMap(
+    IssuePriorityScale.IssuePriorityScale,
+    (scale) => scale.scale,
+  );
+
+  it.effect("refreshes the scale when Jira connects", () =>
+    run({ connected: false }, (fixture) =>
+      Effect.gen(function* () {
+        const reactor = yield* startReactor(fixture);
+        assert.deepStrictEqual(yield* currentScale, DEFAULT_TICKET_PRIORITY_SCALE);
+        assert.strictEqual(yield* Ref.get(fixture.priorityReads), 0);
+
+        yield* Ref.set(fixture.connected, true);
+        yield* tick(fixture, reactor);
+        const { stream } = yield* IssuePriorityScale.IssuePriorityScale;
+        assert.deepStrictEqual(Option.getOrNull(yield* Stream.runHead(stream)), PRIORITY_SCALE);
+        assert.strictEqual(yield* Ref.get(fixture.priorityReads), 1);
+      }),
+    ),
+  );
+
+  it.effect("reads the scale again once it is an hour old, and not before", () =>
+    run({}, (fixture) =>
+      Effect.gen(function* () {
+        const reactor = yield* startReactor(fixture);
+        assert.strictEqual(yield* Ref.get(fixture.priorityReads), 1);
+        yield* Ref.set(fixture.priorities, [{ id: "9", name: "Only", iconUrl: null }]);
+        for (let minutes = 2; minutes < 60; minutes += 2) yield* tick(fixture, reactor);
+        assert.strictEqual(yield* Ref.get(fixture.priorityReads), 1);
+        assert.deepStrictEqual(yield* currentScale, PRIORITY_SCALE);
+        yield* tick(fixture, reactor);
+        assert.strictEqual(yield* Ref.get(fixture.priorityReads), 2);
+        assert.deepStrictEqual(yield* currentScale, [{ id: "9", name: "Only" }]);
+      }),
+    ),
+  );
+
+  it.effect("retries a failed read on the next tick and keeps the last scale meanwhile", () =>
+    run({ prioritiesFail: true }, (fixture) =>
+      Effect.gen(function* () {
+        const reactor = yield* startReactor(fixture);
+        assert.deepStrictEqual(yield* currentScale, DEFAULT_TICKET_PRIORITY_SCALE);
+        yield* Ref.set(fixture.prioritiesFail, false);
+        yield* tick(fixture, reactor);
+        assert.strictEqual(yield* Ref.get(fixture.priorityReads), 2);
+        assert.deepStrictEqual(yield* currentScale, PRIORITY_SCALE);
+
+        yield* Ref.set(fixture.prioritiesFail, true);
+        for (let minutes = 2; minutes <= 60; minutes += 2) yield* tick(fixture, reactor);
+        assert.strictEqual(yield* Ref.get(fixture.priorityReads), 3);
+        assert.deepStrictEqual(yield* currentScale, PRIORITY_SCALE);
+      }),
+    ),
+  );
+
+  it.effect("goes back to the default scale when Jira disconnects", () =>
+    run({}, (fixture) =>
+      Effect.gen(function* () {
+        const reactor = yield* startReactor(fixture);
+        assert.deepStrictEqual(yield* currentScale, PRIORITY_SCALE);
+        yield* Ref.set(fixture.connected, false);
+        yield* tick(fixture, reactor);
+        assert.deepStrictEqual(yield* currentScale, DEFAULT_TICKET_PRIORITY_SCALE);
+        assert.strictEqual(yield* Ref.get(fixture.priorityReads), 1);
       }),
     ),
   );

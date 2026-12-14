@@ -42,7 +42,7 @@ function siteOf(value: string | undefined): Option.Option<JiraSite> {
     : Option.some({ origin: url.origin, hostname: url.hostname.toLowerCase() });
 }
 
-export const make = Effect.gen(function* () {
+const make = Effect.gen(function* () {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const issues = yield* IssueService.IssueService;
 

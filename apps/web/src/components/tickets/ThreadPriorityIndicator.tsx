@@ -15,7 +15,10 @@ import { PRIORITY_GLYPHS } from "./priorityGlyphs";
 export function ThreadPriorityIndicator({
   thread,
 }: {
-  readonly thread: Pick<EnvironmentThreadShell, "environmentId" | "ticketLinks" | "priority">;
+  readonly thread: Pick<
+    EnvironmentThreadShell,
+    "environmentId" | "ticketLinks" | "issues" | "priority"
+  >;
 }) {
   const scale = useAtomValue(environmentTicketPriorityScaleAtom(thread.environmentId));
   const glyphSettings = useAtomValue(environmentTicketPriorityGlyphsAtom(thread.environmentId));

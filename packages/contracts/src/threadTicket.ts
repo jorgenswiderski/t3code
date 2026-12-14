@@ -178,10 +178,6 @@ export function hasVisibleThreadTicketLinks(links: ReadonlyArray<ThreadTicketLin
   return links.some((link) => link.source !== "branch-dismissed");
 }
 
-export function isReadableThreadTicketLink(link: ThreadTicketLink): boolean {
-  return link.source !== "branch-dismissed" && link.snapshot !== null && link.syncError === null;
-}
-
 /** Ignores `syncedAt`, so re-reading unchanged Jira data is not a change. */
 export function threadTicketSnapshotsEqual(
   a: ThreadTicketSnapshot,

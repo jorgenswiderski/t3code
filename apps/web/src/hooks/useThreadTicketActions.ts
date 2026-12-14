@@ -35,7 +35,7 @@ function failureToast(title: string, error: unknown) {
 
 /** Computed once for every thread menu so the sidebar and the header cannot drift. */
 export function buildTicketMenuState(
-  thread: Pick<EnvironmentThreadShell, "ticketLinks" | "priority">,
+  thread: Pick<EnvironmentThreadShell, "ticketLinks" | "issues" | "priority">,
   config: Pick<
     ServerConfig,
     "environment" | "jiraStatus" | "ticketPriorityScale" | "settings"

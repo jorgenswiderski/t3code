@@ -1224,12 +1224,12 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const ticketUiLevel = useAtomValue(environmentTicketUiLevelAtom(thread.environmentId));
   const ticketScale = useAtomValue(environmentTicketPriorityScaleAtom(thread.environmentId));
   const glyphSettings = useAtomValue(environmentTicketPriorityGlyphsAtom(thread.environmentId));
-  const { priority: threadPriority, ticketLinks } = thread;
+  const { priority: threadPriority, ticketLinks, issues } = thread;
   // Rows without ticket data skip the indicator work; the menu still needs the scale to offer one.
   const priorityIndicator =
-    variant === "card" && threadHasTicketData({ priority: threadPriority, ticketLinks })
+    variant === "card" && threadHasTicketData({ priority: threadPriority, ticketLinks, issues })
       ? threadPriorityIndicator(
-          { priority: threadPriority, ticketLinks },
+          { priority: threadPriority, ticketLinks, issues },
           ticketScale,
           glyphSettings,
         )
@@ -1238,8 +1238,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const cardTicket =
     variant === "card" &&
     ticketUiLevel !== "off" &&
-    threadHasTicketData({ priority: threadPriority, ticketLinks })
-      ? threadCardTicket({ priority: threadPriority, ticketLinks }, ticketScale, {
+    threadHasTicketData({ priority: threadPriority, ticketLinks, issues })
+      ? threadCardTicket({ priority: threadPriority, ticketLinks, issues }, ticketScale, {
           jiraConnected: ticketUiLevel === "link",
           siteUrl: null,
         })
@@ -1541,11 +1541,11 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         {
           uiLevel: ticketUiLevel,
           canOperate: ticketActions.canOperate,
-          priorityMenu: threadPriorityMenu({ priority: threadPriority, ticketLinks }, ticketScale),
+          priorityMenu: threadPriorityMenu({ priority: threadPriority, issues }, ticketScale),
         },
         m,
       ),
-    [m, ticketUiLevel, ticketActions.canOperate, ticketScale, threadPriority, ticketLinks],
+    [m, ticketUiLevel, ticketActions.canOperate, ticketScale, threadPriority, issues],
   );
   const menuActions = useMemo<MenuAction[]>(() => {
     const localized = (action: UnresolvedMenuAction): MenuAction => ({

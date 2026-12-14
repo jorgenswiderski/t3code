@@ -52,7 +52,7 @@ export function ThreadCardTicketSlot({
 }: {
   readonly thread: Pick<
     EnvironmentThreadShell,
-    "environmentId" | "id" | "ticketLinks" | "priority"
+    "environmentId" | "id" | "ticketLinks" | "issues" | "priority"
   >;
   readonly fallback: ReactNode;
   readonly onOpenTicketList: (() => void) | null;

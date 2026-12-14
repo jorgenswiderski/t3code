@@ -58,7 +58,11 @@ export function ThreadTicketsSheet(
   );
   const notice = jiraSyncNotice(config?.jiraStatus);
   const priorityThread = selectedThread
-    ? { priority: selectedThread.priority, ticketLinks: selectedThread.ticketLinks }
+    ? {
+        priority: selectedThread.priority,
+        ticketLinks: selectedThread.ticketLinks,
+        issues: selectedThread.issues,
+      }
     : null;
   const indicator = priorityThread ? threadPriorityIndicator(priorityThread, scale) : null;
   const priorityMenu = priorityThread ? threadPriorityMenu(priorityThread, scale) : null;

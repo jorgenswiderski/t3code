@@ -10,6 +10,7 @@ import * as StorageCleanup from "./storageCleanup.ts";
 import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReactor.ts";
 import * as ThreadTicketService from "./orchestration-v2/ThreadTicketService.ts";
 import * as IssueLinkSyncReactor from "./orchestration-v2/IssueLinkSyncReactor.ts";
+import * as IssuePriorityScale from "./issue/IssuePriorityScale.ts";
 import * as JiraConnection from "./issue/JiraConnection.ts";
 import * as PullRequestWatchReactor from "./orchestration-v2/PullRequestWatchReactor.ts";
 import * as DelegatedTaskQuestionReactor from "./orchestration-v2/DelegatedTaskQuestionReactor.ts";
@@ -507,6 +508,12 @@ const layerIssueService = Layer.merge(IssueService.layer, IssueTrackerConnection
   Layer.provide(Layer.merge(IssueTrackerRegistry.layer, IssueTrackerBindings.layer)),
 );
 
+// The sync reactor and the WebSocket server read one priority scale and one connection.
+const layerIssuePriorityScale = IssuePriorityScale.layer.pipe(
+  Layer.provideMerge(JiraConnection.layer.pipe(Layer.provide(layerIssueService))),
+  Layer.provide(IssueTrackerRegistry.layer),
+);
+
 // One instance serves MCP link calls and refreshes snapshots on thread events.
 const layerThreadIssueService = ThreadIssueService.layer;
 
@@ -808,7 +815,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     }),
   ).pipe(
     Layer.provide(IssueLinkSyncReactor.layer),
-    Layer.provide(JiraConnection.layer),
+    Layer.provide(layerIssuePriorityScale),
     Layer.provide(
       Layer.mergeAll(
         layerIssueService,
@@ -846,6 +853,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.effectDiscard(ProjectSettingsOverrideSweep.sweep),
 )
   .pipe(
+    Layer.provideMerge(layerIssuePriorityScale),
     Layer.provideMerge(ThreadTicketService.layer.pipe(Layer.provide(ProjectionStoreV2.layer))),
     Layer.provideMerge(layerOrchestrationApplication),
     // One hub, which the feeders above and the workflow store inside the runtime publish to.

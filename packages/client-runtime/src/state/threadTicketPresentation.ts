@@ -15,7 +15,7 @@ import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import type { EnvironmentThreadShell } from "./models.ts";
-import { effectiveThreadPriority } from "./threadPriority.ts";
+import { effectiveThreadPriority, jiraSyncOf } from "./threadPriority.ts";
 
 const GLYPHS_BY_LEVEL: ReadonlyArray<PriorityGlyph> = [
   "highest",
@@ -102,7 +102,7 @@ export type ThreadPriorityIndicator =
       readonly accessibilityLabel: string;
     };
 
-type IndicatorThread = Pick<EnvironmentThreadShell, "ticketLinks" | "priority">;
+type IndicatorThread = Pick<EnvironmentThreadShell, "ticketLinks" | "issues" | "priority">;
 
 export function threadPriorityIndicator(
   thread: IndicatorThread,
@@ -113,7 +113,7 @@ export function threadPriorityIndicator(
   const effective = effectiveThreadPriority(thread, scale);
   if (effective) {
     const name = effective.ref.name;
-    const ticketKey = effective.ticketKey;
+    const ticketKey = effective.issueDisplayKey;
     const phrase =
       effective.source === "user"
         ? resolve(msg({ context: "who set a thread's priority" })`You`)
@@ -132,7 +132,7 @@ export function threadPriorityIndicator(
       position: effective.position,
       glyph: resolvePriorityGlyph(scale, effective.position, glyphSettings),
       name,
-      ticketKey: effective.ticketKey,
+      ticketKey: effective.issueDisplayKey,
       tooltip: resolve(msg`${{ name }} · ${{ phrase }}`),
       accessibilityLabel: resolve(msg`Priority ${{ name }}, ${{ spoken }}`),
     };
@@ -163,6 +163,7 @@ export function threadPriorityIndicator(
 export function threadHasTicketData(thread: IndicatorThread): boolean {
   return (
     hasVisibleThreadTicketLinks(thread.ticketLinks) ||
+    (thread.issues ?? []).some((link) => jiraSyncOf(link) !== null) ||
     thread.priority.user !== null ||
     thread.priority.agent !== null
   );
@@ -170,7 +171,7 @@ export function threadHasTicketData(thread: IndicatorThread): boolean {
 
 export function threadPriorityMenu(
   thread: Pick<EnvironmentThreadShell, "priority"> &
-    Partial<Pick<EnvironmentThreadShell, "ticketLinks">>,
+    Partial<Pick<EnvironmentThreadShell, "issues">>,
   scale: ReadonlyArray<PriorityRef>,
   resolve: M = mFallback,
 ): {
@@ -184,7 +185,7 @@ export function threadPriorityMenu(
     canClear: thread.priority.user !== null || thread.priority.agent !== null,
     currentLabel:
       threadPriorityIndicator(
-        { priority: thread.priority, ticketLinks: thread.ticketLinks ?? [] },
+        { priority: thread.priority, ticketLinks: [], issues: thread.issues ?? [] },
         scale,
         {},
         resolve,
@@ -379,7 +380,9 @@ export function threadCardTicket(
   if (chips.length === 0) return null;
   const effective = effectiveThreadPriority(thread, scale);
   const byPriority =
-    effective?.source === "jira" ? chips.find((chip) => chip.key === effective.ticketKey) : null;
+    effective?.source === "jira"
+      ? chips.find((chip) => chip.key === effective.issueDisplayKey)
+      : null;
   const chip = byPriority ?? chips.find((candidate) => candidate.group !== "done") ?? chips[0]!;
   return { chip, others: chips.length - 1 };
 }
