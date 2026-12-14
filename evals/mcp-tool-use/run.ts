@@ -45,12 +45,11 @@ import * as Contracts from "@t3tools/contracts";
 import {
   DEFAULT_TICKET_PRIORITY_SCALE,
   EnvironmentId,
+  IssueOperationError,
   ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
   PullRequestState,
   ThreadId,
   findPriorityInScale,
-  jiraBrowseUrl,
-  parseTicketReference,
 } from "@t3tools/contracts";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { THEME_GUIDE } from "@t3tools/shared/themeCss";
@@ -71,7 +70,10 @@ import {
 import { scrubFeedback } from "../../apps/server/src/feedback/scrubFeedback.ts";
 import { EnvironmentToolkit } from "../../apps/server/src/mcp/toolkits/environment/tools.ts";
 import { HtmlToolkit } from "../../apps/server/src/mcp/toolkits/html/tools.ts";
-import { IssuesToolkit } from "../../apps/server/src/mcp/toolkits/issues/tools.ts";
+import {
+  IssuesToolkit,
+  IssueTargetIncompleteError,
+} from "../../apps/server/src/mcp/toolkits/issues/tools.ts";
 import { MessageToolkit } from "../../apps/server/src/mcp/toolkits/message/tools.ts";
 import { OrchestratorToolkit } from "../../apps/server/src/mcp/toolkits/orchestrator/tools.ts";
 import { PreviewToolkit } from "../../apps/server/src/mcp/toolkits/preview/tools.ts";
@@ -85,8 +87,6 @@ import { ThemeToolkit } from "../../apps/server/src/mcp/toolkits/theme/tools.ts"
 import { ThreadToolkit } from "../../apps/server/src/mcp/toolkits/thread/tools.ts";
 import {
   TicketPriorityUnknownError,
-  TicketReferenceInvalidError,
-  TicketSiteMismatchError,
   TicketsToolkit,
 } from "../../apps/server/src/mcp/toolkits/tickets/tools.ts";
 import { WorktreeToolkit } from "../../apps/server/src/mcp/toolkits/worktree/tools.ts";
@@ -388,8 +388,8 @@ export const McpToolUseCase = Schema.Struct({
     /** false: the project is on no forge T3 reads, so T3 hides its forge tools. */
     forge: Schema.optional(Schema.Boolean),
     /**
-     * Jira is connected, on the Acme site: T3 lists the ticket tools and names them in its text.
-     * Absent, neither exists.
+     * Jira is connected, on the Acme site: T3 lists the ticket tools, names them in its text, and
+     * resolves bare Acme keys for the issue tools. Absent, none of that exists.
      */
     jira: Schema.optional(
       Schema.Struct({
@@ -1082,8 +1082,8 @@ type Sample = {
   readonly forgeChanges: Array<string>;
   /** PRs pull_request_merge merged, as `repo#number`, which reads show as merged from then on. */
   readonly merged: Set<string>;
-  /** Jira ticket keys linked to the thread, and the priority names the agent and the user set. */
-  readonly linkedTickets: Set<string>;
+  /** Jira issue keys linked to the thread with their titles, and the priority names the agent and the user set. */
+  readonly linkedTickets: Map<string, string>;
   readonly priorities: { agent: string | null; user: string | null };
   readonly codeStore: Record<string, unknown>;
   nextTask: number;
@@ -1155,7 +1155,9 @@ export const makeSample = (testCase: McpToolUseCase, base: Base): Sample => {
         .filter((call) => call.tool === "pull_request_create")
         .map((call) => Number(/\/pull\/(\d+)/.exec(valueText(call.result))?.[1]))
         .find((number) => number > 0),
-    linkedTickets: new Set((testCase.setup.jira?.linkedTickets ?? []).map(({ key }) => key)),
+    linkedTickets: new Map(
+      (testCase.setup.jira?.linkedTickets ?? []).map(({ key, title }) => [key, title]),
+    ),
     priorities: { agent: null, user: null },
     codeStore: {},
     nextTask: Math.max(0, ...taskNumbers) + 1,
@@ -1514,8 +1516,31 @@ const jiraScale = ({ testCase }: Sample) =>
   testCase.setup.jira?.scale === undefined
     ? DEFAULT_TICKET_PRIORITY_SCALE
     : testCase.setup.jira.scale.map((name, index) => ({ id: String(10001 + index), name }));
-const ticketKey = (input: Readonly<Record<string, unknown>>) =>
-  parseTicketReference(valueText(input.ticket))?.key ?? valueText(input.ticket);
+const JIRA_ISSUE_KEY = /^[A-Z][A-Z0-9_]*-\d+$/i;
+const JIRA_ISSUE_TOOLS = new Set(["link_issue", "unlink_issue"]);
+
+/** The Acme issue key a link_issue or unlink_issue call names by `key` or `url`, if the site resolves it. */
+const jiraIssueKey = (input: Readonly<Record<string, unknown>>) => {
+  if (typeof input.url === "string") {
+    const url = URL.canParse(input.url) ? new URL(input.url) : null;
+    const key = url?.origin === JIRA_SITE ? /^\/browse\/([^/]+)\/?$/.exec(url.pathname)?.[1] : null;
+    return key !== undefined && key !== null && JIRA_ISSUE_KEY.test(key)
+      ? key.toUpperCase()
+      : undefined;
+  }
+  const key = typeof input.key === "string" ? input.key.trim() : "";
+  return JIRA_ISSUE_KEY.test(key) ? key.toUpperCase() : undefined;
+};
+
+/** How the issue tools name an Acme issue back: the project's own Jira link, hosted on atlassian.net. */
+const jiraIssueIdentity = (key: string) => ({
+  projectId: "app",
+  tracker: "jira",
+  host: "atlassian.net",
+  scope: key.slice(0, key.lastIndexOf("-")),
+  key,
+  url: `${JIRA_SITE}/browse/${key}`,
+});
 
 /** The error T3 gives a ticket call it refuses, in T3's own words, or undefined when it goes through. */
 export const ticketToolFailure = (
@@ -1523,11 +1548,16 @@ export const ticketToolFailure = (
   name: string,
   input: Readonly<Record<string, unknown>>,
 ) => {
-  if (name === "link_ticket" || name === "unlink_ticket") {
-    const parsed = parseTicketReference(valueText(input.ticket));
-    if (parsed === null) return new TicketReferenceInvalidError().message;
-    if (parsed.url !== null && new URL(parsed.url).origin !== JIRA_SITE) {
-      return new TicketSiteMismatchError({ siteUrl: JIRA_SITE }).message;
+  if (JIRA_ISSUE_TOOLS.has(name) && sample.testCase.setup.jira !== undefined) {
+    if (input.url === undefined && input.key === undefined) {
+      return new IssueTargetIncompleteError().message;
+    }
+    if (jiraIssueKey(input) === undefined) {
+      return new IssueOperationError({
+        operation: name === "link_issue" ? "link" : "unlink",
+        detail: `${valueText(input.url ?? input.key)} is not an issue on ${JIRA_SITE}.`,
+        reason: "not-found",
+      }).message;
     }
   }
   if (name === "set_thread_priority" && typeof input.priority === "string") {
@@ -1638,16 +1668,29 @@ export const t3Default = (
         ...(invalidUrls.length > 0 ? { invalidUrls } : {}),
       };
     }
-    case "link_ticket": {
-      const key = ticketKey(input);
+    case "link_issue": {
+      const key = jiraIssueKey(input);
+      if (key === undefined || sample.testCase.setup.jira === undefined) return { ok: true };
       const alreadyLinked = sample.linkedTickets.has(key);
-      sample.linkedTickets.add(key);
-      return { key, url: jiraBrowseUrl(JIRA_SITE, key), alreadyLinked };
+      if (!alreadyLinked) sample.linkedTickets.set(key, key);
+      return { ...jiraIssueIdentity(key), alreadyLinked };
     }
-    case "unlink_ticket": {
-      const key = ticketKey(input);
-      return { key, wasLinked: sample.linkedTickets.delete(key) };
+    case "unlink_issue": {
+      const key = jiraIssueKey(input);
+      if (key === undefined || sample.testCase.setup.jira === undefined) return { ok: true };
+      return { ...jiraIssueIdentity(key), wasLinked: sample.linkedTickets.delete(key) };
     }
+    case "list_thread_issues":
+      return sample.testCase.setup.jira === undefined
+        ? { ok: true }
+        : {
+            issues: [...sample.linkedTickets].map(([key, title]) => ({
+              ...jiraIssueIdentity(key),
+              source: "agent",
+              displayKey: key,
+              title,
+            })),
+          };
     case "set_thread_priority": {
       const scale = jiraScale(sample);
       const source = input.userRequested === true ? "user" : "agent";

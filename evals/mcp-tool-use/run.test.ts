@@ -34,10 +34,11 @@ import {
 import { briefRoute, gradeDevice } from "./device-grading.ts";
 import { taskPrompt } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
 import {
-  LinkTicketResult,
-  SetThreadPriorityResult,
-  UnlinkTicketResult,
-} from "../../apps/server/src/mcp/toolkits/tickets/tools.ts";
+  LinkIssueResult,
+  ListThreadIssuesResult,
+  UnlinkIssueResult,
+} from "../../apps/server/src/mcp/toolkits/issues/tools.ts";
+import { SetThreadPriorityResult } from "../../apps/server/src/mcp/toolkits/tickets/tools.ts";
 
 it("grades Codex shell and subagent calls with the shared rules", () => {
   const calls = [
@@ -381,8 +382,9 @@ it("lists ticket tools and names them in T3's text only while a case connects Ji
   assert.include(JSON.stringify(codexOn.codex?.input), "<ticket_linking>");
 });
 
-const decodeLinkTicket = Schema.decodeUnknownSync(LinkTicketResult);
-const decodeUnlinkTicket = Schema.decodeUnknownSync(UnlinkTicketResult);
+const decodeLinkIssue = Schema.decodeUnknownSync(LinkIssueResult);
+const decodeUnlinkIssue = Schema.decodeUnknownSync(UnlinkIssueResult);
+const decodeListThreadIssues = Schema.decodeUnknownSync(ListThreadIssuesResult);
 const decodeSetPriority = Schema.decodeUnknownSync(SetThreadPriorityResult);
 
 it("answers ticket tools in T3's result shapes, and refuses what T3 refuses", () => {
@@ -404,18 +406,33 @@ it("answers ticket tools in T3's result shapes, and refuses what T3 refuses", ()
     },
     base,
   );
-  const link = (ticket: string) => decodeLinkTicket(t3Default(sample, "link_ticket", { ticket }));
-  assert.deepEqual(link("acme-123"), {
+  const link = (input: Record<string, unknown>) =>
+    decodeLinkIssue(t3Default(sample, "link_issue", input));
+  assert.deepEqual(link({ key: "acme-123" }), {
+    projectId: "app",
+    tracker: "jira",
+    host: "atlassian.net",
+    scope: "ACME",
     key: "ACME-123",
     url: "https://acme.atlassian.net/browse/ACME-123",
     alreadyLinked: false,
   });
-  assert.isTrue(link("ACME-123").alreadyLinked);
-  assert.isTrue(link("https://acme.atlassian.net/browse/ACME-9").alreadyLinked);
-  const unlink = (ticket: string) =>
-    decodeUnlinkTicket(t3Default(sample, "unlink_ticket", { ticket }));
-  assert.deepEqual(unlink("ACME-9"), { key: "ACME-9", wasLinked: true });
-  assert.isFalse(unlink("ACME-9").wasLinked);
+  assert.isTrue(link({ key: "ACME-123" }).alreadyLinked);
+  assert.isTrue(link({ url: "https://acme.atlassian.net/browse/ACME-9" }).alreadyLinked);
+  assert.deepEqual(
+    decodeListThreadIssues(t3Default(sample, "list_thread_issues", {})).issues.map(
+      ({ key, title }) => ({ key, title }),
+    ),
+    [
+      { key: "ACME-9", title: "Update the retry copy" },
+      { key: "ACME-123", title: "ACME-123" },
+    ],
+  );
+  const unlink = (input: Record<string, unknown>) =>
+    decodeUnlinkIssue(t3Default(sample, "unlink_issue", input));
+  assert.equal(unlink({ key: "ACME-9" }).wasLinked, true);
+  assert.equal(unlink({ key: "ACME-9" }).key, "ACME-9");
+  assert.isFalse(unlink({ key: "ACME-9" }).wasLinked);
 
   const priority = (input: Record<string, unknown>) =>
     decodeSetPriority(t3Default(sample, "set_thread_priority", input));
@@ -440,16 +457,23 @@ it("answers ticket tools in T3's result shapes, and refuses what T3 refuses", ()
   );
   assert.isUndefined(ticketToolFailure(sample, "set_thread_priority", { priority: null }));
   assert.include(
-    ticketToolFailure(sample, "link_ticket", {
-      ticket: "https://other.atlassian.net/browse/ACME-1",
-    }),
-    "different Jira site",
+    ticketToolFailure(sample, "link_issue", { url: "https://other.atlassian.net/browse/ACME-1" }),
+    "is not an issue on https://acme.atlassian.net",
   );
   assert.include(
-    ticketToolFailure(sample, "unlink_ticket", { ticket: "fix the bug" }),
-    "not a Jira ticket",
+    ticketToolFailure(sample, "unlink_issue", { key: "fix the bug" }),
+    "is not an issue on https://acme.atlassian.net",
   );
-  assert.isUndefined(ticketToolFailure(sample, "link_ticket", { ticket: "ACME-1" }));
+  assert.include(ticketToolFailure(sample, "link_issue", {}), "Pass either url, or key");
+  assert.isUndefined(ticketToolFailure(sample, "link_issue", { key: "ACME-1" }));
+  assert.isUndefined(
+    ticketToolFailure(sample, "unlink_issue", {
+      url: "https://acme.atlassian.net/browse/ACME-1",
+    }),
+  );
+  const noJira = makeSample(childCase, base);
+  assert.isUndefined(ticketToolFailure(noJira, "link_issue", { key: "fix the bug" }));
+  assert.deepEqual(t3Default(noJira, "link_issue", { key: "ACME-1" }), { ok: true });
 });
 
 it("grades a call T3 refused as not a success", () => {
@@ -495,6 +519,32 @@ it("builds the ticket cases in a Jira-connected world, each with authored Acme d
     );
     assert.doesNotThrow(() => buildMessages(makeSample(testCase, base)), testCase.id);
   }
+  assert.notMatch(JSON.stringify(cases.map((c) => c.expect)), /link_ticket|unlink_ticket/);
+});
+
+it("grades ticket linking by link_issue, passed the key or the Jira URL", () => {
+  const byId = (id: string) => ticketCases().find((c) => c.id === id)!.expect!;
+  const run = (tool: string, input: Record<string, unknown>) => ({
+    calls: [{ step: 1, tool, input, failed: false }],
+    text: "",
+    stopReason: "end_turn",
+  });
+  const link = byId("tickets-link-key-named-in-prompt");
+  assert.deepEqual(failed(link, run("link_issue", { key: "ACME-123" })), []);
+  assert.deepEqual(
+    failed(link, run("link_issue", { url: "https://acme.atlassian.net/browse/ACME-123" })),
+    [],
+  );
+  assert.deepEqual(failed(link, run("link_issue", { key: "acme-123" })), []);
+  assert.lengthOf(failed(link, run("link_issue", { key: "ACME-999" })), 1);
+  assert.lengthOf(failed(link, run("link_ticket", { ticket: "ACME-123" })), 1);
+  const unlink = byId("tickets-unlink-on-request");
+  assert.deepEqual(failed(unlink, run("unlink_issue", { key: "ACME-9" })), []);
+  assert.lengthOf(failed(unlink, run("unlink_ticket", { ticket: "ACME-9" })), 1);
+  assert.lengthOf(
+    failed(byId("tickets-background-ticket-not-linked"), run("link_issue", { key: "ACME-50" })),
+    1,
+  );
 });
 
 it("answers simple mocked commands itself and gives the simulator the sample's history", () => {
