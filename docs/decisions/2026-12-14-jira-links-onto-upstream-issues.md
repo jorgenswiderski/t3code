@@ -137,3 +137,11 @@ Personal loosenings in force: none.
 - **Status:** decided by the agent (Note)
 - **Stakes touched:** performance
 - **Work-up:** When every link on a thread is a synced Jira link, the web badge takes its shape from the stored sync and skips the per-row live issue read; any other mix (a GitHub issue, an unsynced or unreachable Jira link) falls back to upstream's live read, now in grey. Mobile cards never did a live issue read, so they show the Jira shapes from the sync and keep the plain issue glyph otherwise; adding live reads per mobile row would cost requests for little. A, as built; cheap to undo.
+
+### 20. Found in review: the Nitro mobile client's card badge also gets the Jira shapes
+
+- **Level:** Note
+- **Finding on:** entry 16
+- **Status:** decided by the agent (Note)
+- **Stakes touched:** taste
+- **Work-up:** The independent review found that apps/mobile-nitro's thread row still always drew the plain issue glyph (already grey, so never green), so its Jira cards would disagree with apps/mobile's. A. Apply the same shapes there, adding only the half-circle to its generated Android icon map (rerunning the generator also pulled in unrelated icon drift, left out). B. Leave Nitro on the plain glyph. A, as built.

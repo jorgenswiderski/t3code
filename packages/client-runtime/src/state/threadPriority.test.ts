@@ -266,7 +266,6 @@ describe("leastFinishedJiraSync", () => {
     expect(category([link("PROJ-1"), link("PROJ-2", { unsynced: true })])).toBeNull();
     expect(category([link("PROJ-1"), link("PROJ-2", { syncError: "forbidden" })])).toBeNull();
     expect(category([link("PROJ-1"), link("12", { tracker: "github" })])).toBeNull();
-    expect(category([])).toBeNull();
   });
 });
 

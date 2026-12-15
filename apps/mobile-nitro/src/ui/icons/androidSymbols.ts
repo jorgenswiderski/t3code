@@ -43,6 +43,7 @@ import sym_circle from "./android/circle.svg";
 import sym_circle_dashed from "./android/circle-dashed.svg";
 import sym_circle_dot from "./android/circle-dot.svg";
 import sym_circle_filled from "./android/circle-filled.svg";
+import sym_circle_half2 from "./android/circle-half2.svg";
 import sym_clock from "./android/clock.svg";
 import sym_cloud from "./android/cloud.svg";
 import sym_cpu from "./android/cpu.svg";
@@ -201,6 +202,7 @@ export const androidSymbolIcons: Record<string, ImageLoader> = {
   "circle.dashed.inset.filled": sym_circle_dot,
   "circle.fill": sym_circle_filled,
   "circle.inset.filled": sym_circle_dot,
+  "circle.lefthalf.filled": sym_circle_half2,
   clock: sym_clock,
   cloud: sym_cloud,
   cpu: sym_cpu,
