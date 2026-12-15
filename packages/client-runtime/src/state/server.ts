@@ -2687,10 +2687,6 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:check-otlp-endpoint",
       tag: WS_METHODS.serverCheckOtlpEndpoint,
     }),
-    testJiraConnection: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:test-jira-connection",
-      tag: WS_METHODS.serverTestJiraConnection,
-    }),
     checkSecretSource: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:check-secret-source",
       tag: WS_METHODS.serverCheckSecretSource,

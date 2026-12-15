@@ -1309,8 +1309,6 @@ export interface ThreadSearchSubject {
     /** Values such as URLs, matched only by the whole query. */
     readonly references?: ReadonlyArray<string>;
   }>;
-  /** Linked ticket keys, such as Jira's "EPG-242". */
-  readonly tickets?: ReadonlyArray<string>;
   /** Linked issues, matched only by a query naming one: its key ("#12", "ENG-12") or its link. */
   readonly issues?: ReadonlyArray<{
     readonly displayKey: string;
@@ -1533,7 +1531,6 @@ export interface ThreadSearchMatch {
 export type SearchMatchHintField =
   | "pull-request"
   | "issue"
-  | "ticket"
   | "branch"
   | "project"
   | "environment"
@@ -1586,11 +1583,6 @@ function matchHint(
       label: "PR",
       text: `#${pullRequest.number}${pullRequest.title ? ` ${pullRequest.title}` : ""}`,
     })),
-    ...(thread.tickets ?? []).map((key) => ({
-      field: "ticket" as const,
-      label: "Ticket",
-      text: key,
-    })),
     { field: "branch", label: "Branch", text: searchableBranch(thread.branch) },
     { field: "project", label: "Project", text: thread.projectTitle },
     { field: "environment", label: "Environment", text: thread.environmentLabel },
@@ -1635,7 +1627,6 @@ function threadSearchFields(thread: ThreadSearchSubject): ReadonlyArray<Weighted
     fields.push({ value: `#${pullRequest.number}`, weight: 1 });
     if (pullRequest.title) fields.push({ value: pullRequest.title, weight: 0.5 });
   }
-  for (const key of thread.tickets ?? []) fields.push({ value: key, weight: 0.6 });
   const branch = searchableBranch(thread.branch);
   if (branch) fields.push({ value: branch, weight: 0.6 });
   if (thread.projectTitle) {

@@ -1,14 +1,12 @@
 import type { ContextMenuItem, KeybindingCommand, ThreadGroup } from "@t3tools/contracts";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import {
-  LINK_TICKET_MENU_ID,
   PRIORITY_CLEAR_MENU_ID,
   PRIORITY_GLYPHS_MENU_ID,
   PRIORITY_MENU_ID,
   PRIORITY_SET_MENU_PREFIX,
-  UNLINK_TICKET_MENU_PREFIX,
   type threadPriorityMenu,
-} from "@t3tools/client-runtime/state/thread-ticket-presentation";
+} from "@t3tools/client-runtime/state/thread-priority-presentation";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../i18n/messages";
@@ -32,9 +30,7 @@ export type ThreadActionMenuId =
   | "priority"
   | "priority:clear"
   | "priority:glyphs"
-  | "link-ticket"
   | `priority:set:${string}`
-  | `unlink-ticket:${string}`
   | GroupMenuId
   | "rename"
   | "regenerate-title"
@@ -116,29 +112,20 @@ export function buildDraftActionMenuItems(
   ];
 }
 
-export interface ThreadTicketMenuState {
-  /** Null when the thread's environment cannot set priority. */
-  readonly priority: ReturnType<typeof threadPriorityMenu> | null;
-  readonly canLink: boolean;
-  /** The glyph dialog belongs to the Jira settings, so it's offered only while Jira is connected. */
-  readonly canCustomizeGlyphs: boolean;
-  readonly links: ReadonlyArray<{ readonly key: string; readonly label: string }>;
-}
+export type ThreadPriorityMenuState = ReturnType<typeof threadPriorityMenu>;
 
-const TICKET_MENU_LABEL_LIMIT = 48;
-
-function ticketMenuItems(
-  tickets: ThreadTicketMenuState | undefined,
+function priorityMenuItems(
+  priority: ThreadPriorityMenuState | undefined,
   resolve: MessageResolver,
 ): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
-  if (!tickets) return [];
-  const items: ContextMenuItem<ThreadActionMenuId>[] = [];
-  if (tickets.priority) {
-    const { entries, canClear, currentLabel } = tickets.priority;
-    items.push({
+  if (!priority) return [];
+  const { entries, canClear, currentLabel } = priority;
+  return [
+    {
       id: PRIORITY_MENU_ID,
       label: resolve(msg({ context: "submenu, set the thread's priority" })`Priority`),
       icon: "flag",
+      separatorBefore: true,
       ...(currentLabel ? { detail: currentLabel } : {}),
       children: [
         ...entries.map(({ ref, checked }) => ({
@@ -152,38 +139,14 @@ function ticketMenuItems(
           disabled: !canClear,
           separatorBefore: entries.length > 0,
         },
-        ...(tickets.canCustomizeGlyphs
-          ? [
-              {
-                id: PRIORITY_GLYPHS_MENU_ID,
-                label: resolve(msg("Customize glyphs…")),
-                separatorBefore: true,
-              } satisfies ContextMenuItem<ThreadActionMenuId>,
-            ]
-          : []),
+        {
+          id: PRIORITY_GLYPHS_MENU_ID,
+          label: resolve(msg("Priority glyphs…")),
+          separatorBefore: true,
+        },
       ],
-    });
-  }
-  if (tickets.canLink) {
-    items.push({
-      id: LINK_TICKET_MENU_ID,
-      label: resolve(msg("Link Jira ticket…")),
-      icon: "link",
-    });
-  }
-  for (const link of tickets.links) {
-    const label =
-      link.label.length > TICKET_MENU_LABEL_LIMIT
-        ? `${link.label.slice(0, TICKET_MENU_LABEL_LIMIT - 1)}…`
-        : link.label;
-    items.push({
-      id: `${UNLINK_TICKET_MENU_PREFIX}${link.key}`,
-      label: resolve(msg`Unlink ${{ ticket: label }}`),
-      icon: "unlink",
-    });
-  }
-  const [first, ...rest] = items;
-  return first ? [{ ...first, separatorBefore: true }, ...rest] : [];
+    },
+  ];
 }
 
 export interface ThreadActionMenuState {
@@ -225,8 +188,8 @@ export interface ThreadActionMenuState {
   readonly canMoveWorkspace?: boolean;
   /** A No project thread with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
-  /** Absent means no ticket items. */
-  readonly tickets?: ThreadTicketMenuState | undefined;
+  /** Absent means no priority item. */
+  readonly priority?: ThreadPriorityMenuState | undefined;
   /** Only for the open thread's menu: elsewhere these shortcuts would act on another thread. */
   readonly shortcutLabel?: (command: KeybindingCommand) => string | null;
 }
@@ -550,7 +513,7 @@ export function buildSidebarThreadMenuItems(
   ];
   const groupedItems = joinMenuGroups([
     status,
-    ticketMenuItems(state.tickets, resolve).map(
+    priorityMenuItems(state.priority, resolve).map(
       ({ icon: _icon, separatorBefore: _separator, ...item }) => item,
     ),
     [
@@ -691,7 +654,7 @@ export function buildThreadActionMenuItems(
     ...(state.grouped !== undefined
       ? buildGroupMenuItems({ grouped: state.grouped, groups: state.groups ?? [] }, resolve)
       : []),
-    ...ticketMenuItems(state.tickets, resolve),
+    ...priorityMenuItems(state.priority, resolve),
     {
       id: "rename",
       label: resolve(msg("Rename thread")),

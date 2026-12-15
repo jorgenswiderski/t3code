@@ -61,7 +61,7 @@ import {
   THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
   THREAD_HISTORY_TURN_SNAPSHOT_ROW_LIMIT,
 } from "./threadHistoryPaging.ts";
-import { makeTicketLink } from "./testkit/ticketFixtures.ts";
+import { makeLegacyTicketLink } from "./testkit/issueLinkFixtures.ts";
 import { buildBoundedThreadStreamSnapshot } from "./ThreadStream.ts";
 
 import { layerReaderDatabase, traceSqlRouting } from "../persistence/testkit/SqliteRouting.ts";
@@ -2578,7 +2578,7 @@ const backgroundThreadUpdatesKeepTimestamp = Effect.gen(function* () {
       ProjectionStore.threadShellFromProjection(projection),
     ] as const;
   });
-  const ticketLinks = [makeTicketLink()];
+  const ticketLinks = [makeLegacyTicketLink()];
   yield* store.apply({
     id: EventId.make("event:background-updates:ticket-links-updated"),
     type: "thread.ticket-links-updated",
@@ -2586,8 +2586,9 @@ const backgroundThreadUpdatesKeepTimestamp = Effect.gen(function* () {
     occurredAt: DateTime.add(createdAt, { minutes: 60 }),
     payload: { ...reordered.thread, ticketLinks },
   });
+  assert.deepEqual((yield* readActivity).thread.ticketLinks, ticketLinks);
   for (const shell of yield* shellsOf) {
-    assert.deepEqual(shell?.ticketLinks, ticketLinks);
+    assert.notProperty(shell ?? {}, "ticketLinks");
     assert.isUndefined(shell?.priority);
   }
   const priority = { user: { id: "2", name: "High" }, agent: null };

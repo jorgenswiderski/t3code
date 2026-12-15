@@ -76,7 +76,7 @@ import { useRetryEnvironment } from "../connection/useRetryEnvironment";
 import { useEnvironmentPresentation } from "../../state/presentation";
 import { useRemoteEnvironmentRuntime } from "../../state/use-remote-environment-registry";
 import { useKnownTerminalSessions } from "../../state/use-terminal-session";
-import { ticketUiAvailability } from "@t3tools/client-runtime/state/thread-ticket-presentation";
+import { priorityUiAvailability } from "@t3tools/client-runtime/state/thread-priority-presentation";
 import { uuidv4 } from "../../lib/uuid";
 import {
   isAtomCommandInterrupted,
@@ -1540,11 +1540,11 @@ function ThreadRouteContent(
               hasSubagents={hasSubagents}
               onOpenAgentsInspector={handleOpenAgentsInspector}
               onReturnToThread={props.onReturnToThread}
-              onOpenTickets={
-                creationState === null && ticketUiAvailability(serverConfig).priority
+              onOpenPriority={
+                creationState === null && priorityUiAvailability(serverConfig).priority
                   ? () => {
                       Keyboard.dismiss();
-                      navigation.navigate("ThreadTickets", {
+                      navigation.navigate("ThreadPriority", {
                         environmentId: String(selectedThread.environmentId),
                         threadId: String(selectedThread.id),
                       });

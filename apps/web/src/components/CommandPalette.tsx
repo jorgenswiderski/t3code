@@ -88,7 +88,6 @@ import {
   PlugIcon,
   SquarePenIcon,
   TextSearchIcon,
-  UnlinkIcon,
   UserPlusIcon,
   WorkflowIcon,
 } from "lucide-react";
@@ -288,15 +287,13 @@ import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { Checkbox } from "./ui/checkbox";
 import { ProjectFilePicker } from "./files/ProjectFilePicker";
 import { openLinkPullRequestDialog } from "./pullRequest/LinkPullRequestDialog";
-import { openLinkTicketDialog } from "./tickets/linkTicketDialogState";
 import { openPriorityGlyphsDialog } from "./tickets/priorityGlyphsDialogState";
-import { useThreadTicketActions } from "~/hooks/useThreadTicketActions";
+import { useThreadPriorityActions } from "~/hooks/useThreadPriorityActions";
 import { ticketPriorityScaleOf } from "@t3tools/client-runtime/state/thread-priority";
 import {
+  priorityUiAvailability,
   threadPriorityMenu,
-  ticketUiAvailability,
-  visibleTicketChips,
-} from "@t3tools/client-runtime/state/thread-ticket-presentation";
+} from "@t3tools/client-runtime/state/thread-priority-presentation";
 import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
 import { openUseInAnotherApp } from "./mcp/useInAnotherAppDialogStore";
@@ -611,7 +608,7 @@ function OpenCommandPaletteDialog(props: {
     activeThread?.environmentId ?? ("" as EnvironmentId),
     AuthOrchestrationOperateScope,
   );
-  const { setThreadPriority, unlinkThreadTicket } = useThreadTicketActions();
+  const { setThreadPriority } = useThreadPriorityActions();
   const canShareActiveThreadWithGuest = useAtomValue(
     canShareWithGuestAtom(activeThread?.environmentId ?? ("" as EnvironmentId)),
   );
@@ -1818,8 +1815,7 @@ function OpenCommandPaletteDialog(props: {
         useRightPanelStore.getState().open(threadRef, "subagents");
       },
     });
-    const availability = ticketUiAvailability(activeThreadServerConfig);
-    if (availability.priority) {
+    if (priorityUiAvailability(activeThreadServerConfig).priority) {
       const menu = threadPriorityMenu(
         activeThread,
         ticketPriorityScaleOf(activeThreadServerConfig),
@@ -1859,54 +1855,17 @@ function OpenCommandPaletteDialog(props: {
                 disabled: !menu.canClear,
                 run: () => setThreadPriority(threadRef, null),
               },
-              ...(availability.jiraConnected
-                ? [
-                    {
-                      kind: "action" as const,
-                      value: "action:thread-priority:glyphs",
-                      searchTerms: ["glyph", "icon", "customize", "priority"],
-                      title: gt`Customize glyphs…`,
-                      icon: <span aria-hidden className={ITEM_ICON_CLASS} />,
-                      run: async () => openPriorityGlyphsDialog(threadRef.environmentId),
-                    },
-                  ]
-                : []),
+              {
+                kind: "action" as const,
+                value: "action:thread-priority:glyphs",
+                searchTerms: ["glyph", "icon", "customize", "priority"],
+                title: gt`Priority glyphs…`,
+                icon: <span aria-hidden className={ITEM_ICON_CLASS} />,
+                run: async () => openPriorityGlyphsDialog(threadRef.environmentId),
+              },
             ],
           },
         ],
-      });
-    }
-    if (availability.linkTicket) {
-      actionItems.push({
-        kind: "action",
-        value: "action:link-jira-ticket",
-        searchTerms: ["link", "jira", "ticket", "issue", "attach"],
-        title: gt`Link Jira ticket to thread`,
-        icon: <LinkIcon className={ITEM_ICON_CLASS} />,
-        disabled: !canOperateActiveThread,
-        run: async () => {
-          openLinkTicketDialog(threadRef);
-        },
-      });
-    }
-    // Existing links stay removable whatever the Jira state.
-    for (const chip of visibleTicketChips(
-      activeThread.ticketLinks,
-      {
-        jiraConnected: availability.jiraConnected,
-        siteUrl: activeThreadServerConfig?.settings.jira?.siteUrl ?? null,
-      },
-      messages,
-    )) {
-      actionItems.push({
-        kind: "action",
-        value: `action:unlink-jira-ticket:${chip.key}`,
-        searchTerms: ["unlink", "remove", "jira", "ticket", chip.key],
-        title: gt`Unlink ${{ ticket: chip.key }}`,
-        ...(chip.title ? { description: chip.title } : {}),
-        icon: <UnlinkIcon className={ITEM_ICON_CLASS} />,
-        disabled: !canOperateActiveThread,
-        run: () => unlinkThreadTicket(threadRef, chip.key),
       });
     }
   }

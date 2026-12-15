@@ -36,12 +36,10 @@ import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { canSnooze, type SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import { shouldRecedeThreadListRow } from "@t3tools/client-runtime/state/thread-status";
 import {
-  parseTicketMenuAction,
-  threadCardTicket,
   threadHasTicketData,
   threadPriorityIndicator,
   threadPriorityMenu,
-} from "@t3tools/client-runtime/state/thread-ticket-presentation";
+} from "@t3tools/client-runtime/state/thread-priority-presentation";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import type { MenuAction } from "@react-native-menu/menu";
 import { StackActions, useNavigation } from "@react-navigation/native";
@@ -95,10 +93,10 @@ import {
 } from "../../state/thread-pr-presentation";
 import { useThreadPr } from "../../state/use-thread-pr";
 import {
+  environmentPriorityUiAvailableAtom,
   environmentTicketPriorityGlyphsAtom,
   environmentTicketPriorityScaleAtom,
-  environmentTicketUiLevelAtom,
-} from "../../state/thread-tickets";
+} from "../../state/thread-priority";
 import { useSwipeRowDormant } from "../home/swipe-row-activation";
 import { ThreadSwipeable } from "../home/thread-swipe-actions";
 import { buildThreadTitleRegenerationMenuItems } from "./thread-title-regeneration-menu";
@@ -123,10 +121,9 @@ import {
 } from "./threadListV2";
 import { QueuedMessageIcon } from "./queued-message-icon";
 import { shouldFadeThreadRow } from "./thread-row-emphasis";
-import { buildTicketMenuItems } from "./thread-ticket-menu";
+import { buildPriorityMenuItems } from "./thread-ticket-menu";
 import { ThreadPriorityGlyph } from "./ThreadPriorityGlyph";
-import { ThreadCardTicketChip, threadCardTicketAccessibilityLabel } from "./ThreadTicketRows";
-import { useThreadTicketActions } from "./useThreadTicketActions";
+import { useThreadPriorityActions } from "./useThreadPriorityActions";
 import { ThreadSearchMatchExcerpt } from "./thread-search-match";
 import {
   ThreadHostPressureIcon,
@@ -1220,29 +1217,15 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   }, [onOpenThreadPullRequests, pr, thread]);
 
   const navigation = useNavigation();
-  const ticketActions = useThreadTicketActions(thread);
-  const ticketUiLevel = useAtomValue(environmentTicketUiLevelAtom(thread.environmentId));
+  const priorityActions = useThreadPriorityActions(thread);
+  const priorityAvailable = useAtomValue(environmentPriorityUiAvailableAtom(thread.environmentId));
   const ticketScale = useAtomValue(environmentTicketPriorityScaleAtom(thread.environmentId));
   const glyphSettings = useAtomValue(environmentTicketPriorityGlyphsAtom(thread.environmentId));
-  const { priority: threadPriority, ticketLinks } = thread;
+  const { priority: threadPriority, issues } = thread;
   // Rows without ticket data skip the indicator work; the menu still needs the scale to offer one.
   const priorityIndicator =
-    variant === "card" && threadHasTicketData({ priority: threadPriority, ticketLinks })
-      ? threadPriorityIndicator(
-          { priority: threadPriority, ticketLinks },
-          ticketScale,
-          glyphSettings,
-        )
-      : null;
-  // The ticket chip takes the same gate: card rows with ticket data on a ticket-capable environment.
-  const cardTicket =
-    variant === "card" &&
-    ticketUiLevel !== "off" &&
-    threadHasTicketData({ priority: threadPriority, ticketLinks })
-      ? threadCardTicket({ priority: threadPriority, ticketLinks }, ticketScale, {
-          jiraConnected: ticketUiLevel === "link",
-          siteUrl: null,
-        })
+    variant === "card" && threadHasTicketData({ priority: threadPriority, issues })
+      ? threadPriorityIndicator({ priority: threadPriority, issues }, ticketScale, glyphSettings)
       : null;
 
   const theme = useUniwindTheme();
@@ -1316,11 +1299,11 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     },
     m,
   );
-  const ticketAccessibilityLabel = `${baseAccessibilityLabel}${priorityIndicator ? `, ${priorityIndicator.accessibilityLabel}` : ""}${cardTicket ? `, ${threadCardTicketAccessibilityLabel(cardTicket, m)}` : ""}`;
+  const priorityAccessibilityLabel = `${baseAccessibilityLabel}${priorityIndicator ? `, ${priorityIndicator.accessibilityLabel}` : ""}`;
   const threadAccessibilityLabel =
     hostPressure === null
-      ? ticketAccessibilityLabel
-      : `${ticketAccessibilityLabel}, ${hostPressure.title}`;
+      ? priorityAccessibilityLabel
+      : `${priorityAccessibilityLabel}, ${hostPressure.title}`;
   // The group heading is drawn inside its first row, so that row announces it.
   const rowAccessibilityLabel = props.outline?.heading
     ? `${props.outline.heading}, ${threadAccessibilityLabel}`
@@ -1535,17 +1518,17 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       isRegeneratingTitle,
     ],
   );
-  const ticketMenuItems = useMemo<MenuAction[]>(
+  const priorityMenuItems = useMemo<MenuAction[]>(
     () =>
-      buildTicketMenuItems(
+      buildPriorityMenuItems(
         {
-          uiLevel: ticketUiLevel,
-          canOperate: ticketActions.canOperate,
-          priorityMenu: threadPriorityMenu({ priority: threadPriority, ticketLinks }, ticketScale),
+          priorityAvailable,
+          canOperate: priorityActions.canOperate,
+          priorityMenu: threadPriorityMenu({ priority: threadPriority, issues }, ticketScale),
         },
         m,
       ),
-    [m, ticketUiLevel, ticketActions.canOperate, ticketScale, threadPriority, ticketLinks],
+    [m, priorityAvailable, priorityActions.canOperate, ticketScale, threadPriority, issues],
   );
   const menuActions = useMemo<MenuAction[]>(() => {
     const localized = (action: UnresolvedMenuAction): MenuAction => ({
@@ -1621,7 +1604,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     ];
     const archiveAction = localized(LEGACY_MENU_ACTIONS[0]!);
     const shared = {
-      secondary: [...secondaryMetaItems, ...ticketMenuItems],
+      secondary: [...secondaryMetaItems, ...priorityMenuItems],
       handOff: handOffActions,
     };
     const trailingWithArchive = [...copyActions, ...autoSettleMenuItems, archiveAction];
@@ -1709,22 +1692,11 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     m,
     swipeActions.secondary,
     thread.branch,
-    ticketMenuItems,
+    priorityMenuItems,
   ]);
   const handleMenuAction = useCallback(
     ({ nativeEvent }: { readonly nativeEvent: { readonly event: string } }) => {
-      const ticketAction = parseTicketMenuAction(nativeEvent.event);
-      if (ticketAction !== null) {
-        if (ticketAction.type === "open-tickets") {
-          navigation.navigate("ThreadTickets", {
-            environmentId: String(thread.environmentId),
-            threadId: String(thread.id),
-          });
-        } else {
-          ticketActions.handleTicketMenuAction(nativeEvent.event);
-        }
-        return;
-      }
+      if (priorityActions.handlePriorityMenuAction(nativeEvent.event)) return;
       if (nativeEvent.event === "select") {
         onStartMultiSelect?.(thread);
         return;
@@ -1804,7 +1776,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       }
     },
     [
-      ticketActions,
+      priorityActions,
       gt,
       m,
       onNewThreadOnBranch,
@@ -1928,25 +1900,6 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         : null,
     environmentLabel: props.environmentLabel,
     environmentMachine: props.environmentMachine,
-    ticketChip: cardTicket ? (
-      <ThreadCardTicketChip
-        chip={cardTicket.chip}
-        others={cardTicket.others}
-        selected={selected}
-        mutedTintClassName={rowAppearance.mutedIconTintClassName}
-        selectedTintClassName={selectedThreadRowColors.iconTintClassName}
-        mutedTextClassName={
-          selected
-            ? selectedThreadRowColors.mutedForegroundClassName
-            : rowAppearance.mutedForegroundClassName
-        }
-        faintTextClassName={
-          selected
-            ? selectedThreadRowColors.mutedForegroundClassName
-            : rowAppearance.tertiaryForegroundClassName
-        }
-      />
-    ) : null,
     agents: providerInstance
       ? {
           instance: providerInstance,
@@ -2493,8 +2446,6 @@ export interface ThreadRowItemContent {
   readonly pullRequestAction?: { readonly label: string; readonly onPress: () => void } | null;
   readonly environmentLabel: string | null;
   readonly environmentMachine?: EnvironmentMachineKind | undefined;
-  /** The card's Jira ticket chip, shown before the environment. */
-  readonly ticketChip?: ReactNode;
   readonly agents: {
     readonly instance: ThreadRowProviderInstance;
     readonly iconUrl: string | null | undefined;
@@ -2606,13 +2557,7 @@ export function threadRowItemNode(
           )}
         </View>
       ) : null;
-      if (!content.ticketChip) return environment;
-      return (
-        <View className="min-w-0 flex-row items-center gap-2">
-          {content.ticketChip}
-          {environment}
-        </View>
-      );
+      return environment;
     }
     case "branch":
       return content.branch ? (

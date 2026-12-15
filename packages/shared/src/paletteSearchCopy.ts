@@ -10,7 +10,6 @@ const MATCH_HINT_LABELS: Readonly<Record<SearchMatchHintField, string | Msg>> = 
   project: msg("Project"),
   environment: msg("Environment"),
   reference: msg("ID or link"),
-  ticket: msg("Ticket"),
 };
 
 /** @public */

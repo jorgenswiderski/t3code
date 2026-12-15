@@ -18,7 +18,8 @@ import { DeviceService } from "../device/DeviceService.ts";
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
 import { GitManager } from "../git/GitManager.ts";
 import { GitWorkflowService } from "../git/GitWorkflowService.ts";
-import { JiraService } from "../jira/JiraService.ts";
+import { IssuePriorityScale } from "../issue/IssuePriorityScale.ts";
+import { JiraConnection } from "../issue/JiraConnection.ts";
 import { HostResources } from "../resourceTelemetry/HostResources.ts";
 import { McpSignIn } from "../mcpApps/McpSignIn.ts";
 import { TaskFolders } from "../workspace/TaskFolders.ts";
@@ -37,7 +38,7 @@ import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts"
 import { ThreadImportService } from "../orchestration-v2/ThreadImportService.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { ThreadSearch } from "../orchestration-v2/ThreadSearch.ts";
-import { ThreadTicketService } from "../orchestration-v2/ThreadTicketService.ts";
+import { ThreadPriorityService } from "../orchestration-v2/ThreadPriorityService.ts";
 import { PeerForwarding } from "../peer/PeerForwarding.ts";
 import { PeerLinkRequests } from "../peer/PeerLinkRequests.ts";
 import { PeerLinks } from "../peer/PeerLinks.ts";
@@ -75,7 +76,8 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(EnvironmentThemeService)({}),
   Layer.mock(GitVcsDriver)({}),
   Layer.mock(GitWorkflowService)({}),
-  Layer.mock(JiraService)({}),
+  Layer.mock(JiraConnection)({}),
+  Layer.mock(IssuePriorityScale)({}),
   Layer.mock(HostResources)({}),
   Layer.mock(McpSignIn)({}),
   Layer.mock(TaskFolders)({}),
@@ -115,7 +117,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(ThreadImportService)({}),
   HandoffTestkit.layerUnused,
   Layer.mock(ThreadManagementService)({}),
-  Layer.mock(ThreadTicketService)({}),
+  Layer.mock(ThreadPriorityService)({}),
   Layer.mock(ThreadSearch)({}),
   Layer.mock(VcsStatusBroadcaster)({}),
 ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));

@@ -1,4 +1,4 @@
-import type { ThreadPriorityIndicator } from "@t3tools/client-runtime/state/thread-ticket-presentation";
+import type { ThreadPriorityIndicator } from "@t3tools/client-runtime/state/thread-priority-presentation";
 import type { PriorityGlyph } from "@t3tools/contracts";
 import { View } from "react-native";
 

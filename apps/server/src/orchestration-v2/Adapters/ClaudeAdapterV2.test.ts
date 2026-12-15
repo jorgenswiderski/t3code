@@ -346,6 +346,8 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
         : "";
     };
     assert.include(appended(true), "<ticket_linking>");
+    assert.include(appended(true), "with link_issue");
+    assert.notMatch(appended(true), /\b(?:link|unlink)_ticket\b/);
     assert.notInclude(appended(false), "<ticket_linking>");
   });
 

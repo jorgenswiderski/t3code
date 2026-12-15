@@ -1,13 +1,17 @@
 /**
  * Jira Cloud's REST API (v3), signed with the account email and API token saved in Settings and
- * sent to the site saved beside them. Jira writes its refusals for people, so they pass through.
+ * sent to the site saved beside them, or through Atlassian's gateway when the site refuses a
+ * scoped token. Jira writes its refusals for people, so they pass through.
  */
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- a sync hash keeps a Digest service out of the JiraApi layer's requirements.
+import * as NodeCrypto from "node:crypto";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { type IssueCommentAudience, IssueTrackerKind } from "@t3tools/contracts";
@@ -18,12 +22,17 @@ import {
 import * as IssueTrackerHost from "@t3tools/source-control-core/server/IssueTrackerHost";
 
 import type { AdfNode } from "./adf.ts";
+import { JiraFields, pickRankFieldId } from "./jiraSnapshots.ts";
 
 export const KIND = IssueTrackerKind.make("jira");
 const REQUEST_TIMEOUT = "30 seconds";
 const PAGE = 100;
 /** Pages read of a list that only feeds a picker; past it the list is reported truncated. */
 const MAX_PAGES = 5;
+/** Jira's bulk fetch reads at most this many issues per request. */
+export const MAX_KEYS_PER_REQUEST = 100;
+/** Scoped API tokens are refused by the site itself and work only through Atlassian's gateway. */
+const JIRA_GATEWAY = "https://api.atlassian.com/ex/jira";
 
 const User = Schema.Struct({
   accountId: Schema.String,
@@ -112,6 +121,36 @@ const ErrorBody = Schema.fromJsonString(
   }),
 );
 const decodeErrorBody = Schema.decodeUnknownOption(ErrorBody);
+
+const TenantInfo = Schema.Struct({
+  cloudId: Schema.String.check(
+    Schema.isPattern(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i),
+  ),
+});
+
+const BulkFetch = Schema.Struct({
+  issues: Schema.optional(Schema.NullOr(Schema.Array(Schema.Unknown))),
+  issueErrors: Schema.optional(
+    Schema.NullOr(
+      Schema.Array(
+        Schema.Struct({
+          issueIdOrKey: Schema.optional(Schema.NullOr(Schema.String)),
+          key: Schema.optional(Schema.NullOr(Schema.String)),
+          id: Schema.optional(Schema.NullOr(Schema.String)),
+          status: Schema.optional(Schema.NullOr(Schema.Number)),
+        }),
+      ),
+    ),
+  ),
+});
+
+const Priorities = Schema.Array(
+  Schema.Struct({
+    id: Schema.String,
+    name: Schema.String,
+    iconUrl: Schema.optional(Schema.NullOr(Schema.String)),
+  }),
+);
 
 interface JiraSite {
   readonly origin: string;
@@ -242,6 +281,31 @@ export class JiraApi extends Context.Service<
     readonly findUsers: (
       query: string,
     ) => Effect.Effect<ReadonlyArray<JiraUser>, IssueTrackerError>;
+    /** Raw issues by key, `MAX_KEYS_PER_REQUEST` to a request; keys Jira could not read are in `issueErrors`. */
+    readonly bulkFetch: (
+      keys: ReadonlyArray<string>,
+      fields: ReadonlyArray<string>,
+    ) => Effect.Effect<
+      {
+        readonly issues: ReadonlyArray<unknown>;
+        readonly issueErrors: ReadonlyArray<{
+          readonly key: string;
+          readonly status: number | null;
+        }>;
+      },
+      IssueTrackerError
+    >;
+    /** Every priority on the site, in Jira's order. */
+    readonly priorities: Effect.Effect<
+      ReadonlyArray<{
+        readonly id: string;
+        readonly name: string;
+        readonly iconUrl: string | null;
+      }>,
+      IssueTrackerError
+    >;
+    /** The LexoRank field boards sort by, read once per site. */
+    readonly rankFieldId: Effect.Effect<string | null, IssueTrackerError>;
   }
 >()("@t3tools/issue-tracker-jira/server/JiraApi") {}
 
@@ -258,6 +322,52 @@ export const make = Effect.gen(function* () {
       ),
       Effect.flatMap((credential) => toSite(operation, credential)),
     );
+
+  // Keyed by a hash of the whole credential, so a replaced token is checked again.
+  const routes = yield* Ref.make(new Map<string, string>());
+  const rankFields = yield* Ref.make(new Map<string, string | null>());
+
+  /**
+   * Where requests for this credential go: the site, unless the site refuses the token on an
+   * endpoint that never answers anonymously and Atlassian's gateway knows the site's cloud id.
+   */
+  const routeFor = Effect.fn("JiraApi.routeFor")(function* (site: JiraSite) {
+    const key = NodeCrypto.createHash("sha256")
+      .update(`${site.origin}\u0000${site.email}\u0000${site.token}`)
+      .digest("base64url");
+    const known = (yield* Ref.get(routes)).get(key);
+    if (known !== undefined) return known;
+    const remember = (base: string) =>
+      Ref.update(routes, (current) => new Map(current).set(key, base)).pipe(Effect.as(base));
+    const checked = yield* httpClient
+      .execute(
+        HttpClientRequest.get(`${site.origin}/rest/api/3/myself`).pipe(
+          HttpClientRequest.acceptJson,
+          HttpClientRequest.basicAuth(site.email, site.token),
+        ),
+      )
+      .pipe(Effect.timeout(REQUEST_TIMEOUT), Effect.option);
+    if (Option.isNone(checked)) return site.origin;
+    const status = checked.value.status;
+    if (status >= 200 && status < 300) return yield* remember(site.origin);
+    // A rate limit or outage says nothing about the token, so the next request checks again.
+    if (status !== 401) return site.origin;
+    // The cloud id is public, so the credential is not sent for it.
+    const tenant = yield* httpClient
+      .execute(
+        HttpClientRequest.get(`${site.origin}/_edge/tenant_info`).pipe(
+          HttpClientRequest.acceptJson,
+        ),
+      )
+      .pipe(
+        Effect.flatMap(HttpClientResponse.schemaBodyJson(TenantInfo)),
+        Effect.timeout(REQUEST_TIMEOUT),
+        Effect.option,
+      );
+    return Option.isNone(tenant)
+      ? site.origin
+      : yield* remember(`${JIRA_GATEWAY}/${tenant.value.cloudId}`);
+  });
 
   const refusal = Effect.fn("JiraApi.refusal")(function* (
     operation: string,
@@ -309,7 +419,8 @@ export const make = Effect.gen(function* () {
       request.credential === undefined
         ? yield* storedSite(operation)
         : yield* toSite(operation, request.credential);
-    const base = HttpClientRequest.make(request.method)(`${site.origin}${request.path}`, {
+    const route = yield* routeFor(site);
+    const base = HttpClientRequest.make(request.method)(`${route}${request.path}`, {
       urlParams: Object.entries(request.query ?? {}).flatMap(([key, value]) =>
         value === undefined ? [] : [[key, String(value)] as const],
       ),
@@ -546,6 +657,48 @@ export const make = Effect.gen(function* () {
       query: { query, maxResults: 20 },
     });
 
+  const bulkFetch: JiraApi["Service"]["bulkFetch"] = (keys, fields) =>
+    Effect.forEach(
+      Array.from({ length: Math.ceil(keys.length / MAX_KEYS_PER_REQUEST) }, (_, index) =>
+        keys.slice(index * MAX_KEYS_PER_REQUEST, (index + 1) * MAX_KEYS_PER_REQUEST),
+      ),
+      (chunk) =>
+        send("bulkFetch", BulkFetch, {
+          method: "POST",
+          path: "/rest/api/3/issue/bulkfetch",
+          body: { issueIdsOrKeys: chunk, fields, fieldsByKeys: false },
+        }),
+    ).pipe(
+      Effect.map((pages) => ({
+        issues: pages.flatMap((page) => page.issues ?? []),
+        issueErrors: pages.flatMap((page) =>
+          (page.issueErrors ?? []).flatMap((error) => {
+            const key = error.issueIdOrKey ?? error.key ?? error.id;
+            return key == null ? [] : [{ key, status: error.status ?? null }];
+          }),
+        ),
+      })),
+    );
+
+  // /priority/search needs the admin scope manage:jira-configuration; this list needs only read:priority:jira.
+  const priorities: JiraApi["Service"]["priorities"] = send("priorities", Priorities, {
+    method: "GET",
+    path: "/rest/api/3/priority",
+  }).pipe(
+    Effect.map((values) => values.map((value) => ({ ...value, iconUrl: value.iconUrl ?? null }))),
+  );
+
+  const rankFieldId: JiraApi["Service"]["rankFieldId"] = Effect.gen(function* () {
+    const origin = (yield* storedSite("rankFieldId")).origin;
+    const known = (yield* Ref.get(rankFields)).get(origin);
+    if (known !== undefined) return known;
+    const id = pickRankFieldId(
+      yield* send("rankFieldId", JiraFields, { method: "GET", path: "/rest/api/3/field" }),
+    );
+    yield* Ref.update(rankFields, (current) => new Map(current).set(origin, id));
+    return id;
+  });
+
   return JiraApi.of({
     origin: storedSite("origin").pipe(Effect.map((site) => site.origin)),
     myself,
@@ -562,6 +715,9 @@ export const make = Effect.gen(function* () {
     labels,
     assignable,
     findUsers,
+    bulkFetch,
+    priorities,
+    rankFieldId,
   });
 });
 

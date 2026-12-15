@@ -3,8 +3,8 @@ import * as Schema from "effect/Schema";
 
 import { IsoDateTime, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { SettingsSecretValue } from "./settingsSecretValue.ts";
-import { PriorityRef } from "./threadTicket.ts";
 
+// Legacy: the site URL and settings shape stay for `LegacyTicketImport` and the connection status; the old Jira client is gone.
 const JIRA_CLOUD_HOST = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+atlassian\.net$/;
 
 /** A Jira Cloud site's https origin; a bare host gets https, and any path (a pasted board URL) is dropped. */
@@ -28,39 +28,12 @@ export function normalizeJiraSiteUrl(input: string): string | null {
   }
 }
 
-/** The classic read-only scopes that cover every Jira call T3 Code makes; the quick setup. */
-export const JIRA_CLASSIC_TOKEN_SCOPES = ["read:jira-work", "read:jira-user"] as const;
-
-/** The granular read-only scopes that cover the same calls; the tightest setup. */
-export const JIRA_GRANULAR_TOKEN_SCOPES = [
-  "read:application-role:jira",
-  "read:avatar:jira",
-  "read:field:jira",
-  "read:field-configuration:jira",
-  "read:group:jira",
-  "read:issue:jira",
-  "read:issue-meta:jira",
-  "read:issue-security-level:jira",
-  "read:issue-type:jira",
-  "read:issue-type-hierarchy:jira",
-  "read:issue.changelog:jira",
-  "read:issue.vote:jira",
-  "read:priority:jira",
-  "read:project:jira",
-  "read:project-category:jira",
-  "read:project.component:jira",
-  "read:project.property:jira",
-  "read:project-version:jira",
-  "read:status:jira",
-  "read:user:jira",
-] as const;
-
 export const JiraSiteUrl = TrimmedNonEmptyString.check(
   Schema.makeFilter((value) => normalizeJiraSiteUrl(value) === value),
 );
 
 export const JiraSettings = Schema.Struct({
-  // Stored leniently so an odd saved value cannot fail the whole settings file; JiraService normalizes.
+  // Stored leniently so an odd saved value cannot fail the whole settings file; the import normalizes.
   siteUrl: TrimmedNonEmptyString,
   email: TrimmedNonEmptyString,
   /** `secretSetting` from settings.ts, which imports this module. */
@@ -83,21 +56,3 @@ export const JiraConnectionStatus = Schema.Struct({
   ),
 });
 export type JiraConnectionStatus = typeof JiraConnectionStatus.Type;
-
-/** Unsaved settings to test; an empty or redacted token uses the saved one. */
-export const JiraTestConnectionInput = Schema.Struct({ settings: Schema.optional(JiraSettings) });
-export type JiraTestConnectionInput = typeof JiraTestConnectionInput.Type;
-
-export const JiraTestConnectionResult = Schema.Union([
-  Schema.Struct({
-    type: Schema.Literal("connected"),
-    accountName: TrimmedNonEmptyString,
-    priorityScale: Schema.Array(PriorityRef),
-  }),
-  Schema.Struct({
-    type: Schema.Literal("failed"),
-    kind: Schema.Literals(["auth", "unavailable", "response", "invalid_site"]),
-    message: Schema.String,
-  }),
-]);
-export type JiraTestConnectionResult = typeof JiraTestConnectionResult.Type;

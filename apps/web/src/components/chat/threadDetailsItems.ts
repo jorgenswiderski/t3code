@@ -8,7 +8,6 @@ export const THREAD_DETAILS_ITEMS = [
   { id: "openIn", label: msg("Open in editor"), defaultVisible: true },
   { id: "scripts", label: msg("Project scripts"), defaultVisible: true },
   { id: "branch", label: msg("Branch and pull request"), defaultVisible: true },
-  { id: "tickets", label: msg("Jira tickets"), defaultVisible: true },
   { id: "gitActions", label: msg("Git actions"), defaultVisible: true },
   { id: "repositories", label: msg("Repositories"), defaultVisible: true },
   {
@@ -91,7 +90,6 @@ export const THREAD_DETAILS_BLOCKS = [
   { id: "branch", group: "versionControl", label: msg("Branch and pull request") },
   { id: "git", group: "versionControl", label: msg("Git actions") },
   { id: "repositories", group: "versionControl", label: msg("Repositories") },
-  { id: "tickets", group: null, label: msg("Jira tickets") },
   {
     id: "servers",
     group: null,

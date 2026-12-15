@@ -8,8 +8,11 @@ import * as WorkspacePreviewRevisions from "./assets/WorkspacePreviewRevisions.t
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReactor.ts";
-import * as ThreadTicketService from "./orchestration-v2/ThreadTicketService.ts";
-import * as TicketSyncReactor from "./orchestration-v2/TicketSyncReactor.ts";
+import * as ThreadPriorityService from "./orchestration-v2/ThreadPriorityService.ts";
+import * as IssueLinkSyncReactor from "./orchestration-v2/IssueLinkSyncReactor.ts";
+import * as LegacyTicketImport from "./orchestration-v2/LegacyTicketImport.ts";
+import * as IssuePriorityScale from "./issue/IssuePriorityScale.ts";
+import * as JiraConnection from "./issue/JiraConnection.ts";
 import * as PullRequestWatchReactor from "./orchestration-v2/PullRequestWatchReactor.ts";
 import * as DelegatedTaskQuestionReactor from "./orchestration-v2/DelegatedTaskQuestionReactor.ts";
 import * as MilestoneHub from "./milestones/MilestoneHub.ts";
@@ -141,7 +144,6 @@ import * as PreviewBrowser from "./preview/PreviewBrowser.ts";
 import * as ProcessRunner from "./processRunner.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
-import * as JiraService from "./jira/JiraService.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as ServerOwnership from "./serverOwnership.ts";
@@ -506,6 +508,12 @@ const layerIssueService = Layer.merge(IssueService.layer, IssueTrackerConnection
   Layer.provide(Layer.merge(IssueTrackerRegistry.layer, IssueTrackerBindings.layer)),
 );
 
+// The sync reactor and the WebSocket server read one priority scale and one connection.
+const layerIssuePriorityScale = IssuePriorityScale.layer.pipe(
+  Layer.provideMerge(JiraConnection.layer.pipe(Layer.provide(layerIssueService))),
+  Layer.provide(IssueTrackerRegistry.layer),
+);
+
 // One instance serves MCP link calls and refreshes snapshots on thread events.
 const layerThreadIssueService = ThreadIssueService.layer;
 
@@ -687,6 +695,13 @@ const layerTaskFolders = TaskFolders.layer.pipe(
 );
 
 const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
+  // Sessions ask it whether to teach agents ticket linking; without it they read "no".
+  Layer.provide(
+    JiraConnection.layer.pipe(
+      Layer.provide(layerIssueService),
+      Layer.provide(RuntimeLayer.layerProjectService),
+    ),
+  ),
   Layer.provide(
     WorkflowForge.layer.pipe(
       Layer.provide(layerIssueService),
@@ -802,10 +817,23 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ),
   Layer.effectDiscard(
     Effect.gen(function* () {
-      const service = yield* TicketSyncReactor.TicketSyncReactor;
+      const service = yield* IssueLinkSyncReactor.IssueLinkSyncReactor;
       yield* service.start();
     }),
-  ).pipe(Layer.provide(TicketSyncReactor.layer), Layer.provide(ProjectionStoreV2.layer)),
+  ).pipe(
+    Layer.provide(IssueLinkSyncReactor.layer),
+    Layer.provide(LegacyTicketImport.layer),
+    Layer.provide(layerIssuePriorityScale),
+    Layer.provide(
+      Layer.mergeAll(
+        layerIssueService,
+        layerThreadIssueService,
+        IssueTrackerRegistry.layer,
+        IssueTrackerBindings.layer,
+        ProjectionStoreV2.layer,
+      ),
+    ),
+  ),
   Layer.effectDiscard(
     Effect.gen(function* () {
       const service = yield* PullRequestWatchReactor.PullRequestWatchReactor;
@@ -834,7 +862,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.effectDiscard(ProjectSettingsOverrideSweep.sweep),
 )
   .pipe(
-    Layer.provideMerge(ThreadTicketService.layer.pipe(Layer.provide(ProjectionStoreV2.layer))),
+    Layer.provideMerge(layerIssuePriorityScale),
+    Layer.provideMerge(ThreadPriorityService.layer.pipe(Layer.provide(ProjectionStoreV2.layer))),
     Layer.provideMerge(layerOrchestrationApplication),
     // One hub, which the feeders above and the workflow store inside the runtime publish to.
     Layer.provideMerge(MilestoneHub.layer),
@@ -856,9 +885,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.provideMerge(layerVcs),
     Layer.provideMerge(Layer.mergeAll(layerTerminal, layerPreview, layerDevice)),
     Layer.provideMerge(layerPersistence),
-    Layer.provideMerge(
-      Layer.mergeAll(Keybindings.layer, UsageLimitSources.layer, JiraService.layer),
-    ),
+    Layer.provideMerge(Layer.mergeAll(Keybindings.layer, UsageLimitSources.layer)),
     Layer.provideMerge(ProviderRegistry.layer),
     Layer.provideMerge(
       ProviderInstanceRegistryHydration.layer.pipe(

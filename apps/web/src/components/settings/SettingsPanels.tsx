@@ -1,4 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { priorityUiAvailability } from "@t3tools/client-runtime/state/thread-priority-presentation";
 import { m as resolveMessage } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
 import { NotificationSettings } from "./NotificationSettings";
@@ -97,8 +98,9 @@ import {
   useEnvironments,
   usePrimaryEnvironmentId,
 } from "../../state/environments";
-import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
+import { EMPTY_SERVER_PROVIDERS, primaryServerConfigAtom } from "../../state/server";
 import { Button } from "../ui/button";
+import { openPriorityGlyphsDialog } from "../tickets/priorityGlyphsDialogState";
 import { DraftInput } from "../ui/draft-input";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -923,6 +925,8 @@ export function GeneralSettingsPanel() {
   const lastEnabledProjectGroupingMode = useRef<SidebarProjectGroupingMode>(
     readLastEnabledProjectGroupingMode(),
   );
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const primaryConfig = useAtomValue(primaryServerConfigAtom);
   const languageValue = SUPPORTED_LOCALES.includes(settings.language)
     ? settings.language
     : SYSTEM_LANGUAGE;
@@ -1078,27 +1082,39 @@ export function GeneralSettingsPanel() {
             ) : null
           }
           control={
-            <Select
-              value={settings.sidebarInboxSortOrder}
-              onValueChange={(value) => {
-                if (isSidebarInboxSortOrder(value)) {
-                  updateSettings({ sidebarInboxSortOrder: value });
-                }
-              }}
-            >
-              <SelectTrigger size="sm" className="w-full sm:w-44" aria-label={gt`Inbox order`}>
-                <SelectValue>
-                  {m(SIDEBAR_INBOX_SORT_ORDER_LABELS[settings.sidebarInboxSortOrder])}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectPopup align="end" alignItemWithTrigger={false}>
-                {SidebarInboxSortOrder.literals.map((sortOrder) => (
-                  <SelectItem hideIndicator key={sortOrder} value={sortOrder}>
-                    {m(SIDEBAR_INBOX_SORT_ORDER_LABELS[sortOrder])}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
+            <div className="flex w-full items-center gap-2 sm:w-auto">
+              {primaryEnvironmentId === null ||
+              !priorityUiAvailability(primaryConfig).priority ? null : (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => openPriorityGlyphsDialog(primaryEnvironmentId)}
+                >
+                  <T>Priority glyphs…</T>
+                </Button>
+              )}
+              <Select
+                value={settings.sidebarInboxSortOrder}
+                onValueChange={(value) => {
+                  if (isSidebarInboxSortOrder(value)) {
+                    updateSettings({ sidebarInboxSortOrder: value });
+                  }
+                }}
+              >
+                <SelectTrigger size="sm" className="w-full sm:w-44" aria-label={gt`Inbox order`}>
+                  <SelectValue>
+                    {m(SIDEBAR_INBOX_SORT_ORDER_LABELS[settings.sidebarInboxSortOrder])}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup align="end" alignItemWithTrigger={false}>
+                  {SidebarInboxSortOrder.literals.map((sortOrder) => (
+                    <SelectItem hideIndicator key={sortOrder} value={sortOrder}>
+                      {m(SIDEBAR_INBOX_SORT_ORDER_LABELS[sortOrder])}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            </div>
           }
         />
       </SettingsSection>

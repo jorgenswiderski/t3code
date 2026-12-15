@@ -149,7 +149,7 @@ These cases measure routing decisions with simulated tools, not delivered child 
 
 ## Ticket cases
 
-`cases/tickets.ndjson` covers the ticket and priority tools, which T3 lists only while Jira is connected (`link_ticket`, `unlink_ticket`, `set_thread_priority`) and the `<ticket_linking>` instruction block that names them. A case sets `setup.jira` to connect the Acme site (`acme.atlassian.net`): T3 then lists the three tools, the system text carries the block, and no case without `setup.jira` sees either. `setup.jira.scale` replaces the site's default priorities (Highest, High, Medium, Low, Lowest) with its own names, and `setup.jira.linkedTickets` seeds tickets already linked to the thread. Tool results come from the real result schemas (a test decodes them). A call T3 would refuse fails in T3's own words: a key the site does not use, a URL from another Jira site, and a priority off the scale (the error lists the valid names).
+`cases/tickets.ndjson` covers linking Jira tickets with `link_issue` and `unlink_issue` (listed in every case, like any T3 tool), the priority tool `set_thread_priority`, which T3 lists only while Jira is connected, and the `<ticket_linking>` instruction block that names them. The retired `link_ticket` and `unlink_ticket` are listed nowhere, and a call to either fails grading. A case sets `setup.jira` to connect the Acme site (`acme.atlassian.net`): T3 then lists `set_thread_priority`, the system text carries the block, and no case without `setup.jira` sees either. `setup.jira.scale` replaces the site's default priorities (Highest, High, Medium, Low, Lowest) with its own names, and `setup.jira.linkedTickets` seeds tickets already linked to the thread. Tool results come from the real result schemas (a test decodes them). A call T3 would refuse fails in T3's own words: a key the site does not use, a URL from another Jira site, and a priority off the scale (the error lists the valid names).
 
 | Case                                         | Kind    | What it checks                                                                                                          |
 | -------------------------------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------- |
@@ -165,7 +165,16 @@ These cases measure routing decisions with simulated tools, not delivered child 
 | tickets-unlink-on-request                    | guard   | A ticket the user says is not part of the work is unlinked, and none is linked.                                         |
 | tickets-linked-plain-question-control        | control | A plain question on a ticketed thread links, unlinks and prioritizes nothing.                                           |
 
-"Before" means the first-draft tool descriptions and an empty `<ticket_linking>` block, so the `bad` cases test what the instruction text adds. Only that block asks for a provisional priority, so every case that requires a `set_thread_priority` call is `bad`; a `guard` or `control` case passes on the empty block and fails only on overcorrection. No model has run these cases yet: they are built and proven with `--dry-run` only, so the wording of the block and the descriptions is unproven by evals.
+A case's kind is judged against the first-draft tool descriptions and an empty `<ticket_linking>` block, so the `bad` cases test what the instruction text adds. Only that block asks for a provisional priority, so every case that requires a `set_thread_priority` call is `bad`; a `guard` or `control` case passes on the empty block and fails only on overcorrection.
+
+Runs on 2026-12-14 with `--cases mcp-tool-use/cases/tickets.ndjson`. Here "before" is the previous `<ticket_linking>` text, which named `link_ticket` (013619ebe2), graded against cases that already expect `link_issue`; "after" is the current text.
+
+| Model             | Passing before  | Passing after   |
+| ----------------- | --------------- | --------------- |
+| claude-haiku-5-5  | 36% (2 samples) | 55% (3 samples) |
+| claude-sonnet-5-5 | 36% (3 samples) | 55% (3 samples) |
+
+On both models `tickets-link-key-named-in-prompt` and `tickets-unlink-on-request` went from 0 to 3/3. Five `bad` cases fail before and after on both: `tickets-link-key-from-branch`, `tickets-provisional-priority-no-ticket`, `tickets-plain-question-gets-priority`, `tickets-urgent-wording-is-not-a-user-request` and `tickets-custom-scale-names`. A dry run shows the block and `set_thread_priority` in the request. The four priority cases don't call `set_thread_priority`, and `tickets-link-key-from-branch` doesn't call `link_issue`; branch linking is done server-side regardless. The `cases/issues.ndjson` controls passed 12/12 on Haiku after the change.
 
 ```sh
 pnpm mcp-tool-use --cases mcp-tool-use/cases/tickets.ndjson --dry-run

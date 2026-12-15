@@ -1,11 +1,11 @@
 import {
   DEFAULT_TICKET_PRIORITY_SCALE,
   findPriorityInScale,
-  isReadableThreadTicketLink,
   type PriorityRef,
+  type ThreadIssueLink,
+  type ThreadIssueSync,
+  type ThreadIssueSyncStatusCategory,
   type TicketPriorityScaleEntry,
-  type ThreadTicketKey,
-  type ThreadTicketStatusCategory,
 } from "@t3tools/contracts";
 
 import type { EnvironmentThreadShell } from "./models.ts";
@@ -17,23 +17,28 @@ export interface EffectiveThreadPriority {
   readonly ref: PriorityRef;
   readonly source: ThreadPrioritySource;
   readonly position: number;
-  readonly ticketKey: ThreadTicketKey | null;
-  readonly ticketStatus: ThreadTicketStatusCategory | null;
+  readonly issueDisplayKey: string | null;
+  readonly issueStatus: ThreadIssueSyncStatusCategory | null;
 }
 
-type PriorityThreadInput = Pick<EnvironmentThreadShell, "ticketLinks" | "priority">;
+type PriorityThreadInput = Pick<EnvironmentThreadShell, "issues" | "priority">;
+
+/** A Jira link whose last read succeeded; links never read, or unreachable, carry no priority. */
+export function jiraSyncOf(link: ThreadIssueLink): ThreadIssueSync | null {
+  return link.tracker === "jira" && link.syncError === undefined ? (link.sync ?? null) : null;
+}
 
 export function effectiveThreadPriority(
   thread: PriorityThreadInput,
   scale: ReadonlyArray<PriorityRef>,
 ): EffectiveThreadPriority | null {
   const user = thread.priority.user && findPriorityInScale(scale, thread.priority.user);
-  if (user) return { ...user, source: "user", ticketKey: null, ticketStatus: null };
+  if (user) return { ...user, source: "user", issueDisplayKey: null, issueStatus: null };
   // A Done ticket's priority counts only when no open ticket has one.
   let open: EffectiveThreadPriority | null = null;
   let done: EffectiveThreadPriority | null = null;
-  for (const link of thread.ticketLinks) {
-    const snapshot = isReadableThreadTicketLink(link) ? link.snapshot : null;
+  for (const link of thread.issues ?? []) {
+    const snapshot = jiraSyncOf(link);
     if (!snapshot?.priority) continue;
     const match = findPriorityInScale(scale, snapshot.priority);
     if (!match) continue;
@@ -42,8 +47,8 @@ export function effectiveThreadPriority(
     const candidate: EffectiveThreadPriority = {
       ...match,
       source: "jira",
-      ticketKey: link.key,
-      ticketStatus: snapshot.statusCategory,
+      issueDisplayKey: link.displayKey,
+      issueStatus: snapshot.statusCategory,
     };
     if (snapshot.statusCategory === "done") done = candidate;
     else open = candidate;
@@ -51,20 +56,20 @@ export function effectiveThreadPriority(
   const jira = open ?? done;
   if (jira) return jira;
   const agent = thread.priority.agent && findPriorityInScale(scale, thread.priority.agent);
-  return agent ? { ...agent, source: "agent", ticketKey: null, ticketStatus: null } : null;
+  return agent ? { ...agent, source: "agent", issueDisplayKey: null, issueStatus: null } : null;
 }
 
-export function threadJiraRank(thread: Pick<EnvironmentThreadShell, "ticketLinks">): string | null {
+export function threadJiraRank(thread: Pick<EnvironmentThreadShell, "issues">): string | null {
   let best: string | null = null;
-  for (const link of thread.ticketLinks) {
-    const rank = isReadableThreadTicketLink(link) ? (link.snapshot?.rank ?? null) : null;
+  for (const link of thread.issues ?? []) {
+    const rank = jiraSyncOf(link)?.rank ?? null;
     // LexoRank compares by code unit; localeCompare would reorder case and punctuation.
     if (rank !== null && (best === null || rank < best)) best = rank;
   }
   return best;
 }
 
-const isStarted = (status: ThreadTicketStatusCategory) =>
+const isStarted = (status: ThreadIssueSyncStatusCategory) =>
   status === "indeterminate" || status === "done";
 
 export function sortInboxThreadsByPriority<T extends InboxThreadInput & PriorityThreadInput>(
@@ -82,14 +87,12 @@ export function sortInboxThreadsByPriority<T extends InboxThreadInput & Priority
         thread,
         {
           position: effective?.position ?? Infinity,
-          started: effective?.ticketStatus
-            ? isStarted(effective.ticketStatus)
-            : thread.ticketLinks.some(
-                (link) =>
-                  isReadableThreadTicketLink(link) &&
-                  link.snapshot !== null &&
-                  isStarted(link.snapshot.statusCategory),
-              ),
+          started: effective?.issueStatus
+            ? isStarted(effective.issueStatus)
+            : (thread.issues ?? []).some((link) => {
+                const sync = jiraSyncOf(link);
+                return sync !== null && isStarted(sync.statusCategory);
+              }),
           rank: threadJiraRank(thread),
         },
       ];

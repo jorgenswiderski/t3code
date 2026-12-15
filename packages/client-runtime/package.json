@@ -501,9 +501,9 @@
       "types": "./src/state/threadPriority.ts",
       "default": "./src/state/threadPriority.ts"
     },
-    "./state/thread-ticket-presentation": {
-      "types": "./src/state/threadTicketPresentation.ts",
-      "default": "./src/state/threadTicketPresentation.ts"
+    "./state/thread-priority-presentation": {
+      "types": "./src/state/threadPriorityPresentation.ts",
+      "default": "./src/state/threadPriorityPresentation.ts"
     },
     "./state/workspace": {
       "types": "./src/state/workspace.ts",

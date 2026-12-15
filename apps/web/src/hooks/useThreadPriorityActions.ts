@@ -7,19 +7,17 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/model
 import { ticketPriorityScaleOf } from "@t3tools/client-runtime/state/thread-priority";
 import {
   parseTicketMenuAction,
+  priorityUiAvailability,
   threadPriorityMenu,
-  ticketUiAvailability,
-  visibleTicketChips,
-} from "@t3tools/client-runtime/state/thread-ticket-presentation";
-import type { ScopedThreadRef, ServerConfig, ThreadTicketKey } from "@t3tools/contracts";
+} from "@t3tools/client-runtime/state/thread-priority-presentation";
+import type { ScopedThreadRef, ServerConfig } from "@t3tools/contracts";
 import { msg } from "gt-react";
 
-import { openLinkTicketDialog } from "../components/tickets/linkTicketDialogState";
 import { openPriorityGlyphsDialog } from "../components/tickets/priorityGlyphsDialogState";
-import type { ThreadTicketMenuState } from "../components/threadActionMenu.logic";
+import type { ThreadPriorityMenuState } from "../components/threadActionMenu.logic";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { m, type MessageResolver } from "../i18n/messages";
-import { readEnvironmentServerConfig } from "../state/threadTickets";
+import { readEnvironmentServerConfig } from "../state/threadPriority";
 import { threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 
@@ -34,40 +32,17 @@ function failureToast(title: string, error: unknown) {
 }
 
 /** Computed once for every thread menu so the sidebar and the header cannot drift. */
-export function buildTicketMenuState(
-  thread: Pick<EnvironmentThreadShell, "ticketLinks" | "priority">,
-  config: Pick<
-    ServerConfig,
-    "environment" | "jiraStatus" | "ticketPriorityScale" | "settings"
-  > | null,
+export function buildPriorityMenuState(
+  thread: Pick<EnvironmentThreadShell, "issues" | "priority">,
+  config: Pick<ServerConfig, "environment" | "ticketPriorityScale"> | null,
   resolve: MessageResolver = m,
-): ThreadTicketMenuState | undefined {
-  const availability = ticketUiAvailability(config);
-  if (!availability.priority) return undefined;
-  const chips = visibleTicketChips(
-    thread.ticketLinks,
-    {
-      jiraConnected: availability.jiraConnected,
-      siteUrl: config?.settings.jira?.siteUrl ?? null,
-    },
-    resolve,
-  );
-  return {
-    priority: threadPriorityMenu(thread, ticketPriorityScaleOf(config), resolve),
-    canLink: availability.linkTicket,
-    canCustomizeGlyphs: availability.jiraConnected,
-    links: chips.map((chip) => ({
-      key: chip.key,
-      label: chip.title ? `${chip.key} · ${chip.title}` : chip.key,
-    })),
-  };
+): ThreadPriorityMenuState | undefined {
+  if (!priorityUiAvailability(config).priority) return undefined;
+  return threadPriorityMenu(thread, ticketPriorityScaleOf(config), resolve);
 }
 
-export function useThreadTicketActions() {
+export function useThreadPriorityActions() {
   const setPriorityCommand = useOrchestrationCommand(threadEnvironment.setPriority, {
-    reportFailure: false,
-  });
-  const unlinkTicketCommand = useOrchestrationCommand(threadEnvironment.unlinkTicket, {
     reportFailure: false,
   });
 
@@ -110,16 +85,8 @@ export function useThreadTicketActions() {
     );
   };
 
-  const unlinkThreadTicket = (threadRef: ScopedThreadRef, key: string) =>
-    report(m(msg("Failed to unlink ticket")), () =>
-      unlinkTicketCommand({
-        environmentId: threadRef.environmentId,
-        input: { threadId: threadRef.threadId, key: key as ThreadTicketKey },
-      }),
-    );
-
-  /** Returns true when the id was a ticket action, so callers continue their own switch otherwise. */
-  const handleTicketMenuAction = async (
+  /** Returns true when the id was a priority action, so callers continue their own switch otherwise. */
+  const handlePriorityMenuAction = async (
     threadRef: ScopedThreadRef,
     actionId: string,
   ): Promise<boolean> => {
@@ -132,20 +99,12 @@ export function useThreadTicketActions() {
       case "clear-priority":
         await setThreadPriority(threadRef, null);
         break;
-      case "link-ticket":
-        openLinkTicketDialog(threadRef);
-        break;
       case "customize-glyphs":
         openPriorityGlyphsDialog(threadRef.environmentId);
         break;
-      case "unlink-ticket":
-        await unlinkThreadTicket(threadRef, action.key);
-        break;
-      case "open-tickets":
-        return false;
     }
     return true;
   };
 
-  return { handleTicketMenuAction, setThreadPriority, unlinkThreadTicket };
+  return { handlePriorityMenuAction, setThreadPriority };
 }

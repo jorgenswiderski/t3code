@@ -931,52 +931,6 @@ export function summarizeT3ToolCalls(
       }
       break;
     }
-    case "link-ticket": {
-      const count = countEntities(entityIds("key"));
-      label = done
-        ? resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Linked ${{ count }} Jira ticket`,
-                other: part`Linked ${{ count }} Jira tickets`,
-              },
-            )}`,
-          )
-        : resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Tried to link ${{ count }} Jira ticket`,
-                other: part`Tried to link ${{ count }} Jira tickets`,
-              },
-            )}`,
-          );
-      break;
-    }
-    case "unlink-ticket": {
-      const count = countEntities(entityIds("key"));
-      label = done
-        ? resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Unlinked ${{ count }} Jira ticket`,
-                other: part`Unlinked ${{ count }} Jira tickets`,
-              },
-            )}`,
-          )
-        : resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Tried to unlink ${{ count }} Jira ticket`,
-                other: part`Tried to unlink ${{ count }} Jira tickets`,
-              },
-            )}`,
-          );
-      break;
-    }
     case "set-priority":
       label = done
         ? resolve(msg("Set thread priority"))

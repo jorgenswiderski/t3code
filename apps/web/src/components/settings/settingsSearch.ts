@@ -429,7 +429,6 @@ const SETTINGS_SEARCH_ITEMS = [
       msg(
         "customize show hide panel card environment editor scripts branch pull request git changes servers automations lineage usage limits 5 hour weekly quota tokens context window",
       ),
-      "jira ticket tickets priority",
     ],
   },
   {
@@ -561,7 +560,10 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "inbox-order",
     title: msg("Inbox order"),
     to: "/settings/general",
-    searchTerms: [msg("inbox sort order priority jira recently returned")],
+    searchTerms: [
+      msg("inbox sort order priority jira recently returned"),
+      "jira ticket priority glyph icon chevron arrow",
+    ],
   },
   {
     id: "boring-sidebar",
@@ -1479,24 +1481,6 @@ const SETTINGS_SEARCH_ITEMS = [
       msg("Server environment"),
       `version control git ${SOURCE_CONTROL_HOST_TERMS} hosting integrations credentials scan server environment`,
     ],
-  },
-  {
-    id: "jira-connection",
-    title: msg("Jira"),
-    to: "/settings/source-control",
-    targetId: "jira-connection",
-    scope: "environment-defaults",
-    environmentOnly: true,
-    searchTerms: [msg("jira atlassian ticket issue priority rank api token connect")],
-  },
-  {
-    id: "jira-priority-glyphs",
-    title: msg("Priority glyphs"),
-    to: "/settings/source-control",
-    targetId: "jira-priority-glyphs",
-    scope: "environment-defaults",
-    environmentOnly: true,
-    searchTerms: [msg("jira priority glyph icon chevron arrow sidebar inbox")],
   },
   {
     id: "git-fetch-interval",

@@ -16,15 +16,13 @@ describe("thread details items", () => {
       usage: false,
       context: true,
       gitActions: true,
-      tickets: true,
     },
     {
       legacy: false,
-      items: { usage: true, retired: false, gitActions: false, tickets: false },
+      items: { usage: true, retired: false, gitActions: false },
       usage: true,
       context: false,
       gitActions: false,
-      tickets: false,
     },
   ])("resolves Usage and Context from overrides and the retired Labs flag: %o", (row) => {
     const visibility = resolveThreadDetailsVisibility({
@@ -36,7 +34,6 @@ describe("thread details items", () => {
     expect(visibility.servers).toBe(true);
     expect(visibility.gitActions).toBe(row.gitActions);
     expect(visibility.repositories).toBe(false);
-    expect(visibility.tickets).toBe(row.tickets);
   });
 
   it.each([{}, { gitActions: false }])(
@@ -71,10 +68,21 @@ describe("thread details items", () => {
       "branch",
       "git",
       "repositories",
-      "tickets",
       "servers",
       "automations",
     ]);
+  });
+
+  it("a stored tickets item is ignored", () => {
+    const visibility = resolveThreadDetailsVisibility({
+      threadDetailsItems: { tickets: false },
+      threadDetailsUsageEnabled: false,
+    });
+    expect(Object.keys(visibility)).not.toContain("tickets");
+    expect(THREAD_DETAILS_ITEMS.map((item) => item.id)).not.toContain("tickets");
+    expect(resolveThreadDetailsOrder({ threadDetailsOrder: ["tickets", "usage"] })).not.toContain(
+      "tickets",
+    );
   });
 
   it("saves an order equal to the default as empty", () => {

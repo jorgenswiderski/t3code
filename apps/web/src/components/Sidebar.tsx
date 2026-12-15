@@ -140,7 +140,10 @@ import {
   useAcknowledgeThreadWoke,
   useThreadActions,
 } from "../hooks/useThreadActions";
-import { buildTicketMenuState, useThreadTicketActions } from "../hooks/useThreadTicketActions";
+import {
+  buildPriorityMenuState,
+  useThreadPriorityActions,
+} from "../hooks/useThreadPriorityActions";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useProjectPin } from "../hooks/useProjectGroupUpdate";
 import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
@@ -1025,7 +1028,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     archiveThread,
     deleteThread,
   } = useThreadActions();
-  const { handleTicketMenuAction } = useThreadTicketActions();
+  const { handlePriorityMenuAction } = useThreadPriorityActions();
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
   });
@@ -3216,7 +3219,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               ...(threadKey === routeThreadKey
                 ? { shortcutLabel: (command) => shortcutLabelForCommand(keybindings, command) }
                 : {}),
-              tickets: buildTicketMenuState(
+              priority: buildPriorityMenuState(
                 thread,
                 serverConfigs.get(thread.environmentId) ?? null,
               ),
@@ -3239,7 +3242,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           !checkThreadOperations([thread], isThreadTriageAction(clicked.value))
         )
           return;
-        if (await handleTicketMenuAction(threadRef, clicked.value)) return;
+        if (await handlePriorityMenuAction(threadRef, clicked.value)) return;
         if (clicked.value?.startsWith("snooze:")) {
           const preset =
             clicked.value === "snooze:custom"

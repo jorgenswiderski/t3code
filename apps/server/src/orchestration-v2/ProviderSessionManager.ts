@@ -71,7 +71,7 @@ import {
   expandEnvironmentReferences,
 } from "../mcp/mcpEnvironmentReferences.ts";
 import { readLoginShellVariables } from "../os-jank.ts";
-import * as JiraService from "../jira/JiraService.ts";
+import * as JiraConnection from "../issue/JiraConnection.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -514,7 +514,7 @@ export const layerWithOptions = (
       /** Unreadable settings must preserve explicit browser-access opt-outs. */
       const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
       const projectService = yield* Effect.serviceOption(ProjectService.ProjectService);
-      const jira = yield* Effect.serviceOption(JiraService.JiraService);
+      const jira = yield* Effect.serviceOption(JiraConnection.JiraConnection);
       const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
       const withEnvironmentReferences = Effect.fn(
         "ProviderSessionManagerV2.withEnvironmentReferences",
@@ -571,7 +571,7 @@ export const layerWithOptions = (
       // Adapters decide when to read it: text must never run ahead of the session's tool list.
       const ticketLinkingEnabled = Option.isNone(jira)
         ? Effect.succeed(false)
-        : jira.value.isConfigured.pipe(Effect.orElseSucceed(() => false));
+        : jira.value.isConnected;
       // Labs flag, read live: Codex picks it up when a thread loads, the others at once.
       const backgroundCompactionEnabled = Option.isNone(serverSettings)
         ? Effect.succeed(false)

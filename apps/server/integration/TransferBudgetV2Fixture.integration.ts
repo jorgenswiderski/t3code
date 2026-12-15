@@ -4,6 +4,7 @@ import {
   CheckpointScopeId,
   ContextHandoffId,
   EventId,
+  IssueTrackerKind,
   MessageId,
   NodeId,
   PlanId,
@@ -878,6 +879,30 @@ export const fleetProjectCreated: ApplicationProjectEvent = {
 };
 
 export const SHELL_SETTLED_THREADS = 100;
+
+// A Jira ticket linked to each settled thread, with the status and priority the sync last read.
+function settledThreadIssue(index: number) {
+  const key = `PROJ-${index + 1}`;
+  return {
+    tracker: IssueTrackerKind.make("jira"),
+    host: "atlassian.net",
+    scope: "PROJ",
+    key,
+    projectId: ProjectId.make("transfer-project"),
+    url: `https://acme.atlassian.net/browse/${key}`,
+    source: "manual" as const,
+    linkedAt: "2026-06-03T00:00:00.000Z",
+    displayKey: key,
+    title: `Fix transfer thread ${index}`,
+    sync: {
+      statusName: "In Progress",
+      statusCategory: "indeterminate" as const,
+      priority: { id: "2", name: "High" },
+      rank: `0|i${String(index).padStart(5, "0")}:`,
+      syncedAt: "2026-06-03T00:00:00.000Z",
+    },
+  };
+}
 export const SHELL_IDLE_SUBAGENTS = 40;
 
 /**
@@ -893,6 +918,7 @@ export function shellFleetEvents(
     const settled = threadCreated(provider, threadId, {
       title: `Settled transfer thread ${index}`,
       branch: `feature/settled-${index}`,
+      issues: [settledThreadIssue(index)],
       settledOverride: "settled",
       settledAt,
       updatedAt: settledAt,

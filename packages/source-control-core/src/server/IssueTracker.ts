@@ -209,6 +209,45 @@ export interface IssueTrackerApi {
   readonly listCandidates?: (
     input: IssueScopeTarget & { readonly query?: string | undefined },
   ) => Effect.Effect<IssueCandidates, IssueTrackerError>;
+
+  /** Status, priority and rank of many issues in as few reads as the tracker allows. */
+  readonly getIssueSnapshots?: (input: {
+    readonly cwd: string;
+    readonly host: string;
+    readonly keys: ReadonlyArray<string>;
+  }) => Effect.Effect<
+    {
+      readonly found: ReadonlyArray<TrackerIssueSnapshot>;
+      readonly missing: ReadonlyArray<{
+        readonly key: string;
+        readonly reason: "not_found" | "forbidden";
+      }>;
+    },
+    IssueTrackerError
+  >;
+
+  /** The tracker's priorities, highest first. */
+  readonly listPriorities?: (input: {
+    readonly cwd: string;
+    readonly host: string;
+  }) => Effect.Effect<ReadonlyArray<TrackerPriority>, IssueTrackerError>;
+}
+
+export interface TrackerIssueSnapshot {
+  readonly key: string;
+  readonly url: string;
+  readonly title: string;
+  readonly statusName: string;
+  readonly statusCategory: "new" | "indeterminate" | "done";
+  readonly priority: { readonly id: string; readonly name: string } | null;
+  /** The tracker's own sort key (Jira's LexoRank), compared by code unit. Absent when this read could not tell. */
+  readonly rank?: string | null;
+}
+
+export interface TrackerPriority {
+  readonly id: string;
+  readonly name: string;
+  readonly iconUrl: string | null;
 }
 
 /** What a user saved to reach a standalone tracker: the secret, and the descriptor's fields. */

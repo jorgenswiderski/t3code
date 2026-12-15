@@ -13,8 +13,6 @@ import {
   persistState,
   reorderProjects,
   setLineageExpanded,
-  setTicketsExpanded,
-  ticketsGroupKey,
   type UiState,
 } from "./uiStateStore";
 
@@ -25,7 +23,6 @@ function makeUiState(overrides: Partial<UiState> = {}): UiState {
     sidebarProjectScopeKeys: [],
     threadLastVisitedAtById: {},
     lineageExpandedByKey: {},
-    ticketsExpandedByKey: {},
     defaultAdvertisedEndpointKey: null,
     pullRequestMergeMethod: "merge",
     ...overrides,
@@ -127,7 +124,6 @@ describe("parsePersistedState", () => {
       sidebarProjectScopeKeys: [],
       pullRequestMergeMethod: "merge",
       lineageExpandedByKey: {},
-      ticketsExpandedByKey: {},
     });
   });
 });
@@ -200,10 +196,10 @@ describe("uiStateStore persistence", () => {
     });
   });
 
-  it("does not persist or restore lineage or ticket fold state", () => {
-    const state = setTicketsExpanded(
-      setLineageExpanded(makeUiState(), lineageWorkflowKey("env-1", "workflow-1"), true),
-      ticketsGroupKey("env-1:thread-1", "done"),
+  it("does not persist or restore lineage fold state", () => {
+    const state = setLineageExpanded(
+      makeUiState(),
+      lineageWorkflowKey("env-1", "workflow-1"),
       true,
     );
 
@@ -212,14 +208,9 @@ describe("uiStateStore persistence", () => {
     const raw = localStorageStub.getItem(PERSISTED_STATE_KEY) ?? "{}";
     expect(raw).not.toContain("lineage");
     expect(raw).not.toContain("workflow-1");
-    expect(raw).not.toContain("tickets");
     expect(
       parsePersistedState({ lineageExpandedByKey: { a: true } } as PersistedUiState)
         .lineageExpandedByKey,
-    ).toEqual({});
-    expect(
-      parsePersistedState({ ticketsExpandedByKey: { a: true } } as PersistedUiState)
-        .ticketsExpandedByKey,
     ).toEqual({});
   });
 });

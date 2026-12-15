@@ -4,9 +4,9 @@ import { useRef } from "react";
 import { ticketPriorityScaleOf } from "@t3tools/client-runtime/state/thread-priority";
 import {
   automaticPriorityGlyph,
+  priorityUiAvailability,
   resolvePriorityGlyph,
-  ticketUiAvailability,
-} from "@t3tools/client-runtime/state/thread-ticket-presentation";
+} from "@t3tools/client-runtime/state/thread-priority-presentation";
 import {
   PriorityGlyph,
   priorityGlyphSettingOf,
@@ -46,7 +46,7 @@ export function PriorityGlyphsDialogHost() {
   const config = useAtomValue(
     serverEnvironment.configValueAtom(environmentId ?? ("" as EnvironmentId)),
   );
-  if (environmentId === null || !ticketUiAvailability(config).jiraConnected || !config) {
+  if (environmentId === null || !priorityUiAvailability(config).priority || !config) {
     return null;
   }
   return (

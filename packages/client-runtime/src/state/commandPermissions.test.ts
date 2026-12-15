@@ -122,7 +122,7 @@ describe("command permissions", () => {
     }),
   );
 
-  it.effect.each([WS_METHODS.serverCheckOtlpEndpoint, WS_METHODS.serverTestJiraConnection])(
+  it.effect.each([WS_METHODS.serverCheckOtlpEndpoint])(
     "requires the destination settings grant for %s",
     (method) =>
       Effect.scoped(

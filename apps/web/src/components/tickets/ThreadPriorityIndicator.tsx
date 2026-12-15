@@ -1,13 +1,13 @@
 import { useMessages } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { threadPriorityIndicator } from "@t3tools/client-runtime/state/thread-ticket-presentation";
+import { threadPriorityIndicator } from "@t3tools/client-runtime/state/thread-priority-presentation";
 import { CircleDashedIcon } from "lucide-react";
 
 import {
   environmentTicketPriorityGlyphsAtom,
   environmentTicketPriorityScaleAtom,
-} from "~/state/threadTickets";
+} from "~/state/threadPriority";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { PRIORITY_GLYPHS } from "./priorityGlyphs";
 
@@ -15,7 +15,7 @@ import { PRIORITY_GLYPHS } from "./priorityGlyphs";
 export function ThreadPriorityIndicator({
   thread,
 }: {
-  readonly thread: Pick<EnvironmentThreadShell, "environmentId" | "ticketLinks" | "priority">;
+  readonly thread: Pick<EnvironmentThreadShell, "environmentId" | "issues" | "priority">;
 }) {
   const scale = useAtomValue(environmentTicketPriorityScaleAtom(thread.environmentId));
   const glyphSettings = useAtomValue(environmentTicketPriorityGlyphsAtom(thread.environmentId));

@@ -12,6 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
 import * as IssueService from "../../../issue/IssueService.ts";
+import * as JiraConnection from "../../../issue/JiraConnection.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadIssueService from "../../../orchestration-v2/ThreadIssueService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -59,6 +60,7 @@ function listThreadIssues(
 const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const issues = yield* IssueService.IssueService;
+  const jira = yield* JiraConnection.JiraConnection;
   const threadIssues = yield* ThreadIssueService.ThreadIssueService;
 
   /** The caller's own thread, read when a tool defaults to it. */
@@ -119,6 +121,16 @@ const make = Effect.gen(function* () {
       return { ...resolved, url: input.url } satisfies ResolvedTarget;
     }
     if (input.key === undefined) return yield* new IssueTargetIncompleteError();
+    // A bare Jira key resolves on the connected site unless the project's own tracker covers it.
+    const projectId = input.projectId ?? (yield* callerThread())?.projectId;
+    const browseUrl =
+      projectId === undefined
+        ? Option.none<string>()
+        : yield* jira.browseUrlForKey(projectId, input.key);
+    if (Option.isSome(browseUrl)) {
+      const resolved = yield* issues.resolveUrl(browseUrl.value, projectId);
+      return { ...resolved, url: browseUrl.value } satisfies ResolvedTarget;
+    }
     const scope = yield* requireProjectScope(input.projectId, { key: input.key });
     return {
       ...scope,

@@ -104,6 +104,22 @@ describe("buildRuntimeInstructions", () => {
     assert.notInclude(ticketsOnly, "<pull_request_linking>");
   });
 
+  it("ticket linking names link_issue only while Jira is connected", () => {
+    const connected = buildRuntimeInstructions({ harness: "Codex", ticketLinking: true });
+    const block = connected.slice(
+      connected.indexOf("<ticket_linking>"),
+      connected.indexOf("</ticket_linking>"),
+    );
+    assert.include(block, "link_issue");
+    assert.include(block, "unlink_issue");
+    assert.include(block, "set_thread_priority");
+    assert.notMatch(connected, /\\b(?:link|unlink)_ticket\\b/);
+    assert.notMatch(
+      buildRuntimeInstructions({ harness: "Codex", ticketLinking: false }),
+      /\\b(?:link|unlink)_ticket\\b|set_thread_priority/,
+    );
+  });
+
   it("watches every open PR the agent creates or takes over, and keeps a wake on merge at handback", () => {
     assert.include(
       PULL_REQUEST_LINKING_INSTRUCTIONS,

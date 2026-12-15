@@ -151,7 +151,8 @@ import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
-import * as JiraService from "./jira/JiraService.ts";
+import * as IssuePriorityScale from "./issue/IssuePriorityScale.ts";
+import * as JiraConnection from "./issue/JiraConnection.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ThreadManagementService from "./orchestration-v2/ThreadManagementService.ts";
@@ -2186,7 +2187,8 @@ export const layerWsRpc = (
       const secretCheck = yield* SecretCheck.SecretCheck;
       const otlpEndpointCheck = yield* OtlpEndpointCheck.OtlpEndpointCheck;
       const textGenerators = yield* TextGenerators.TextGenerators;
-      const jira = yield* JiraService.JiraService;
+      const jiraConnection = yield* JiraConnection.JiraConnection;
+      const issuePriorityScale = yield* IssuePriorityScale.IssuePriorityScale;
       const sourceControlRepositories =
         yield* SourceControlRepositoryService.SourceControlRepositoryService;
       const sourceControlSignIn = yield* SourceControlSignIn.SourceControlSignIn;
@@ -2578,8 +2580,8 @@ export const layerWsRpc = (
           }),
           newProjectsRoot: managedFolders.namedProjectsRoot,
           ...(lastEventLoopStall === undefined ? {} : { lastEventLoopStall }),
-          ticketPriorityScale: yield* jira.priorityScale,
-          jiraStatus: yield* jira.status,
+          ticketPriorityScale: yield* issuePriorityScale.scale,
+          jiraStatus: yield* jiraConnection.legacyStatus,
           serverTime: DateTime.formatIso(yield* DateTime.now),
         };
       });
@@ -2693,7 +2695,8 @@ export const layerWsRpc = (
         [WS_METHODS.issuesSetState]: (input) => issues.setState(input),
         [WS_METHODS.issuesReact]: (input) => issues.react(input),
         [WS_METHODS.issueTrackersList]: () => issueTrackers.list,
-        [WS_METHODS.issueTrackersConnect]: (input) => issueTrackers.connect(input),
+        [WS_METHODS.issueTrackersConnect]: (input) =>
+          issueTrackers.connect(input).pipe(Effect.tap(() => issuePriorityScale.refresh)),
         [WS_METHODS.issueTrackersBindProject]: (input) => issueTrackers.bindProject(input),
         [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command) =>
           Effect.annotateCurrentSpan({
@@ -3748,7 +3751,6 @@ export const layerWsRpc = (
         [WS_METHODS.serverRetryResourceTelemetry]: (_input) => resourceTelemetry.retry,
         [WS_METHODS.serverCheckOtlpEndpoint]: (input) => otlpEndpointCheck.check(input),
         [WS_METHODS.serverListTextGeneratorModels]: (input) => textGenerators.listModels(input),
-        [WS_METHODS.serverTestJiraConnection]: (input) => jira.testConnection(input),
         [WS_METHODS.serverPrepareTriage]: (input) => triage.prepare(input),
         [WS_METHODS.serverSignalProcess]: (input) => processDiagnostics.signal(input),
         [WS_METHODS.serverReportClientActivity]: (input, metadata) =>
@@ -4557,12 +4559,15 @@ export const layerWsRpc = (
                   : Stream.empty;
               const ticketTrackerUpdates =
                 input.ticketTracker === true
-                  ? Stream.zipLatestWith(
-                      jira.streamPriorityScale,
-                      jira.streamStatus,
-                      (ticketPriorityScale, jiraStatus) => ({ ticketPriorityScale, jiraStatus }),
-                    ).pipe(
-                      // Both streams start with their current value; comparing to the snapshot sends only later changes.
+                  ? issuePriorityScale.stream.pipe(
+                      // Each refresh re-reads the status, so a connect or disconnect reaches clients with the scale.
+                      Stream.mapEffect((ticketPriorityScale) =>
+                        Effect.map(jiraConnection.legacyStatus, (jiraStatus) => ({
+                          ticketPriorityScale,
+                          jiraStatus,
+                        })),
+                      ),
+                      // The stream starts with its current value; comparing to the snapshot sends only later changes.
                       (updates) =>
                         Stream.concat(
                           rpcInitialItems([

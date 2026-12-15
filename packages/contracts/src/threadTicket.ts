@@ -18,10 +18,6 @@ export const ThreadTicketLinkSource = Schema.Literals([
 ]);
 export type ThreadTicketLinkSource = typeof ThreadTicketLinkSource.Type;
 
-/** Sources a link command may carry. */
-export const ThreadTicketCommandSource = Schema.Literals(["manual", "agent", "branch"]);
-export type ThreadTicketCommandSource = typeof ThreadTicketCommandSource.Type;
-
 export const ThreadTicketStatusCategory = Schema.Literals(["new", "indeterminate", "done"]);
 export type ThreadTicketStatusCategory = typeof ThreadTicketStatusCategory.Type;
 
@@ -57,6 +53,30 @@ export const TicketPriorityScaleEntry = Schema.Struct({
 });
 export type TicketPriorityScaleEntry = typeof TicketPriorityScaleEntry.Type;
 
+export const ThreadIssueSyncStatusCategory = Schema.Literals(["new", "indeterminate", "done"]);
+export type ThreadIssueSyncStatusCategory = typeof ThreadIssueSyncStatusCategory.Type;
+
+/** Jira's status and priority as the background sync last read them, kept on an issue link. */
+export const ThreadIssueSync = Schema.Struct({
+  statusName: Schema.String,
+  statusCategory: ThreadIssueSyncStatusCategory,
+  priority: Schema.NullOr(PriorityRef),
+  /** Jira LexoRank, compared by code unit. */
+  rank: Schema.NullOr(Schema.String),
+  syncedAt: IsoDateTime,
+});
+export type ThreadIssueSync = typeof ThreadIssueSync.Type;
+
+export const ThreadIssueSyncError = Schema.Literals(["not_found", "forbidden"]);
+export type ThreadIssueSyncError = typeof ThreadIssueSyncError.Type;
+
+/** Spread into upstream's `ThreadIssueLink`; optional so peers without the sync still decode links. */
+export const ThreadIssueSyncFields = {
+  sync: Schema.optional(ThreadIssueSync),
+  syncError: Schema.optional(ThreadIssueSyncError),
+} as const;
+
+/** Legacy: read only by the import until cleanup. */
 export const ThreadTicketSnapshot = Schema.Struct({
   title: Schema.String,
   statusName: Schema.String,
@@ -72,6 +92,7 @@ export type ThreadTicketSnapshot = typeof ThreadTicketSnapshot.Type;
 export const ThreadTicketSyncError = Schema.Literals(["not_found", "forbidden"]);
 export type ThreadTicketSyncError = typeof ThreadTicketSyncError.Type;
 
+/** Legacy: read only by the import until cleanup. */
 export const ThreadTicketLink = Schema.Struct({
   tracker: Schema.Literal("jira"),
   key: ThreadTicketKey,
@@ -92,7 +113,7 @@ export type ThreadPriority = typeof ThreadPriority.Type;
 
 export const EMPTY_THREAD_PRIORITY: ThreadPriority = { user: null, agent: null };
 
-/** Links read back from storage or a peer. Lenient so a value this build cannot read never fails a whole thread. */
+/** Legacy: read only by the import until cleanup. Lenient so a value this build cannot read never fails a whole thread. */
 export const StoredThreadTicketLinks = Schema.Array(ThreadTicketLink).pipe(
   Schema.catchDecoding(() => Effect.succeedSome([])),
 );
@@ -110,27 +131,7 @@ export const DEFAULT_TICKET_PRIORITY_SCALE: ReadonlyArray<TicketPriorityScaleEnt
   { id: "default:lowest", name: "Lowest" },
 ];
 
-const TICKET_KEY = /^[A-Za-z][A-Za-z0-9_]+-[0-9]+$/;
-const BROWSE_PATH = /\/browse\/([A-Za-z][A-Za-z0-9_]+-[0-9]+)(?:\/|$)/;
 const BRANCH_KEY = /(?<![A-Za-z0-9_])([A-Za-z][A-Za-z0-9_]+-[0-9]+)(?![0-9])/g;
-
-export function parseTicketReference(
-  input: string,
-): { key: ThreadTicketKey; url: string | null } | null {
-  const trimmed = input.trim();
-  if (TICKET_KEY.test(trimmed)) return { key: trimmed.toUpperCase(), url: null };
-  let url: URL;
-  try {
-    url = new URL(trimmed);
-  } catch {
-    return null;
-  }
-  if (url.protocol !== "https:" && url.protocol !== "http:") return null;
-  const candidate = BROWSE_PATH.exec(url.pathname)?.[1] ?? url.searchParams.get("selectedIssue");
-  if (candidate === null || candidate === undefined || !TICKET_KEY.test(candidate)) return null;
-  const key = candidate.toUpperCase();
-  return { key, url: `${url.origin}/browse/${key}` };
-}
 
 export function branchTicketKeys(branch: string | null): ReadonlyArray<ThreadTicketKey> {
   if (branch === null) return [];
@@ -142,28 +143,9 @@ export function jiraBrowseUrl(siteUrl: string, key: ThreadTicketKey): string {
   return `${siteUrl.replace(/\/+$/, "")}/browse/${key}`;
 }
 
-export function visibleThreadTicketLinks(
-  links: ReadonlyArray<ThreadTicketLink>,
-): ReadonlyArray<ThreadTicketLink> {
-  return links.filter((link) => link.source !== "branch-dismissed");
-}
-
-/** Allocation-free `visibleThreadTicketLinks(links).length > 0`, for per-row render gates. */
-export function hasVisibleThreadTicketLinks(links: ReadonlyArray<ThreadTicketLink>): boolean {
-  return links.some((link) => link.source !== "branch-dismissed");
-}
-
-export function isReadableThreadTicketLink(link: ThreadTicketLink): boolean {
-  return link.source !== "branch-dismissed" && link.snapshot !== null && link.syncError === null;
-}
-
 /** Ignores `syncedAt`, so re-reading unchanged Jira data is not a change. */
-export function threadTicketSnapshotsEqual(
-  a: ThreadTicketSnapshot,
-  b: ThreadTicketSnapshot,
-): boolean {
+export function threadIssueSyncsEqual(a: ThreadIssueSync, b: ThreadIssueSync): boolean {
   return (
-    a.title === b.title &&
     a.statusName === b.statusName &&
     a.statusCategory === b.statusCategory &&
     a.rank === b.rank &&
@@ -190,11 +172,4 @@ export function findPriorityInScale(
         : scale.findIndex((ref) => ref.name.toLowerCase() === lowered);
   const ref = scale[position];
   return ref === undefined ? null : { ref, position };
-}
-
-/** Keys thread search matches: every link the thread shows, so not dismissed branch links. */
-export function searchableTicketKeys(
-  links: ReadonlyArray<ThreadTicketLink> | undefined,
-): ReadonlyArray<string> {
-  return (links ?? []).flatMap((link) => (link.source === "branch-dismissed" ? [] : [link.key]));
 }
