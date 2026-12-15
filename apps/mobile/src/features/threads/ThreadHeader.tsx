@@ -35,7 +35,7 @@ export function ThreadHeader(props: {
   readonly cwd: string | null;
   readonly inspectorMode: ThreadInspectorMode | null;
   readonly onOpenFilesInspector: () => void;
-  readonly onOpenTickets?: () => void;
+  readonly onOpenPriority?: () => void;
   readonly hasSubagents?: boolean;
   readonly onOpenAgentsInspector?: () => void;
 }) {
@@ -92,12 +92,12 @@ export function ThreadHeader(props: {
       },
     });
   }
-  if (props.onOpenTickets) {
+  if (props.onOpenPriority) {
     actions.push({
-      accessibilityLabel: gt`Jira tickets and priority`,
-      icon: "ticket",
+      accessibilityLabel: gt`Priority`,
+      icon: "flag",
       separateBackground: false,
-      onPress: props.onOpenTickets,
+      onPress: props.onOpenPriority,
     });
   }
   const menus = [gitMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu !== null);

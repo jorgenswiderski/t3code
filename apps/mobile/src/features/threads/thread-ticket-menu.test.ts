@@ -1,11 +1,11 @@
 import {
   parseTicketMenuAction,
   threadPriorityMenu,
-} from "@t3tools/client-runtime/state/thread-ticket-presentation";
+} from "@t3tools/client-runtime/state/thread-priority-presentation";
 import { DEFAULT_TICKET_PRIORITY_SCALE, EMPTY_THREAD_PRIORITY } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildPriorityMenuAction, buildTicketMenuItems } from "./thread-ticket-menu";
+import { buildPriorityMenuAction, buildPriorityMenuItems } from "./thread-ticket-menu";
 
 describe("buildPriorityMenuAction", () => {
   it("emits ids the shared parser reads back, with the user's value checked and clear gated", () => {
@@ -36,17 +36,19 @@ describe("buildPriorityMenuAction", () => {
   });
 });
 
-describe("buildTicketMenuItems", () => {
+describe("buildPriorityMenuItems", () => {
   const priorityMenu = threadPriorityMenu(
     { priority: EMPTY_THREAD_PRIORITY },
     DEFAULT_TICKET_PRIORITY_SCALE,
   );
-  const ids = (canOperate: boolean, uiLevel: "off" | "priority" | "link") =>
-    buildTicketMenuItems({ uiLevel, canOperate, priorityMenu }).map((entry) => entry.id);
+  const ids = (canOperate: boolean, priorityAvailable: boolean) =>
+    buildPriorityMenuItems({ priorityAvailable, canOperate, priorityMenu }).map(
+      (entry) => entry.id,
+    );
 
-  it("offers Priority only to clients that can set it, and always the view-only tickets entry", () => {
-    expect(ids(true, "link")).toEqual(["priority", "open-tickets"]);
-    expect(ids(false, "link")).toEqual(["open-tickets"]);
-    expect(ids(true, "off")).toEqual([]);
+  it("builds priority items and no ticket items", () => {
+    expect(ids(true, true)).toEqual(["priority"]);
+    expect(ids(false, true)).toEqual([]);
+    expect(ids(true, false)).toEqual([]);
   });
 });
