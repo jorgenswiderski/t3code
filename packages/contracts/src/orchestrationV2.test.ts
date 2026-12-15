@@ -798,11 +798,9 @@ describe("thread tickets and priority", () => {
     expect(newer.priority).toEqual(EMPTY_THREAD_PRIORITY);
   });
 
-  it("accepts the client commands and rejects the server-only sync", () => {
+  it("accepts the priority commands", () => {
     const base = { commandId: "command-1", threadId: "thread-1" };
     for (const command of [
-      { ...base, type: "thread.ticket.link", key: "PROJ-1", source: "manual" },
-      { ...base, type: "thread.ticket.unlink", key: "PROJ-1" },
       { ...base, type: "thread.priority.set", source: "user", priority: null },
       {
         ...base,
@@ -813,15 +811,73 @@ describe("thread tickets and priority", () => {
     ]) {
       expect(decodeOrchestrationV2Command(command).type).toBe(command.type);
     }
-    expect(() =>
-      decodeOrchestrationV2Command({
-        ...base,
-        type: "thread.ticket-link.sync",
-        key: "PROJ-1",
-        observedAt: "2026-04-20T00:00:00.000Z",
-        result: { type: "unreachable", syncError: "forbidden" },
-      }),
-    ).toThrow();
+  });
+
+  it.each(["thread.ticket.link", "thread.ticket.unlink", "thread.ticket-link.sync"])(
+    "no longer accepts %s as a command",
+    (type) => {
+      expect(() =>
+        decodeOrchestrationV2Command({
+          commandId: "command-1",
+          threadId: "thread-1",
+          type,
+          key: "PROJ-1",
+          source: "manual",
+        }),
+      ).toThrow();
+    },
+  );
+
+  it("an old server's shell with ticketLinks decodes without keeping them", () => {
+    const issue = {
+      tracker: "jira",
+      host: "atlassian.net",
+      scope: "PROJ",
+      key: "PROJ-1",
+      projectId: "project-1",
+      url: "https://acme.atlassian.net/browse/PROJ-1",
+      source: "manual",
+      linkedAt: "2026-04-20T00:00:00.000Z",
+      displayKey: "PROJ-1",
+      title: "Fix login",
+    };
+    const shell = {
+      createdBy: "user",
+      creationSource: "web",
+      id: "thread-1",
+      projectId: "project-1",
+      title: "Thread",
+      providerInstanceId: "codex",
+      modelSelection: { instanceId: "codex", model: "gpt-5-codex" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: "thread-1" },
+      forkedFrom: null,
+      activeProviderThreadId: null,
+      latestRunId: null,
+      activeRunId: null,
+      status: "idle",
+      pendingRuntimeRequest: null,
+      latestVisibleMessage: null,
+      latestUserMessageAt: null,
+      hasActionableProposedPlan: false,
+      itemCount: 0,
+      visibleItemCount: 0,
+      createdAt: "2026-04-20T00:00:00.000Z",
+      updatedAt: "2026-04-20T00:00:00.000Z",
+      archivedAt: null,
+      settledOverride: null,
+      settledAt: null,
+      deletedAt: null,
+      issues: [issue],
+    };
+
+    const decoded = decodeThreadShellJson({ ...shell, ticketLinks: [link] });
+
+    expect(decoded.issues).toEqual(decodeThreadShellJson(shell).issues);
+    expect(decoded).not.toHaveProperty("ticketLinks");
   });
 
   it.each(["thread.ticket-links-updated", "thread.priority-updated"])(

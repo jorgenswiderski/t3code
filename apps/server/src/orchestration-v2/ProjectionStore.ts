@@ -2352,9 +2352,6 @@ export function threadShellFromProjection(
     pinOrderKey: projection.thread.pinOrderKey ?? null,
     ...(projection.thread.group ? { group: projection.thread.group } : {}),
     ...(projection.thread.tags?.length ? { tags: projection.thread.tags } : {}),
-    ...(projection.thread.ticketLinks?.length
-      ? { ticketLinks: projection.thread.ticketLinks }
-      : {}),
     ...(projection.thread.priority &&
     (projection.thread.priority.user !== null || projection.thread.priority.agent !== null)
       ? { priority: projection.thread.priority }
@@ -2710,9 +2707,6 @@ function shellFromState(input: {
     pinOrderKey: input.state.thread.pinOrderKey ?? null,
     ...(input.state.thread.group ? { group: input.state.thread.group } : {}),
     ...(input.state.thread.tags?.length ? { tags: input.state.thread.tags } : {}),
-    ...(input.state.thread.ticketLinks?.length
-      ? { ticketLinks: input.state.thread.ticketLinks }
-      : {}),
     ...(input.state.thread.priority &&
     (input.state.thread.priority.user !== null || input.state.thread.priority.agent !== null)
       ? { priority: input.state.thread.priority }

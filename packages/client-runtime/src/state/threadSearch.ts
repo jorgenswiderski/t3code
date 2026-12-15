@@ -3,7 +3,6 @@ import {
   isListedThreadLineage,
   OrchestrationSearchThreadsInput,
   ProjectId,
-  searchableTicketKeys,
   type OrchestrationThreadSearchMatch,
   type OrchestrationV2SearchThreadsInput,
   type OrchestrationV2SearchThreadsResult,
@@ -305,7 +304,6 @@ export type ThreadSearchShell = Pick<
       | "linkedPullRequest"
       | "branchPullRequest"
       | "issues"
-      | "ticketLinks"
     >
   >;
 
@@ -380,7 +378,6 @@ function buildThreadSearchSubject(
     projectTitle: projectTitle ?? null,
     environmentLabel: environmentLabel ?? null,
     pullRequests: threadSearchPullRequests(thread),
-    tickets: searchableTicketKeys(thread.ticketLinks),
     ...(thread.issues?.length ? { issues: thread.issues } : {}),
     activityAt: Number.isFinite(activityAt) ? activityAt : null,
     opens,

@@ -47,7 +47,7 @@ import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadIssueService from "./ThreadIssueService.ts";
-import { makeIssueSync, makeJiraIssueLink } from "./testkit/ticketFixtures.ts";
+import { makeIssueSync, makeJiraIssueLink } from "./testkit/issueLinkFixtures.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 
 const NOW = "2026-11-13T12:00:00.000Z";

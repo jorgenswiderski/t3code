@@ -7,7 +7,7 @@ import {
   type ThreadTicketSnapshot,
 } from "@t3tools/contracts";
 
-export function makeTicketSnapshot(
+export function makeLegacyTicketSnapshot(
   overrides: Partial<ThreadTicketSnapshot> = {},
 ): ThreadTicketSnapshot {
   return {
@@ -21,7 +21,7 @@ export function makeTicketSnapshot(
   };
 }
 
-export function makeTicketLink(overrides: Partial<ThreadTicketLink> = {}): ThreadTicketLink {
+export function makeLegacyTicketLink(overrides: Partial<ThreadTicketLink> = {}): ThreadTicketLink {
   return {
     tracker: "jira",
     key: "PROJ-1",

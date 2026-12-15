@@ -3,8 +3,8 @@ import * as Schema from "effect/Schema";
 
 import { IsoDateTime, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { SettingsSecretValue } from "./settingsSecretValue.ts";
-import { PriorityRef } from "./threadTicket.ts";
 
+// Legacy: the site URL and settings shape stay for `LegacyTicketImport` and the connection status; the old Jira client is gone.
 const JIRA_CLOUD_HOST = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+atlassian\.net$/;
 
 /** A Jira Cloud site's https origin; a bare host gets https, and any path (a pasted board URL) is dropped. */
@@ -33,7 +33,7 @@ export const JiraSiteUrl = TrimmedNonEmptyString.check(
 );
 
 export const JiraSettings = Schema.Struct({
-  // Stored leniently so an odd saved value cannot fail the whole settings file; JiraService normalizes.
+  // Stored leniently so an odd saved value cannot fail the whole settings file; the import normalizes.
   siteUrl: TrimmedNonEmptyString,
   email: TrimmedNonEmptyString,
   /** `secretSetting` from settings.ts, which imports this module. */
@@ -56,21 +56,3 @@ export const JiraConnectionStatus = Schema.Struct({
   ),
 });
 export type JiraConnectionStatus = typeof JiraConnectionStatus.Type;
-
-/** Unsaved settings to test; an empty or redacted token uses the saved one. */
-export const JiraTestConnectionInput = Schema.Struct({ settings: Schema.optional(JiraSettings) });
-export type JiraTestConnectionInput = typeof JiraTestConnectionInput.Type;
-
-export const JiraTestConnectionResult = Schema.Union([
-  Schema.Struct({
-    type: Schema.Literal("connected"),
-    accountName: TrimmedNonEmptyString,
-    priorityScale: Schema.Array(PriorityRef),
-  }),
-  Schema.Struct({
-    type: Schema.Literal("failed"),
-    kind: Schema.Literals(["auth", "unavailable", "response", "invalid_site"]),
-    message: Schema.String,
-  }),
-]);
-export type JiraTestConnectionResult = typeof JiraTestConnectionResult.Type;

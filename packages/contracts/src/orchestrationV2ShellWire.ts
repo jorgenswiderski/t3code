@@ -65,7 +65,6 @@ export const THREAD_SHELL_WIRE_POLICY = {
   worktreePath: "null",
   linkedPullRequest: "keep",
   pullRequests: "keep",
-  ticketLinks: "keep",
   priority: "keep",
   branchPullRequest: "keep",
   issues: "keep",

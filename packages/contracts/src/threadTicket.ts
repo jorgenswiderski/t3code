@@ -18,10 +18,6 @@ export const ThreadTicketLinkSource = Schema.Literals([
 ]);
 export type ThreadTicketLinkSource = typeof ThreadTicketLinkSource.Type;
 
-/** Sources a link command may carry. */
-export const ThreadTicketCommandSource = Schema.Literals(["manual", "agent", "branch"]);
-export type ThreadTicketCommandSource = typeof ThreadTicketCommandSource.Type;
-
 export const ThreadTicketStatusCategory = Schema.Literals(["new", "indeterminate", "done"]);
 export type ThreadTicketStatusCategory = typeof ThreadTicketStatusCategory.Type;
 
@@ -135,27 +131,7 @@ export const DEFAULT_TICKET_PRIORITY_SCALE: ReadonlyArray<TicketPriorityScaleEnt
   { id: "default:lowest", name: "Lowest" },
 ];
 
-const TICKET_KEY = /^[A-Za-z][A-Za-z0-9_]+-[0-9]+$/;
-const BROWSE_PATH = /\/browse\/([A-Za-z][A-Za-z0-9_]+-[0-9]+)(?:\/|$)/;
 const BRANCH_KEY = /(?<![A-Za-z0-9_])([A-Za-z][A-Za-z0-9_]+-[0-9]+)(?![0-9])/g;
-
-export function parseTicketReference(
-  input: string,
-): { key: ThreadTicketKey; url: string | null } | null {
-  const trimmed = input.trim();
-  if (TICKET_KEY.test(trimmed)) return { key: trimmed.toUpperCase(), url: null };
-  let url: URL;
-  try {
-    url = new URL(trimmed);
-  } catch {
-    return null;
-  }
-  if (url.protocol !== "https:" && url.protocol !== "http:") return null;
-  const candidate = BROWSE_PATH.exec(url.pathname)?.[1] ?? url.searchParams.get("selectedIssue");
-  if (candidate === null || candidate === undefined || !TICKET_KEY.test(candidate)) return null;
-  const key = candidate.toUpperCase();
-  return { key, url: `${url.origin}/browse/${key}` };
-}
 
 export function branchTicketKeys(branch: string | null): ReadonlyArray<ThreadTicketKey> {
   if (branch === null) return [];
@@ -165,28 +141,6 @@ export function branchTicketKeys(branch: string | null): ReadonlyArray<ThreadTic
 
 export function jiraBrowseUrl(siteUrl: string, key: ThreadTicketKey): string {
   return `${siteUrl.replace(/\/+$/, "")}/browse/${key}`;
-}
-
-export function visibleThreadTicketLinks(
-  links: ReadonlyArray<ThreadTicketLink>,
-): ReadonlyArray<ThreadTicketLink> {
-  return links.filter((link) => link.source !== "branch-dismissed");
-}
-
-/** Ignores `syncedAt`, so re-reading unchanged Jira data is not a change. */
-export function threadTicketSnapshotsEqual(
-  a: ThreadTicketSnapshot,
-  b: ThreadTicketSnapshot,
-): boolean {
-  return (
-    a.title === b.title &&
-    a.statusName === b.statusName &&
-    a.statusCategory === b.statusCategory &&
-    a.rank === b.rank &&
-    (a.priority === null || b.priority === null
-      ? a.priority === b.priority
-      : a.priority.id === b.priority.id && a.priority.name === b.priority.name)
-  );
 }
 
 /** Ignores `syncedAt`, so re-reading unchanged Jira data is not a change. */
@@ -218,11 +172,4 @@ export function findPriorityInScale(
         : scale.findIndex((ref) => ref.name.toLowerCase() === lowered);
   const ref = scale[position];
   return ref === undefined ? null : { ref, position };
-}
-
-/** Keys thread search matches: every link the thread shows, so not dismissed branch links. */
-export function searchableTicketKeys(
-  links: ReadonlyArray<ThreadTicketLink> | undefined,
-): ReadonlyArray<string> {
-  return (links ?? []).flatMap((link) => (link.source === "branch-dismissed" ? [] : [link.key]));
 }

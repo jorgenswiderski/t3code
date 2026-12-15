@@ -12,7 +12,6 @@ import {
   IssueTrackerKind,
   type ThreadIssueLink,
   type ThreadLinkedPullRequest,
-  type ThreadTicketLink,
 } from "@t3tools/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as DateTime from "effect/DateTime";
@@ -84,7 +83,6 @@ const thread = (
     readonly settledAt?: DateTime.Utc;
     readonly linkedPullRequest?: ThreadLinkedPullRequest;
     readonly branchPullRequest?: ThreadLinkedPullRequest;
-    readonly ticketLinks?: ReadonlyArray<ThreadTicketLink>;
     readonly issues?: ReadonlyArray<ThreadIssueLink>;
   } = {},
 ): OrchestrationV2DomainEvent => ({
@@ -107,7 +105,6 @@ const thread = (
     worktreePath: null,
     linkedPullRequest: overrides.linkedPullRequest ?? null,
     branchPullRequest: overrides.branchPullRequest ?? null,
-    ...(overrides.ticketLinks ? { ticketLinks: overrides.ticketLinks } : {}),
     ...(overrides.issues === undefined ? {} : { issues: overrides.issues }),
     activeProviderThreadId: null,
     ...(overrides.delegatedFrom === undefined ? {} : { delegatedFrom: overrides.delegatedFrom }),
@@ -150,16 +147,6 @@ const thread = (
     lastVisitedAt: null,
     deletedAt: overrides.deletedAt ?? null,
   },
-});
-
-const ticketLink = (key: string, source: ThreadTicketLink["source"]): ThreadTicketLink => ({
-  tracker: "jira",
-  key,
-  url: null,
-  source,
-  linkedAt: DateTime.formatIso(at(0)),
-  snapshot: null,
-  syncError: null,
 });
 
 const message = (
@@ -805,41 +792,6 @@ it.layer(layerTest)("ThreadSearch.searchOlderSettled", (it) => {
       );
     }),
   );
-
-  it.effect("matches ticket keys a thread still links, like the palette", () =>
-    Effect.gen(function* () {
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
-      const search = yield* ThreadSearch.ThreadSearch;
-      const project = ProjectId.make("project:heron");
-      yield* createProject(project);
-      const ticketed = ThreadId.make("thread:heron-ticket");
-      const dismissed = ThreadId.make("thread:heron-dismissed");
-      yield* Effect.forEach(
-        [
-          thread(ticketed, project, {
-            title: "Heron",
-            settledAt: at(10),
-            ticketLinks: [ticketLink("EPG-242", "manual")],
-          }),
-          thread(dismissed, project, {
-            title: "Heron",
-            settledAt: at(10),
-            ticketLinks: [ticketLink("EPG-243", "branch-dismissed")],
-          }),
-        ],
-        projections.apply,
-        { discard: true },
-      );
-      const find = (query: string) =>
-        search.searchOlderSettled({
-          query,
-          before: DateTime.formatIso(at(30)),
-          messageThreadIds: [],
-        });
-      assert.deepEqual(yield* find("EPG-242"), [ticketed]);
-      assert.deepEqual(yield* find("EPG-243"), []);
-    }),
-  );
 });
 
 it.layer(layerTest)("ThreadSearch.searchThreadsWithOlderSettledRows", (it) => {
@@ -940,13 +892,8 @@ it.layer(layerTest)("ThreadSearch.searchThreads", (it) => {
       const midWord = ThreadId.make("thread:mid-word");
       const messageOnly = ThreadId.make("thread:message-only");
       const elsewhere = ThreadId.make("thread:elsewhere");
-      const ticketed = ThreadId.make("thread:ticketed");
       yield* Effect.forEach(
         [
-          thread(ticketed, project, {
-            title: "Guide import",
-            ticketLinks: [ticketLink("EPG-242", "agent")],
-          }),
           thread(midWord, project, { title: "Fix oauth redirect" }),
           thread(wordStart, project, { title: "Clean up auth tokens" }),
           thread(messageOnly, project, { title: "Unrelated" }),
@@ -991,12 +938,6 @@ it.layer(layerTest)("ThreadSearch.searchThreads", (it) => {
           (match) => match.title,
         ),
         ["Clean up auth tokens"],
-      );
-      assert.deepEqual(
-        (yield* search.searchThreads({ query: "epg 242", projectId: project })).matches.map(
-          (match) => match.threadId,
-        ),
-        [ticketed],
       );
     }),
   );

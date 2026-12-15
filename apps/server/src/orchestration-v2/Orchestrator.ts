@@ -114,11 +114,6 @@ import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import { withoutParentSpan } from "../serverActivation.ts";
 import {
-  linkThreadTicketLinks,
-  syncThreadTicketLinks,
-  unlinkThreadTicketLinks,
-} from "./threadTicketReducer.ts";
-import {
   applyBranchDismissal,
   importLegacyTicketLinks,
   setThreadPriorityValue,
@@ -756,9 +751,6 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.pin.reorder":
     case "thread.active.reorder":
     case "thread.tag.set":
-    case "thread.ticket.link":
-    case "thread.ticket.unlink":
-    case "thread.ticket-link.sync":
     case "thread.issue-link.sync":
     case "thread.issue.import-legacy":
     case "thread.priority.set":
@@ -4850,9 +4842,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           | "thread.unpin"
           | "thread.pin.reorder"
           | "thread.tag.set"
-          | "thread.ticket.link"
-          | "thread.ticket.unlink"
-          | "thread.ticket-link.sync"
           | "thread.priority.set"
           | "thread.group.set"
           | "thread.tool-overrides.set"
@@ -5706,23 +5695,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               : current.filter((tag) => tag !== command.tag),
           };
         }
-        case "thread.ticket.link":
-        case "thread.ticket.unlink":
-        case "thread.ticket-link.sync": {
-          const links = thread.ticketLinks ?? [];
-          const ticketLinks =
-            command.type === "thread.ticket.link"
-              ? linkThreadTicketLinks(links, {
-                  key: command.key,
-                  url: command.url ?? null,
-                  source: command.source,
-                  linkedAt: DateTime.formatIso(now),
-                })
-              : command.type === "thread.ticket.unlink"
-                ? unlinkThreadTicketLinks(links, { key: command.key, branch: thread.branch })
-                : syncThreadTicketLinks(links, command);
-          return ticketLinks === links ? thread : { ...thread, ticketLinks };
-        }
         case "thread.priority.set": {
           const current = thread.priority ?? EMPTY_THREAD_PRIORITY;
           const priority = setThreadPriorityValue(current, command);
@@ -6251,10 +6223,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return;
     }
     if (
-      (command.type === "thread.ticket.link" ||
-        command.type === "thread.ticket.unlink" ||
-        command.type === "thread.ticket-link.sync" ||
-        command.type === "thread.priority.set" ||
+      (command.type === "thread.priority.set" ||
         command.type === "thread.issue-link.sync" ||
         command.type === "thread.issue.import-legacy") &&
       updatedThread === thread
@@ -6287,10 +6256,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return "thread.active-reordered" as const;
         case "thread.tag.set":
           return "thread.tags-updated" as const;
-        case "thread.ticket.link":
-        case "thread.ticket.unlink":
-        case "thread.ticket-link.sync":
-          return "thread.ticket-links-updated" as const;
         case "thread.priority.set":
           return "thread.priority-updated" as const;
         // Like a tag, a group is organization and not activity. Older clients decode this event.
@@ -18144,9 +18109,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.pin.reorder":
       case "thread.active.reorder":
       case "thread.tag.set":
-      case "thread.ticket.link":
-      case "thread.ticket.unlink":
-      case "thread.ticket-link.sync":
       case "thread.priority.set":
       case "thread.group.set":
       case "thread.tool-overrides.set":
@@ -18645,10 +18607,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "thread.stop" ||
           (command.type === "run.interrupt" && command.allowAlreadySettled === true) ||
           command.type === "subagent.stop" ||
-          // Ticket and priority commands that change nothing succeed without an event.
-          command.type === "thread.ticket.link" ||
-          command.type === "thread.ticket.unlink" ||
-          command.type === "thread.ticket-link.sync" ||
+          // Priority and issue-sync commands that change nothing succeed without an event.
           command.type === "thread.priority.set" ||
           command.type === "thread.issue-link.sync" ||
           command.type === "thread.issue.import-legacy" ||

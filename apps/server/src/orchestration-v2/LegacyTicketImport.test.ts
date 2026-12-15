@@ -11,10 +11,12 @@ import {
   ProviderInstanceId,
   ThreadId,
   type ThreadTicketKey,
+  type ThreadTicketLink,
   type ThreadTicketSnapshot,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -36,7 +38,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
-import { makeTicketSnapshot } from "./testkit/ticketFixtures.ts";
+import { makeLegacyTicketSnapshot } from "./testkit/issueLinkFixtures.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 
 const SEEDED_AT = "2026-11-13T09:00:00.000Z";
@@ -179,34 +181,36 @@ const seedThread = Effect.fn("seedLegacyThread")(function* (input: {
     branch: input.branch ?? null,
     worktreePath: null,
   });
-  for (const ticket of input.tickets) {
-    yield* orchestrator.dispatch({
-      type: "thread.ticket.link",
-      commandId: nextCommandId("ticket"),
-      threadId,
-      key: ticket.key,
-      ...(ticket.url === undefined ? {} : { url: ticket.url }),
-      source: ticket.source ?? "manual",
-    });
-    if (ticket.snapshot !== undefined) {
-      yield* orchestrator.dispatch({
-        type: "thread.ticket-link.sync",
-        commandId: nextCommandId("ticket-sync"),
-        threadId,
-        key: ticket.key,
-        observedAt: ticket.snapshot.syncedAt,
-        result: { type: "snapshot", snapshot: ticket.snapshot },
-      });
-    }
-  }
-  for (const key of input.dismiss ?? []) {
-    yield* orchestrator.dispatch({
-      type: "thread.ticket.unlink",
-      commandId: nextCommandId("ticket-unlink"),
-      threadId,
-      key,
-    });
-  }
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const dismissed = input.dismiss ?? [];
+  const ticketLinks = input.tickets.map((ticket): ThreadTicketLink =>
+    dismissed.includes(ticket.key)
+      ? {
+          tracker: "jira",
+          key: ticket.key,
+          url: ticket.url ?? null,
+          source: "branch-dismissed",
+          linkedAt: SEEDED_AT,
+          snapshot: null,
+          syncError: null,
+        }
+      : {
+          tracker: "jira",
+          key: ticket.key,
+          url: ticket.url ?? null,
+          source: ticket.source ?? "manual",
+          linkedAt: SEEDED_AT,
+          snapshot: ticket.snapshot ?? null,
+          syncError: null,
+        },
+  );
+  yield* projections.apply({
+    id: EventId.make(nextCommandId("legacy-ticket-links")),
+    type: "thread.ticket-links-updated",
+    threadId,
+    occurredAt: DateTime.makeUnsafe(SEEDED_AT),
+    payload: { ...(yield* projections.getThread(threadId)), ticketLinks },
+  });
   if (input.archived === true) {
     yield* orchestrator.dispatch({
       type: "thread.archive",
@@ -246,7 +250,7 @@ describe("LegacyTicketImport", () => {
   it.effect("imports every link with its snapshot, and priorities stay", () =>
     run((stored) =>
       Effect.gen(function* () {
-        const snapshot = makeTicketSnapshot({ title: "  Fix login  " });
+        const snapshot = makeLegacyTicketSnapshot({ title: "  Fix login  " });
         const threadId = yield* seedThread({
           id: "a",
           branch: "feature/EN-7-login",
@@ -570,7 +574,7 @@ describe("LegacyTicketImport", () => {
       Effect.gen(function* () {
         const threadId = yield* seedThread({
           id: "a",
-          tickets: [{ key: "PROJ-1", url: url("PROJ-1"), snapshot: makeTicketSnapshot() }],
+          tickets: [{ key: "PROJ-1", url: url("PROJ-1"), snapshot: makeLegacyTicketSnapshot() }],
         });
         const before = yield* threadOf(threadId);
 

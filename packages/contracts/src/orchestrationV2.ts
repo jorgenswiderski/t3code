@@ -58,10 +58,6 @@ import {
   PriorityRef,
   StoredThreadPriority,
   StoredThreadTicketLinks,
-  ThreadTicketCommandSource,
-  ThreadTicketKey,
-  ThreadTicketSnapshot,
-  ThreadTicketSyncError,
   ThreadIssueSync,
   ThreadIssueSyncError,
 } from "./threadTicket.ts";
@@ -2703,7 +2699,6 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   worktreePath: Schema.NullOr(TrimmedNonEmptyString),
   linkedPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
   pullRequests: Schema.optional(Schema.Array(ThreadPullRequestLink)),
-  ticketLinks: Schema.optional(StoredThreadTicketLinks),
   priority: Schema.optional(StoredThreadPriority),
   branchPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
   /** Issues linked to this thread; optional so pre-linking servers still decode. */
@@ -2805,7 +2800,6 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   worktreePath: Schema.optionalKey(OrchestrationV2ThreadShell.fields.worktreePath),
   linkedPullRequest: OrchestrationV2ThreadShell.fields.linkedPullRequest,
   pullRequests: OrchestrationV2ThreadShell.fields.pullRequests,
-  ticketLinks: OrchestrationV2ThreadShell.fields.ticketLinks,
   priority: OrchestrationV2ThreadShell.fields.priority,
   branchPullRequest: OrchestrationV2ThreadShell.fields.branchPullRequest,
   issues: OrchestrationV2ThreadShell.fields.issues,
@@ -4054,20 +4048,6 @@ export const OrchestrationV2Command = Schema.Union([
     linkedPullRequest: Schema.optional(ThreadLinkedPullRequest),
   }),
   Schema.Struct({
-    type: Schema.Literal("thread.ticket.link"),
-    commandId: CommandId,
-    threadId: ThreadId,
-    key: ThreadTicketKey,
-    url: Schema.optional(TrimmedNonEmptyString),
-    source: ThreadTicketCommandSource,
-  }),
-  Schema.Struct({
-    type: Schema.Literal("thread.ticket.unlink"),
-    commandId: CommandId,
-    threadId: ThreadId,
-    key: ThreadTicketKey,
-  }),
-  Schema.Struct({
     type: Schema.Literal("thread.priority.set"),
     commandId: CommandId,
     threadId: ThreadId,
@@ -4379,17 +4359,6 @@ const OrchestrationV2InternalCommand = Schema.Union([
     links: Schema.Array(ThreadIssueLink),
     dismissedKeys: Schema.Array(TrimmedNonEmptyString),
     importedAt: IsoDateTime,
-  }),
-  Schema.Struct({
-    type: Schema.Literal("thread.ticket-link.sync"),
-    commandId: CommandId,
-    threadId: ThreadId,
-    key: ThreadTicketKey,
-    observedAt: IsoDateTime,
-    result: Schema.Union([
-      Schema.Struct({ type: Schema.Literal("snapshot"), snapshot: ThreadTicketSnapshot }),
-      Schema.Struct({ type: Schema.Literal("unreachable"), syncError: ThreadTicketSyncError }),
-    ]),
   }),
   // The server issues this after checking the value against the run's declared schema.
   Schema.Struct({

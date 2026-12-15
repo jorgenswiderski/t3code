@@ -37,7 +37,7 @@ const GLYPH_WORDS: Readonly<Record<string, PriorityGlyph>> = {
 };
 
 /** The glyph Jira's icon, else the name, points to; undefined leaves it to the priority's position. */
-export function jiraPriorityGlyph(
+function jiraPriorityGlyph(
   iconUrl: string | null | undefined,
   name: string,
 ): PriorityGlyph | undefined {

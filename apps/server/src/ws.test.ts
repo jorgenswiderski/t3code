@@ -222,7 +222,6 @@ import * as ServerConfigModule from "./config.ts";
 import * as IssuePriorityScale from "./issue/IssuePriorityScale.ts";
 import * as JiraConnection from "./issue/JiraConnection.ts";
 import { layerIssueTrackerStatusTest } from "./issue/testing/IssueTrackerStatusTest.ts";
-import { makeTestJiraService } from "./jira/testing/JiraServiceTest.ts";
 import * as Keybindings from "./keybindings.ts";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
@@ -1710,7 +1709,6 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(LayoutCommandApprovalWrites.LayoutCommandApprovalWrites)({}),
   Layer.mock(WorkspaceFileSystem.WorkspaceFileSystem)({}),
   Layer.mock(WorktreeSetupTracker.WorktreeSetupTracker)({}),
-  Layer.unwrap(makeTestJiraService().pipe(Effect.map((jira) => jira.layer))),
   layerIssueTrackerStatusTest,
   FeatureFlags.layerTest(),
 );
@@ -2143,7 +2141,7 @@ it.effect.each([
     ),
 );
 
-it.effect("sends Jira status and priority scale only to clients that ask, never the token", () =>
+it.effect("sends Jira status and priority scale only to clients that ask", () =>
   Effect.gen(function* () {
     const settings = yield* ServerSettings.ServerSettingsService;
     const scale = [
@@ -2156,7 +2154,6 @@ it.effect("sends Jira status and priority scale only to clients that ask, never 
       accountName: "Ada Lovelace",
       error: null,
     };
-    const jira = yield* makeTestJiraService({ configured: true, siteUrl: connected.siteUrl });
     const status = yield* Ref.make<JiraConnectionStatus>(connected);
     const scaleRefreshes = yield* PubSub.unbounded<typeof scale>();
     const connectCalls = yield* Ref.make(0);
@@ -2190,13 +2187,9 @@ it.effect("sends Jira status and priority scale only to clients that ask, never 
         ),
       }),
     );
-    yield* settings.updateSettings({
-      jira: { siteUrl: connected.siteUrl, email: "me@example.com", apiToken: "jira-secret-123" },
-    });
     const responses = yield* Queue.unbounded<ServerConfigStreamEvent>();
     const configRpcServices = Layer.mergeAll(
       layerUnusedConfigRpcServices,
-      jira.layer,
       trackerServices,
       Layer.mock(ExternalLauncher.ExternalLauncher)({
         resolveAvailableEditors: () => Effect.succeed([]),
@@ -2294,7 +2287,6 @@ it.effect("sends Jira status and priority scale only to clients that ask, never 
     const opted = yield* subscribe("tracker", { ticketTracker: true });
     assert.deepEqual(opted.snapshot.config.ticketPriorityScale, scale);
     assert.deepEqual(opted.snapshot.config.jiraStatus, connected);
-    assert.notInclude(JSON.stringify(opted.snapshot), "jira-secret-123");
 
     const failing = {
       ...connected,
@@ -2326,18 +2318,14 @@ it.effect("sends Jira status and priority scale only to clients that ask, never 
     });
     assert.equal(yield* Ref.get(connectCalls), 1);
 
-    yield* settings.updateSettings({
-      jira: { siteUrl: connected.siteUrl, email: "other@example.com" },
-    });
-    const settingsEvent = yield* opted.next;
-    assert.equal(settingsEvent.type, "settingsUpdated");
-    assert.notInclude(JSON.stringify(settingsEvent), "jira-secret-123");
+    yield* settings.updateSettings({ defaultAutoPull: true });
+    assert.equal((yield* opted.next).type, "settingsUpdated");
     yield* server.write(0, { _tag: "Interrupt", requestId: opted.requestId, interruptors: [] });
 
     const plain = yield* subscribe("plain", {});
     yield* Ref.set(status, connected);
     yield* PubSub.publish(scaleRefreshes, scale);
-    yield* settings.updateSettings({ defaultAutoPull: true });
+    yield* settings.updateSettings({ defaultAutoPull: false });
     assert.equal((yield* plain.next).type, "settingsUpdated");
     yield* server.write(0, { _tag: "Interrupt", requestId: plain.requestId, interruptors: [] });
   }).pipe(

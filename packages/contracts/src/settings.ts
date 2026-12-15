@@ -30,7 +30,7 @@ import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
 import { UsageModelFilter } from "./usage.ts";
 import { SecretProviderId, SecretProviderSlug } from "./secretReference.ts";
 import { containsSecretReference, SettingsSecretValue } from "./settingsSecretValue.ts";
-import { JiraSettings, JiraSiteUrl } from "./jira.ts";
+import { JiraSettings } from "./jira.ts";
 import {
   EnvironmentMachineKind,
   EnvironmentName,
@@ -2405,16 +2405,6 @@ export const ServerSettingsPatch = Schema.Struct({
     Schema.Record(
       ProviderInstanceId,
       Schema.NullOr(Schema.Union([TextGeneratorConfig, TextGeneratorUpdate])),
-    ),
-  ),
-  // null disconnects; an omitted or redacted apiToken keeps the saved one.
-  jira: Schema.optionalKey(
-    Schema.NullOr(
-      Schema.Struct({
-        siteUrl: JiraSiteUrl,
-        email: TrimmedNonEmptyString,
-        apiToken: Schema.optionalKey(SettingsSecretValue),
-      }),
     ),
   ),
   secretProviders: Schema.optionalKey(

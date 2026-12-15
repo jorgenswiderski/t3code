@@ -24,7 +24,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import { makeJiraIssueLink, makeTicketLink } from "./testkit/ticketFixtures.ts";
+import { makeJiraIssueLink, makeLegacyTicketLink } from "./testkit/issueLinkFixtures.ts";
 import { isAutoSettlementCandidate, resolveAutoSettlementAt } from "./ThreadSettlementService.ts";
 
 const layerSql = ProjectionStore.layer.pipe(
@@ -391,7 +391,7 @@ it.effect("sql: lists only active threads with Jira issue links, oldest first", 
     yield* createThread("tickets-absent");
     yield* createThread("tickets-empty", { issues: [] });
     yield* createThread("tickets-linear-only", { issues: [linear] });
-    yield* createThread("tickets-legacy-only", { ticketLinks: [makeTicketLink()] });
+    yield* createThread("tickets-legacy-only", { ticketLinks: [makeLegacyTicketLink()] });
     yield* createThread("tickets-archived", { archivedAt: old, issues: [link] });
     const deleted = yield* createThread("tickets-deleted", { issues: [link] });
     yield* store.apply({
