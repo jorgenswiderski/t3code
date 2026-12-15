@@ -3498,6 +3498,16 @@
   "08a29ac62ed7b44d": "ピン留めを解除",
   "912fa18b4e5bb780": "対応済みを解除",
   "1fd83569bffef27c": "スヌーズを解除",
+  "4e870140a5ddddcd": "You",
+  "19a85dbe80fec7d2": ["Jira ", ["ticketKey"]],
+  "a722dd51b96d7b8d": "Agent guess",
+  "feb1e130241e7416": "set by you",
+  "d1d65bfe2fc9cbe1": ["from Jira ", ["ticketKey"]],
+  "ea11377bc4478652": "agent's guess",
+  "0d6acd5bf2ce79ae": [["name"], " · ", ["phrase"]],
+  "38a7f074bf9035ca": ["Priority ", ["name"], ", ", ["spoken"]],
+  "6352a6d880378291": [["name"], " · ", ["phrase"], " · not on this scale"],
+  "83138c6233f8efa4": ["Priority ", ["name"], ", ", ["spoken"], ", not on this scale"],
   "0311ad49db915a1c": "リポジトリ",
   "ffb70d35dc17a8fa": "リポジトリを選択",
   "3b547051bce84063": "リポジトリなし",
@@ -3650,16 +3660,6 @@
       }
     ]
   ],
-  "4e870140a5ddddcd": "You",
-  "19a85dbe80fec7d2": ["Jira ", ["ticketKey"]],
-  "a722dd51b96d7b8d": "Agent guess",
-  "feb1e130241e7416": "set by you",
-  "d1d65bfe2fc9cbe1": ["from Jira ", ["ticketKey"]],
-  "ea11377bc4478652": "agent's guess",
-  "0d6acd5bf2ce79ae": [["name"], " · ", ["phrase"]],
-  "38a7f074bf9035ca": ["Priority ", ["name"], ", ", ["spoken"]],
-  "6352a6d880378291": [["name"], " · ", ["phrase"], " · not on this scale"],
-  "83138c6233f8efa4": ["Priority ", ["name"], ", ", ["spoken"], ", not on this scale"],
   "90084d8fffa782d8": "あなたがリンク",
   "8f6d43742110dd63": "エージェントがリンク",
   "b0296a320c4b87b4": "Found in the branch name",
@@ -6503,9 +6503,7 @@
   "b55a8583a1d5433b": "Set thread priority…",
   "a4627c1533e29c7d": "Priority",
   "e41baed6245e3c45": "Clear priority",
-  "aa216389d023af1c": "Customize glyphs…",
-  "67f8fdb2e09eb761": "Link Jira ticket to thread",
-  "a2449c60bda8f0b0": ["Unlink ", ["ticket"]],
+  "a88c4644dca918ec": "Priority glyphs…",
   "ee6c5844f9bfa854": "ゲストと共有",
   "2d3d7b18b952105e": "エージェントのセッションを再起動",
   "9f8126ae246984b2": "エージェントのセッションが再起動されます",
@@ -8351,7 +8349,6 @@
   "e33e526a47f7ef55": "ブランチ",
   "ab5f392a477e78d2": "下書きを破棄",
   "9f2d06484eea1875": "Priority",
-  "680151d3578764e5": "Link Jira ticket…",
   "c15e52da0ef2e91b": "グループに移動…",
   "f6781685f0d26730": "グループに追加…",
   "acddde18cffaf642": "グループに移動",
@@ -8676,7 +8673,6 @@
   "cc30bd1bdae3d740": "Failed to clear priority",
   "a7a91323b51df46a": "Failed to set priority",
   "c4c19dce71971d80": "That priority is no longer available.",
-  "faf1ac9f16145692": "Failed to unlink ticket",
   "73ea724d46b688d0": "サイドバーを表示しました",
   "1ed74c01ee24f8c4": "サイドバーを非表示にしました",
   "6df8a4887307f8cb": "大きすぎてコピーできません。",
@@ -10777,27 +10773,6 @@
   "ab3eb29c2afd79f9": "入力待ち",
   "bb587c71ad619254": "サブエージェントを読み込めませんでした",
   "56a3cb02e961194c": "サブエージェントはまだありません",
-  "a6f10b73f49e4b69": [["source"], " · synced ", ["syncedAgo"]],
-  "79e1e315bf9af111": ["Priority ", ["priority"]],
-  "36b1498be73634b9": ["Unlink ", ["key"]],
-  "d0703660af29b35e": "Unable to open ticket",
-  "e62254514f483ca3": "Jira tickets",
-  "1d15b655a9eae7a4": "Collapse Jira tickets",
-  "b7524fb16d1e15d7": "Expand Jira tickets",
-  "ced5663b4b6bb87d": "Link Jira ticket",
-  "438b72c42d930c3f": [
-    "Jira could not be reached since ",
-    ["since"],
-    ". Showing the last known data."
-  ],
-  "eb04a029827221d4": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " unreachable"
-  ],
-  "39ad9866f63362a4": "Link Jira ticket",
   "98221e86b713e652": "確認しています…",
   "82bae19370780d87": "再確認",
   "16a8dea865f34121": "移動先プロジェクト",
@@ -16991,50 +16966,6 @@
   "9eae463720500113": "サーバーに保存されています。",
   "b6e27ab2537ef874": "作成する",
   "6d8e4ebc889bace9": "アカウントを追加",
-  "b789160677ef1804": "Enter your Jira Cloud site, like your-team.atlassian.net.",
-  "d8674e3d9213f324": "Enter the email of your Atlassian account.",
-  "00eb43273e58cbcd": "Enter an API token.",
-  "049a595ab5fc3cf4": "Authentication failed",
-  "b10c90fe3c3cae32": "Jira unavailable",
-  "14462e1c9b2f7ad7": "Unexpected reply",
-  "ad26cc767d32a2d7": "Clipboard API is unavailable while copying granular scopes.",
-  "eceab086130ae997": "Failed to copy granular scopes to the clipboard.",
-  "1bccae324d874a87": "Choose one environment to connect it to Jira.",
-  "c94cfdf01bb0acda": "The glyph threads show for each Jira priority.",
-  "e08e15808dd5975f": [["customized"], " customized"],
-  "cc65dc88413be92b": [["sharing"], " of ", ["total"], " priorities share a glyph with another."],
-  "d5bb42a111e67f05": "Each priority that shows a glyph has its own.",
-  "934aae1445adb1dc": "Reset priority glyphs to default",
-  "4716094c96308595": "Reset all to automatic",
-  "fb250aca9c089529": [
-    "Connected as ",
-    ["accountName"],
-    " · ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " priority"],
-        "other": [["count"], " priorities"]
-      }
-    ]
-  ],
-  "3b126a8a5eda0b37": ["Connected as ", ["accountName"]],
-  "309a2263e45846e1": ["on ", ["site"]],
-  "651de4a1f6ea7060": ["since ", ["time"]],
-  "ed89f19c4d1dc248": " and ",
-  "2885ac96df108ceb": "Jira API token",
-  "61dd43600929cbb4": "Copy granular scopes",
-  "38e2a75b6837dcac": "Connect an environment to link its threads to Jira.",
-  "ef0e46cbc3cd191a": "Customize…",
-  "e52c4bb1dd51de0f": "Link threads to Jira Cloud issues to read their status and priority. Use a scoped Jira API token from the Atlassian account that can see those issues, with the read-only scopes",
-  "e2bc515715a891ea": ". These also allow reading comments and attachments, which T3 Code doesn't use.",
-  "20ab32ca5b0530cb": "Create an API token with scopes",
-  "9b05e4acc3de7112": "This connection lacks permission to change settings on this environment.",
-  "ccaa5714076ab855": "Site URL",
-  "effdcd633af15789": "Email",
-  "c4018a2d94ce5905": "API token",
-  "39ef80a2a0c73e1c": "Tighter option: granular scopes",
   "efcff280a5c896b4": "すべての条件をクリア",
   "f9acaf4dcbd2ad74": "条件を削除",
   "5e4f65d543e41b85": "グループとその条件を削除",
@@ -19080,6 +19011,7 @@
   "609da998ca13521e": "サイドバーのプロジェクト選択メニューとコマンドパレットでの表示順です。",
   "b4c541137a76b351": "作業中と監視中のスレッドを「作業中」セクションにまとめます。対応が必要になると受信トレイの先頭に戻ります。「試験的機能」のシンプルなサイドバーには「作業中」セクションはありません。",
   "32bf93d2556b6868": "Recently returned shows threads that most recently needed you first. Priority sorts by your priority, then the linked Jira ticket's, then the agent's guess.",
+  "123ae71586d0930c": "Priority glyphs…",
   "e815f49e5abedcfd": "スレッドのピン留めを解除する前に確認します。",
   "41210f99adeeba78": "インラインのアーカイブボタンは、もう一度クリックするまでスレッドをアーカイブしません。",
   "84f3d2cefc8d2a74": "スレッドとそのチャット履歴を削除する前に確認します。",
@@ -21072,10 +21004,6 @@
   "05687ad16a38bd2d": "プルリクエスト マージ スカッシュ リベース 前回選択 merge method",
   "8741aa00df2aae1a": "linear jira issue トラッカー チーム api キー 接続 バインド プロジェクト",
   "c3b53d05717c10dd": "ソース管理",
-  "fb5f14fb57add8eb": "Jira",
-  "4e4855219381793e": "jira atlassian ticket issue priority rank api token connect",
-  "2c4e0d9f3d0a5046": "Priority glyphs",
-  "539045e46f142dc9": "jira priority glyph icon chevron arrow sidebar inbox",
   "21eb8942d936fa12": "Git フェッチの間隔",
   "ae890328c0aa7f00": "自動 リモート ブランチ 更新 バックグラウンド 資格情報 セキュリティキー 秒 オフ fetch",
   "da27e07cec27dd20": "固定 セマンティック プレフィックス カスタム プロンプト 指示 feat fix refactor chore branch",
@@ -21769,13 +21697,6 @@
   "2afc6c5b34c09818": ["Terminal environment: ", ["label"]],
   "cce7fc0ef387a3cc": "Run terminal on",
   "e0d3bd2fa1e14611": "current",
-  "78d113f2761938da": "Could not link the ticket.",
-  "a36e794844f4ddc5": "That link is for a different Jira site than the one connected to this server.",
-  "fe696156b072212c": "Use a Jira link or a key like PROJ-123.",
-  "0d3ff29782669dd8": "Jira URL or PROJ-123",
-  "0af25a91844d4dc8": "Paste a Jira link or enter a ticket key such as PROJ-123.",
-  "a621ba6acc673990": "Linking...",
-  "29c58bd68815862c": "Link",
   "efca202163a592a0": ["Glyph for ", ["priority"]],
   "c5756005715096c3": "Priority glyphs",
   "f1ecc87725c04a5e": [
@@ -21804,37 +21725,6 @@
     "."
   ],
   "8b0d934952fabbb5": "Automatic",
-  "a7ced4aca9bac9b8": [
-    "Jira ",
-    ["key"],
-    " and ",
-    [
-      "others",
-      "plural",
-      {
-        "one": [["others"], " more ticket"],
-        "other": [["others"], " more tickets"]
-      }
-    ]
-  ],
-  "d05b224e70f17878": ["Jira ", ["key"], ", ", ["statusText"]],
-  "f5974b57507f6d14": [
-    [
-      "others",
-      "plural",
-      {
-        "one": [["others"], " more ticket"],
-        "other": [["others"], " more tickets"]
-      }
-    ]
-  ],
-  "05577a4c32ba0980": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " done"
-  ],
   "b5b578bffc3570fa": "Double up",
   "9fd80cd21f836948": "Up",
   "1b50c1f121dd19e0": "Equal",

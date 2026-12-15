@@ -3,14 +3,13 @@ import {
   EMPTY_THREAD_PRIORITY,
   type ContextMenuItem,
 } from "@t3tools/contracts";
-import { threadPriorityMenu } from "@t3tools/client-runtime/state/thread-ticket-presentation";
+import { threadPriorityMenu } from "@t3tools/client-runtime/state/thread-priority-presentation";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildSidebarThreadMenuItems,
   buildThreadActionMenuItems,
   type ThreadActionMenuState,
-  type ThreadTicketMenuState,
 } from "./threadActionMenu.logic";
 
 const baseState: ThreadActionMenuState = {
@@ -120,61 +119,38 @@ describe("buildSidebarThreadMenuItems", () => {
     ]);
   });
 
-  describe("ticket items", () => {
+  describe("priority items", () => {
     const scale = DEFAULT_TICKET_PRIORITY_SCALE;
     const high = scale[1]!;
     const noUser = threadPriorityMenu({ priority: EMPTY_THREAD_PRIORITY }, scale);
     const userHigh = threadPriorityMenu({ priority: { user: high, agent: null } }, scale);
-    const links = [
-      { key: "A-1", label: "A-1 · First" },
-      { key: "B-2", label: "B-2" },
-    ];
-    const build = (tickets: ThreadTicketMenuState | undefined, canOperate = true) =>
-      buildThreadActionMenuItems({ ...baseState, canOperate, ...(tickets ? { tickets } : {}) });
+    const build = (
+      priority: ReturnType<typeof threadPriorityMenu> | undefined,
+      canOperate = true,
+    ) =>
+      buildThreadActionMenuItems({ ...baseState, canOperate, ...(priority ? { priority } : {}) });
     const ids = (items: ReturnType<typeof build>) =>
       items.flatMap((item) => [item.id, ...(item.children?.map((child) => child.id) ?? [])]);
 
-    it("adds Priority, Link and Unlink only when the state allows them", () => {
-      const ticketIds = (tickets: ThreadTicketMenuState | undefined) =>
-        ids(build(tickets)).filter(
-          (id) =>
-            id === "priority" || id === "link-ticket" || /^(priority:|unlink-ticket:)/.test(id),
-        );
-      expect(ticketIds(undefined)).toEqual([]);
-      expect(
-        ticketIds({ priority: noUser, canLink: false, canCustomizeGlyphs: false, links: [] }),
-      ).toEqual([
-        "priority",
-        ...scale.map((entry) => `priority:set:${entry.id}`),
-        "priority:clear",
-      ]);
-      expect(
-        ticketIds({ priority: noUser, canLink: false, canCustomizeGlyphs: true, links: [] }),
-      ).toEqual([
+    it("the priority submenu lists the scale, Clear, and Priority glyphs, and no ticket items", () => {
+      const priorityIds = (priority: ReturnType<typeof threadPriorityMenu> | undefined) =>
+        ids(build(priority)).filter((id) => id.startsWith("priority") || id.includes("ticket"));
+      expect(priorityIds(undefined)).toEqual([]);
+      expect(priorityIds(noUser)).toEqual([
         "priority",
         ...scale.map((entry) => `priority:set:${entry.id}`),
         "priority:clear",
         "priority:glyphs",
       ]);
-      expect(
-        ticketIds({ priority: null, canLink: true, canCustomizeGlyphs: false, links }),
-      ).toEqual(["link-ticket", "unlink-ticket:A-1", "unlink-ticket:B-2"]);
-      // An existing link stays removable after Jira disconnects.
-      expect(
-        ticketIds({
-          priority: null,
-          canLink: false,
-          canCustomizeGlyphs: false,
-          links: links.slice(0, 1),
-        }),
-      ).toEqual(["unlink-ticket:A-1"]);
+      const glyphs = build(noUser)
+        .find((item) => item.id === "priority")
+        ?.children?.find((child) => child.id === "priority:glyphs");
+      expect(glyphs?.label).toBe("Priority glyphs…");
     });
 
     it("checks the user's priority and disables Clear only without one", () => {
       const children = (priority: typeof noUser) =>
-        build({ priority, canLink: false, canCustomizeGlyphs: true, links: [] }).find(
-          (item) => item.id === "priority",
-        )?.children ?? [];
+        build(priority).find((item) => item.id === "priority")?.children ?? [];
       expect(
         children(userHigh)
           .filter((child) => child.checked)
@@ -186,19 +162,13 @@ describe("buildSidebarThreadMenuItems", () => {
       expect(children(noUser).find((child) => child.id === "priority:clear")?.disabled).toBe(true);
     });
 
-    it("disables every ticket item without permission and sits between snooze and rename", () => {
-      const tickets = { priority: userHigh, canLink: true, canCustomizeGlyphs: true, links };
-      const denied = build(tickets, false);
-      const ticketItems = denied.filter(
-        (item) =>
-          item.id === "priority" || item.id === "link-ticket" || item.id.startsWith("unlink"),
-      );
-      expect(ticketItems).toHaveLength(4);
-      expect(ticketItems.every((item) => item.disabled)).toBe(true);
-      expect(ticketItems[0]?.children?.every((child) => child.disabled)).toBe(true);
-      const order = build(tickets).map((item) => item.id);
+    it("disables the priority item without permission and sits between snooze and rename", () => {
+      const denied = build(userHigh, false).find((item) => item.id === "priority");
+      expect(denied?.disabled).toBe(true);
+      expect(denied?.children?.every((child) => child.disabled)).toBe(true);
+      const order = build(userHigh).map((item) => item.id);
       expect(order.indexOf("priority")).toBeGreaterThan(order.indexOf("snooze"));
-      expect(order.indexOf("unlink-ticket:B-2")).toBe(order.indexOf("rename") - 1);
+      expect(order.indexOf("priority")).toBe(order.indexOf("rename") - 1);
     });
   });
 });

@@ -2,13 +2,11 @@ import { formatModelSlugName } from "@t3tools/shared/model";
 import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
-import { threadHasTicketData } from "@t3tools/client-runtime/state/thread-ticket-presentation";
+import { threadHasTicketData } from "@t3tools/client-runtime/state/thread-priority-presentation";
 import { ThreadHoverCard, ThreadHoverCardTrigger } from "../ThreadHoverCard";
 import { ThreadContextGlyphBadge, ThreadContextTooltipLine } from "../pacing/ThreadContextGlyph";
 import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
-import { TICKET_CHIP_PR_HIDE_CLASS, ThreadCardTicketSlot } from "../tickets/ThreadCardTicket";
 import { ThreadPriorityIndicator } from "../tickets/ThreadPriorityIndicator";
-import { ThreadTicketHoverFooter } from "../tickets/ThreadTicketHoverSummary";
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
 import { formatWorktreePathForDisplay } from "../../worktreeCleanup";
 import { contextMenuSourceOf } from "../../contextMenuSource";
@@ -42,7 +40,6 @@ import {
   type EnvironmentId,
   type EnvironmentMachineKind,
   type ScopedThreadRef,
-  hasVisibleThreadTicketLinks,
 } from "@t3tools/contracts";
 
 import type { TimestampFormat } from "@t3tools/contracts/settings";
@@ -309,9 +306,6 @@ function SidebarProviderStack(props: {
   );
 }
 
-const HOVER_CARD_FOOTER_CLASS_NAME =
-  "border-t border-border/60 pt-2 pl-0.5 text-xs text-muted-foreground";
-
 function SidebarThreadTooltip({
   thread,
   project,
@@ -354,27 +348,19 @@ function SidebarThreadTooltip({
   const supportsMultiplePullRequests = useSupportsMultiplePullRequests(thread.environmentId);
   const gt = useGT();
   const m = useMessages();
-  const pullRequests =
-    supportsMultiplePullRequests && thread.pullRequests.length > 0 ? (
-      <ThreadPullRequestsMiniList
-        environmentId={thread.environmentId}
-        projectId={thread.projectId}
-        pullRequests={thread.pullRequests}
-      />
-    ) : null;
   return (
     <>
       <ThreadHoverCard
         title={thread.title}
         footer={
-          hasVisibleThreadTicketLinks(thread.ticketLinks) ? (
-            <ThreadTicketHoverFooter
-              thread={thread}
-              pullRequests={pullRequests}
-              className={HOVER_CARD_FOOTER_CLASS_NAME}
-            />
-          ) : pullRequests ? (
-            <div className={HOVER_CARD_FOOTER_CLASS_NAME}>{pullRequests}</div>
+          supportsMultiplePullRequests && thread.pullRequests.length > 0 ? (
+            <div className="border-t border-border/60 pt-2 pl-0.5 text-xs text-muted-foreground">
+              <ThreadPullRequestsMiniList
+                environmentId={thread.environmentId}
+                projectId={thread.projectId}
+                pullRequests={thread.pullRequests}
+              />
+            </div>
           ) : null
         }
       >
@@ -1588,8 +1574,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       </span>
     )
   ) : null;
-  const hasTicketLinks = hasVisibleThreadTicketLinks(thread.ticketLinks);
-  const handleTicketListClick = () => onThreadActivate(threadRef);
   const itemNode = (token: SidebarRowToken): ReactNode => {
     switch (token.id) {
       case "projectIcon":
@@ -1620,8 +1604,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             <span className="min-w-0 truncate">{props.environmentLabel}</span>
           </span>
         );
-      case "branch": {
-        const branch = !checkoutThread.branch ? null : token.form === "compact" ? (
+      case "branch":
+        if (!checkoutThread.branch) return null;
+        return token.form === "compact" ? (
           compactBranch
         ) : (
           <span
@@ -1634,34 +1619,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             <span className="flex min-w-0">{branchName}</span>
           </span>
         );
-        // The ticket takes the branch's place; rows without links never mount the slot.
-        return hasTicketLinks ? (
-          <span
-            className={cn(
-              "flex min-w-0 items-center gap-1.5",
-              sidebarRowItemFlexClassName(token, titleStretches),
-            )}
-          >
-            <ThreadCardTicketSlot
-              thread={thread}
-              fallback={branch}
-              onOpenTicketList={props.isRouteThread ? null : handleTicketListClick}
-            />
-          </span>
-        ) : (
-          branch
-        );
-      }
       case "terminals":
         return runningTerminalIds.length > 0 ? terminalStatusIcon : null;
       case "subagents":
         return subagentsBadge;
       case "pullRequest":
-        return prBadge && hasTicketLinks ? (
-          <span className={cn("contents", TICKET_CHIP_PR_HIDE_CLASS)}>{prBadge}</span>
-        ) : (
-          prBadge
-        );
+        return prBadge;
       case "issues":
         return issueBadge;
       case "agents":
@@ -1786,7 +1749,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     <div
       className={cn(
         // A kept line holds its height with nothing on it.
-        "group/meta @container/meta mt-0.5 flex min-h-4 min-w-0 items-center gap-1.5 overflow-x-clip text-secondary-label text-xs",
+        "mt-0.5 flex min-h-4 min-w-0 items-center gap-1.5 overflow-x-clip text-secondary-label text-xs",
         // Clipped across only: the line can be shorter than the badge's reach below the icon.
         LINE_BADGE_ROOM_CLASS_NAME,
         titleLine === "bottom" &&

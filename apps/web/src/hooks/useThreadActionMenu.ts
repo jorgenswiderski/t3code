@@ -66,10 +66,10 @@ import { buildPhysicalToLogicalProjectKeyMap } from "../sidebarProjectGrouping";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { useCopyToClipboard } from "./useCopyToClipboard";
 import { useNewThreadHandler } from "./useHandleNewThread";
-import { readEnvironmentServerConfig } from "../state/threadTickets";
+import { readEnvironmentServerConfig } from "../state/threadPriority";
 import { useClientSettings } from "./useSettings";
 import { canTurnThreadIntoProject, useThreadActions } from "./useThreadActions";
-import { buildTicketMenuState, useThreadTicketActions } from "./useThreadTicketActions";
+import { buildPriorityMenuState, useThreadPriorityActions } from "./useThreadPriorityActions";
 
 function failureToast(title: string, error: unknown) {
   toastManager.add(
@@ -118,7 +118,7 @@ export function useThreadActionMenu(input: {
   const regenerateThreadTitle = useOrchestrationCommand(threadEnvironment.regenerateTitle, {
     reportFailure: false,
   });
-  const { handleTicketMenuAction } = useThreadTicketActions();
+  const { handlePriorityMenuAction } = useThreadPriorityActions();
   const handleNewThread = useNewThreadHandler();
   const confirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
   const confirmThreadArchive = useClientSettings((s) => s.confirmThreadArchive);
@@ -186,7 +186,10 @@ export function useThreadActionMenu(input: {
       canContinueElsewhere:
         threadCanStartHandoff(thread.handoff) && readCanMoveThreads(threadRef.environmentId),
       canTurnIntoProject: canTurnThreadIntoProject(threadRef),
-      tickets: buildTicketMenuState(thread, readEnvironmentServerConfig(threadRef.environmentId)),
+      priority: buildPriorityMenuState(
+        thread,
+        readEnvironmentServerConfig(threadRef.environmentId),
+      ),
       ...(shortcutLabel ? { shortcutLabel } : {}),
     });
     const run = async (action: ThreadActionMenuId) => {
@@ -204,7 +207,7 @@ export function useThreadActionMenu(input: {
         );
         return;
       }
-      if (await handleTicketMenuAction(threadRef, action)) return;
+      if (await handlePriorityMenuAction(threadRef, action)) return;
       if (action.startsWith("snooze:")) {
         const preset =
           action === "snooze:custom"

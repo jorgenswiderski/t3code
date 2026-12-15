@@ -36,8 +36,6 @@ function Card({
   inline,
   fixture,
   rows = 1,
-  growingSection = "data-thread-automations-panel",
-  growingRows = 0,
   serverOverflowRows = 0,
   issueListRows = 0,
 }: {
@@ -46,10 +44,6 @@ function Card({
   fixture: ReturnType<typeof setup>;
   /** Rows of 100px shown at full density. Compact always takes 50px. */
   rows?: number;
-  /** Marker of the section that `growingRows` renders. */
-  growingSection?: "data-thread-automations-panel" | "data-thread-tickets-panel";
-  /** Rows of 100px in a growing section shown at full density. */
-  growingRows?: number;
   /** Rows of 100px that expanded server lists add, which density ignores. */
   serverOverflowRows?: number;
   /** Rows of 100px that expanded linked issues add, which density ignores. */
@@ -84,9 +78,6 @@ function Card({
               <button type="button" aria-roledescription="sortable" aria-pressed="false">
                 Grip
               </button>
-              {density === "full" && growingRows > 0 ? (
-                <section {...{ [growingSection]: "" }} style={{ height: growingRows * 100 }} />
-              ) : null}
               {density === "full" && serverOverflowRows > 0 ? (
                 <div
                   data-thread-details-server-overflow
@@ -115,22 +106,4 @@ it("reopens after a normal close", async () => {
   await expect.element(page.getByText("Details for thread-b")).not.toBeInTheDocument();
   await setOpen(true);
   await expect.element(page.getByText("Details for thread-b")).toBeVisible();
-});
-
-it("keeps full density when many Jira tickets make the content tall", async () => {
-  using fixture = setup();
-  await using _screen = await render(
-    <Card
-      threadRef={threadB}
-      inline
-      fixture={fixture}
-      rows={2}
-      growingSection="data-thread-tickets-panel"
-      growingRows={6}
-    />,
-  );
-  await expect.element(page.getByText("Details for thread-b")).toBeVisible();
-  await expect
-    .element(page.getByRole("region", { name: "Thread details" }))
-    .toHaveAttribute("data-density", "full");
 });

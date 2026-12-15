@@ -1,5 +1,5 @@
 import { ticketPriorityScaleOf } from "@t3tools/client-runtime/state/thread-priority";
-import { priorityGlyphSettingsOf } from "@t3tools/client-runtime/state/thread-ticket-presentation";
+import { priorityGlyphSettingsOf } from "@t3tools/client-runtime/state/thread-priority-presentation";
 import type { EnvironmentId, ServerConfig } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";

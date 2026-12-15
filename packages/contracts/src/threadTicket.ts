@@ -173,11 +173,6 @@ export function visibleThreadTicketLinks(
   return links.filter((link) => link.source !== "branch-dismissed");
 }
 
-/** Allocation-free `visibleThreadTicketLinks(links).length > 0`, for per-row render gates. */
-export function hasVisibleThreadTicketLinks(links: ReadonlyArray<ThreadTicketLink>): boolean {
-  return links.some((link) => link.source !== "branch-dismissed");
-}
-
 /** Ignores `syncedAt`, so re-reading unchanged Jira data is not a change. */
 export function threadTicketSnapshotsEqual(
   a: ThreadTicketSnapshot,

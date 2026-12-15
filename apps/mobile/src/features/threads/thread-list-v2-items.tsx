@@ -1227,18 +1227,14 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const { priority: threadPriority, ticketLinks, issues } = thread;
   // Rows without ticket data skip the indicator work; the menu still needs the scale to offer one.
   const priorityIndicator =
-    variant === "card" && threadHasTicketData({ priority: threadPriority, ticketLinks, issues })
-      ? threadPriorityIndicator(
-          { priority: threadPriority, ticketLinks, issues },
-          ticketScale,
-          glyphSettings,
-        )
+    variant === "card" && threadHasTicketData({ priority: threadPriority, issues })
+      ? threadPriorityIndicator({ priority: threadPriority, issues }, ticketScale, glyphSettings)
       : null;
   // The ticket chip takes the same gate: card rows with ticket data on a ticket-capable environment.
   const cardTicket =
     variant === "card" &&
     ticketUiLevel !== "off" &&
-    threadHasTicketData({ priority: threadPriority, ticketLinks, issues })
+    threadHasTicketData({ priority: threadPriority, issues })
       ? threadCardTicket({ priority: threadPriority, ticketLinks, issues }, ticketScale, {
           jiraConnected: ticketUiLevel === "link",
           siteUrl: null,
