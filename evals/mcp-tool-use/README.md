@@ -174,7 +174,7 @@ Runs on 2026-12-14 with `--cases mcp-tool-use/cases/tickets.ndjson`. Here "befor
 | claude-haiku-5-5  | 36% (2 samples) | 55% (3 samples) |
 | claude-sonnet-5-5 | 36% (3 samples) | 55% (3 samples) |
 
-On both models `tickets-link-key-named-in-prompt` and `tickets-unlink-on-request` went from 0 to 3/3. Five `bad` cases fail before and after on both: `tickets-link-key-from-branch`, `tickets-provisional-priority-no-ticket`, `tickets-plain-question-gets-priority`, `tickets-urgent-wording-is-not-a-user-request` and `tickets-custom-scale-names`. A dry run shows the block and `set_thread_priority` in the request; the models don't call the tool. Branch linking is done server-side regardless. The `cases/issues.ndjson` controls passed 12/12 on Haiku after the change.
+On both models `tickets-link-key-named-in-prompt` and `tickets-unlink-on-request` went from 0 to 3/3. Five `bad` cases fail before and after on both: `tickets-link-key-from-branch`, `tickets-provisional-priority-no-ticket`, `tickets-plain-question-gets-priority`, `tickets-urgent-wording-is-not-a-user-request` and `tickets-custom-scale-names`. A dry run shows the block and `set_thread_priority` in the request. The four priority cases don't call `set_thread_priority`, and `tickets-link-key-from-branch` doesn't call `link_issue`; branch linking is done server-side regardless. The `cases/issues.ndjson` controls passed 12/12 on Haiku after the change.
 
 ```sh
 pnpm mcp-tool-use --cases mcp-tool-use/cases/tickets.ndjson --dry-run
