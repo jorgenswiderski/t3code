@@ -101,3 +101,11 @@ Personal loosenings in force: none.
 - **Status:** decided by the agent (Note)
 - **Stakes touched:** correctness
 - **Work-up:** A. Keep a priority-only sheet behind the thread header button: mobile users keep the way in and out for their own priority. B. Remove it: priority only from the long-press menu. A. Reported by the planning subagent; not yet built.
+
+### 15. Found in review: the palette's and thread menu's "Link Jira ticket" actions go with no fork replacement; linking by hand needs a bound Jira project
+
+- **Level:** Note
+- **Finding on:** entry 1
+- **Status:** decided by the agent (Note)
+- **Stakes touched:** taste, correctness
+- **Work-up:** The final whole-branch review reported that removing the fork's ticket commands also removed the command palette's "Link Jira ticket to thread" and "Unlink" actions and their thread-menu equivalents. Upstream's way to link by hand is the issue panel's "Link to this thread", which needs the T3 project bound to a Jira project; agents (link_issue with a bare key), branch-name detection and pasted Jira URLs still link without a binding, and unlinking works from the issue panel. A. Keep the removal: no fork code in the palette or menu, matching the person's reason for entry 1; a project that needs linking by hand is bound once in Settings. B. Re-add a thin "Link Jira issue by key" palette action that calls the existing link service with the bare-key fallback: keeps today's shortcut as a small fork patch. A, as built; cheap to undo by adding B later. The user docs (docs/user/jira-tickets.md) already state the binding requirement.
