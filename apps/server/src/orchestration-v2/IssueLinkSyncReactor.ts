@@ -48,6 +48,8 @@ const SWEEP_INTERVAL = "2 minutes";
 const JIRA = IssueTrackerKind.make("jira");
 const JIRA_HOST = "atlassian.net";
 const SCALE_MAX_AGE_MILLIS = 60 * 60 * 1000;
+const SCALE_RETRY_BASE_MILLIS = 60 * 1000;
+const SCALE_RETRY_CAP_MILLIS = 30 * 60 * 1000;
 
 /** periodic: unsettled threads and unsynced links; full: every thread; requested: unsynced links only. */
 type SweepScope = "periodic" | "full" | "requested";
@@ -142,6 +144,9 @@ export const make = Effect.gen(function* () {
   let wasConnected = false;
   // Set from a rate limit's retryAt; sweeps before it make no request.
   let pausedUntilMs = 0;
+  // A failed scale read waits longer before each retry, up to the cap.
+  let scaleFailures = 0;
+  let scaleRetryAtMs = 0;
 
   const logSkipped =
     (message: string, fields: Record<string, unknown>) =>
@@ -197,11 +202,16 @@ export const make = Effect.gen(function* () {
           // A key names a different issue on another site; never copy one site's data onto it.
           const host = hostnameOf(link.url);
           if (host === null || hostnameOf(snapshot.url) !== host) continue;
-          const { key: _key, url: _url, title, ...sync } = snapshot;
+          const { key: _key, url: _url, title, rank, ...sync } = snapshot;
           result = {
             type: "synced",
             title: title.trim() || link.title,
-            sync: { ...sync, syncedAt: observedAt },
+            // A read that could not tell the rank keeps the one already stored.
+            sync: {
+              ...sync,
+              rank: rank === undefined ? (link.sync?.rank ?? null) : rank,
+              syncedAt: observedAt,
+            },
           };
         } else if (reason !== undefined) {
           result = { type: "unreachable", syncError: reason };
@@ -248,8 +258,19 @@ export const make = Effect.gen(function* () {
     if (now < pausedUntilMs) return;
     if (scope !== "requested") {
       const lastRead = yield* priorityScale.lastReadAtMillis;
-      if (connecting || Option.isNone(lastRead) || now - lastRead.value >= SCALE_MAX_AGE_MILLIS) {
+      const stale = Option.isNone(lastRead) || now - lastRead.value >= SCALE_MAX_AGE_MILLIS;
+      if (connecting || (stale && now >= scaleRetryAtMs)) {
         yield* priorityScale.refresh;
+        const readAt = yield* priorityScale.lastReadAtMillis;
+        if (Option.isSome(readAt) && readAt.value >= now) {
+          scaleFailures = 0;
+          scaleRetryAtMs = 0;
+        } else {
+          scaleFailures += 1;
+          scaleRetryAtMs =
+            now +
+            Math.min(SCALE_RETRY_BASE_MILLIS * 2 ** (scaleFailures - 1), SCALE_RETRY_CAP_MILLIS);
+        }
       }
     }
     const api = yield* jiraTracker;

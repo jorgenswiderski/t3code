@@ -240,8 +240,8 @@ export interface TrackerIssueSnapshot {
   readonly statusName: string;
   readonly statusCategory: "new" | "indeterminate" | "done";
   readonly priority: { readonly id: string; readonly name: string } | null;
-  /** The tracker's own sort key (Jira's LexoRank), compared by code unit. */
-  readonly rank: string | null;
+  /** The tracker's own sort key (Jira's LexoRank), compared by code unit. Absent when this read could not tell. */
+  readonly rank?: string | null;
 }
 
 export interface TrackerPriority {

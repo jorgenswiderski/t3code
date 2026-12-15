@@ -75,7 +75,9 @@ function toSnapshot(
     statusCategory: category === "indeterminate" || category === "done" ? category : "new",
     priority:
       priorityId !== "" && priorityName !== "" ? { id: priorityId, name: priorityName } : null,
-    rank: typeof rank === "string" && rank !== "" ? rank : null,
+    ...(rankFieldId === null
+      ? {}
+      : { rank: typeof rank === "string" && rank !== "" ? rank : null }),
   };
 }
 

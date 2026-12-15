@@ -62,7 +62,7 @@ export class IssuePriorityScale extends Context.Service<
   {
     /** The Jira site's priorities, highest first; the default scale until Jira has been read. */
     readonly scale: Effect.Effect<ReadonlyArray<TicketPriorityScaleEntry>>;
-    /** The current scale, then the scale after every refresh, changed or not. */
+    /** The current scale, then the scale each time it changes. */
     readonly stream: Stream.Stream<ReadonlyArray<TicketPriorityScaleEntry>>;
     /** Reads the scale again; a Jira that can't be read keeps the last scale. Never fails. */
     readonly refresh: Effect.Effect<void>;
@@ -72,6 +72,17 @@ export class IssuePriorityScale extends Context.Service<
 >()("t3/issue/IssuePriorityScale") {}
 
 type Scale = ReadonlyArray<TicketPriorityScaleEntry>;
+
+const sameScale = (left: Scale, right: Scale) =>
+  left.length === right.length &&
+  left.every((entry, index) => {
+    const other = right[index]!;
+    return (
+      entry.id === other.id &&
+      entry.name === other.name &&
+      entry.automaticGlyph === other.automaticGlyph
+    );
+  });
 
 const make = Effect.gen(function* () {
   const registry = yield* IssueTrackerRegistry.IssueTrackerRegistry;
@@ -113,12 +124,11 @@ const make = Effect.gen(function* () {
   const refresh = Effect.gen(function* () {
     const connected = yield* jira.isConnected;
     const next = connected ? yield* read : Option.some<Scale>(DEFAULT_TICKET_PRIORITY_SCALE);
+    if (Option.isNone(next)) return;
     const now = yield* Clock.currentTimeMillis;
-    if (Option.isSome(next)) {
-      yield* Ref.set(scaleRef, next.value);
-      yield* Ref.set(readAtRef, connected ? Option.some(now) : Option.none());
-    }
-    yield* PubSub.publish(changes, yield* Ref.get(scaleRef));
+    yield* Ref.set(readAtRef, connected ? Option.some(now) : Option.none());
+    const previous = yield* Ref.getAndSet(scaleRef, next.value);
+    if (!sameScale(previous, next.value)) yield* PubSub.publish(changes, next.value);
   }).pipe(lock.withPermits(1), Effect.withSpan("IssuePriorityScale.refresh"));
 
   const stream = Stream.unwrap(

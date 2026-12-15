@@ -577,7 +577,9 @@ describe("JiraIssueTracker", () => {
         host: "atlassian.net",
         keys: ["ENG-1"],
       });
-      expect(result.found).toEqual([expect.objectContaining({ key: "ENG-1", rank: null })]);
+      expect(result.found).toHaveLength(1);
+      expect(result.found[0]).toMatchObject({ key: "ENG-1" });
+      expect(result.found[0]).not.toHaveProperty("rank");
       const bulk = requests.find((request) => request.path === "/rest/api/3/issue/bulkfetch");
       expect((bulk!.body as { fields: ReadonlyArray<string> }).fields).toEqual([
         "summary",

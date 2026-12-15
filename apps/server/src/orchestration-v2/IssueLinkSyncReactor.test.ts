@@ -549,6 +549,28 @@ describe("IssueLinkSyncReactor sweeps", () => {
     ),
   );
 
+  it.effect("keeps the stored rank when a read could not tell it", () =>
+    run(
+      {
+        issues: [
+          (() => {
+            const [key, snapshot] = remote("AAA-1");
+            const { rank: _rank, ...unranked } = snapshot;
+            return [key, unranked] as const;
+          })(),
+        ],
+      },
+      (fixture) =>
+        Effect.gen(function* () {
+          const ranked = { ...S, rank: "0|a0000:" };
+          const a = yield* seedThread({ id: "a", links: [link("AAA-1", ranked)] });
+          yield* startReactor(fixture);
+          // Nothing else differs, so the read dispatches nothing and the stored rank stands.
+          assert.deepStrictEqual(syncOf(yield* issuesOf(a), "AAA-1"), ranked);
+        }),
+    ),
+  );
+
   it.effect("keeps every snapshot when the whole batch fails", () =>
     run({ issues: [remote("AAA-1", { title: "Changed" })] }, (fixture) =>
       Effect.gen(function* () {
@@ -1038,6 +1060,51 @@ describe("IssueLinkSyncReactor priority scale", () => {
         for (let minutes = 2; minutes <= 60; minutes += 2) yield* tick(fixture, reactor);
         assert.strictEqual(yield* Ref.get(fixture.priorityReads), 3);
         assert.deepStrictEqual(yield* currentScale, PRIORITY_SCALE);
+      }),
+    ),
+  );
+
+  it.effect("waits longer after each failed scale read", () =>
+    run({ prioritiesFail: true }, (fixture) =>
+      Effect.gen(function* () {
+        const reactor = yield* startReactor(fixture);
+        const reads = Ref.get(fixture.priorityReads);
+        assert.strictEqual(yield* reads, 1);
+        yield* tick(fixture, reactor);
+        assert.strictEqual(yield* reads, 2);
+        yield* tick(fixture, reactor);
+        assert.strictEqual(yield* reads, 3);
+        // Three failures wait four minutes: the next tick passes, the one after reads.
+        yield* tick(fixture, reactor);
+        assert.strictEqual(yield* reads, 3);
+        yield* tick(fixture, reactor);
+        assert.strictEqual(yield* reads, 4);
+      }),
+    ),
+  );
+
+  it.effect("publishes the scale only when a read changed it", () =>
+    run({}, (fixture) =>
+      Effect.gen(function* () {
+        const published = yield* Queue.unbounded<ReadonlyArray<TicketPriorityScaleEntry>>();
+        const { stream } = yield* IssuePriorityScale.IssuePriorityScale;
+        yield* stream.pipe(
+          Stream.runForEach((scale) => Queue.offer(published, scale)),
+          Effect.forkScoped,
+        );
+        yield* Effect.yieldNow;
+        assert.deepStrictEqual(yield* Queue.take(published), DEFAULT_TICKET_PRIORITY_SCALE);
+
+        const reactor = yield* startReactor(fixture);
+        assert.deepStrictEqual(yield* Queue.take(published), PRIORITY_SCALE);
+
+        for (let minutes = 2; minutes <= 60; minutes += 2) yield* tick(fixture, reactor);
+        assert.strictEqual(yield* Ref.get(fixture.priorityReads), 2);
+        assert.strictEqual(yield* Queue.size(published), 0);
+
+        yield* Ref.set(fixture.priorities, [{ id: "9", name: "Only", iconUrl: null }]);
+        for (let minutes = 2; minutes <= 60; minutes += 2) yield* tick(fixture, reactor);
+        assert.deepStrictEqual(yield* Queue.take(published), [{ id: "9", name: "Only" }]);
       }),
     ),
   );

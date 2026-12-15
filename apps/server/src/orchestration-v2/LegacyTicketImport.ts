@@ -176,7 +176,16 @@ const make = Effect.gen(function* () {
       deferredNoSite,
       credential,
     };
-    yield* Effect.logInfo("LegacyTicketImport report", report);
+    if (
+      threads > 0 ||
+      links > 0 ||
+      dismissed > 0 ||
+      skippedOtherSite > 0 ||
+      deferredNoSite > 0 ||
+      credential === "written"
+    ) {
+      yield* Effect.logInfo("LegacyTicketImport report", report);
+    }
     return report;
   }).pipe(Effect.withSpan("LegacyTicketImport.run"));
 
