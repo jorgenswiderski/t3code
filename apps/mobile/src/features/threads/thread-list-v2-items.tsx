@@ -30,11 +30,17 @@ import {
   resolveThreadWorkingStartedAt,
   workingDurationShownMs,
 } from "@t3tools/client-runtime/state/models";
-import { type EnvironmentId, type EnvironmentMachineKind } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  type EnvironmentMachineKind,
+  type ThreadIssueLink,
+  type ThreadIssueSyncStatusCategory,
+} from "@t3tools/contracts";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { canSnooze, type SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import { shouldRecedeThreadListRow } from "@t3tools/client-runtime/state/thread-status";
+import { leastFinishedJiraSync } from "@t3tools/client-runtime/state/thread-priority";
 import {
   threadHasTicketData,
   threadPriorityIndicator,
@@ -2438,7 +2444,12 @@ export interface ThreadRowItemContent {
   readonly projectIconFallbacks?: ComponentProps<typeof ProjectFavicon>["fallbackProjects"];
   readonly branch: string | null;
   readonly isWorktree?: boolean;
-  readonly issues: ReadonlyArray<{ readonly displayKey: string }> | undefined;
+  readonly issues:
+    | ReadonlyArray<
+        Pick<ThreadIssueLink, "displayKey"> &
+          Partial<Pick<ThreadIssueLink, "tracker" | "sync" | "syncError">>
+      >
+    | undefined;
   /** Makes the linked issue badge a button; the settings preview leaves it inert. */
   readonly issueAction?: { readonly label: string; readonly onPress: () => void } | null;
   readonly pr: ThreadPrPresentation | null;
@@ -2493,6 +2504,13 @@ function ThreadWorktreeSymbol(props: {
     </View>
   );
 }
+
+/** Jira's status category as a shape in muted ink, since green on a card means the thread needs you. */
+const JIRA_PROGRESS_SYMBOL = {
+  new: "circle",
+  indeterminate: "circle.lefthalf.filled",
+  done: "checkmark.circle",
+} as const satisfies Record<ThreadIssueSyncStatusCategory, AppSymbolName>;
 
 /** Null when the thread has nothing to show for the item. */
 export function threadRowItemNode(
@@ -2584,9 +2602,14 @@ export function threadRowItemNode(
       ) : null;
     case "issues": {
       if (!content.issues?.[0]) return null;
+      const jiraSync = leastFinishedJiraSync(content.issues);
       const badge = (
         <>
-          <SymbolView name="git.issue" size={12} tintColorClassName={tone.icon} />
+          <SymbolView
+            name={jiraSync ? JIRA_PROGRESS_SYMBOL[jiraSync.statusCategory] : "git.issue"}
+            size={12}
+            tintColorClassName={tone.icon}
+          />
           <Text className={cn("font-mono text-xs", tone.text)}>
             {content.issues.length === 1
               ? content.issues[0].displayKey.replace(/^#/, "")

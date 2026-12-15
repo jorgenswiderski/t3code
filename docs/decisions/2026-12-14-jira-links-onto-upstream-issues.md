@@ -109,3 +109,39 @@ Personal loosenings in force: none.
 - **Status:** decided by the agent (Note)
 - **Stakes touched:** taste, correctness
 - **Work-up:** The final whole-branch review reported that removing the fork's ticket commands also removed the command palette's "Link Jira ticket to thread" and "Unlink" actions and their thread-menu equivalents. Upstream's way to link by hand is the issue panel's "Link to this thread", which needs the T3 project bound to a Jira project; agents (link_issue with a bare key), branch-name detection and pasted Jira URLs still link without a binding, and unlinking works from the issue panel. A. Keep the removal: no fork code in the palette or menu, matching the person's reason for entry 1; a project that needs linking by hand is bound once in Settings. B. Re-add a thin "Link Jira issue by key" palette action that calls the existing link service with the bare-key fallback: keeps today's shortcut as a small fork patch. A, as built; cheap to undo by adding B later. The user docs (docs/user/jira-tickets.md) already state the binding requirement.
+
+### 16. Linked-issue badges on thread cards are neutral grey, and the icon's shape shows the status
+
+- **Level:** Decide
+- **Status:** approved by Jorgen Swiderski (16A, 2026-12-14)
+- **Stakes touched:** taste
+- **Work-up:** After the rollout, every Jira badge on an Inbox card was green: upstream's issue badge borrows the pull-request colours, so any issue that is not closed wears the open-PR emerald, and every Jira status short of Done counts as open. Green on a card already means the thread needs you, so the badges drowned that signal. A. Neutral grey; the icon's shape shows the synced Jira status category (empty circle To Do, half circle In Progress, check Done), the least-finished one when a thread has several tickets; GitHub issues turn neutral too, keeping upstream's open and closed shapes. B. Keep colour but use Jira's own (blue In Progress, green Done, grey To Do) without the open-PR green. C. Upstream's two states (open, closed) in grey only. A picked by the person.
+
+### 17. Pull-request badge colours stay as upstream has them
+
+- **Level:** Decide
+- **Status:** approved by Jorgen Swiderski (17B, "this actually makes sense because if there's an open PR you probably do want your attention drawn to that fact", 2026-12-14)
+- **Stakes touched:** taste
+- **Work-up:** Raised with entry 16, since an open pull request also wears emerald on the card. A. Make open pull requests neutral as well. B. Leave pull-request colours alone. B picked by the person.
+
+### 18. Only the thread badge changes; the issue panel, issue list and the badge's hover rows keep upstream's colours
+
+- **Level:** Note
+- **Status:** decided by the agent (Note)
+- **Stakes touched:** taste
+- **Work-up:** The complaint was about cards; colour inside the issue panel and list is the tracker's state on a page about issues, where it does not compete with the thread's own status. A. Change the card badge (web sidebar and Inbox rows, the chat header's branch toolbar badge, which is the same component, and the mobile card) only. B. Also recolour the panel, list and hover rows: more fork churn on upstream files. A; cheap to extend later.
+
+### 19. A Jira badge reads its shape from the synced status, not a live issue read; mobile GitHub issues keep the plain issue glyph
+
+- **Level:** Note
+- **Status:** decided by the agent (Note)
+- **Stakes touched:** performance
+- **Work-up:** When every link on a thread is a synced Jira link, the web badge takes its shape from the stored sync and skips the per-row live issue read; any other mix (a GitHub issue, an unsynced or unreachable Jira link) falls back to upstream's live read, now in grey. Mobile cards never did a live issue read, so they show the Jira shapes from the sync and keep the plain issue glyph otherwise; adding live reads per mobile row would cost requests for little. A, as built; cheap to undo.
+
+### 20. Found in review: the Nitro mobile client's card badge also gets the Jira shapes
+
+- **Level:** Note
+- **Finding on:** entry 16
+- **Status:** decided by the agent (Note)
+- **Stakes touched:** taste
+- **Work-up:** The independent review found that apps/mobile-nitro's thread row still always drew the plain issue glyph (already grey, so never green), so its Jira cards would disagree with apps/mobile's. A. Apply the same shapes there, adding only the half-circle to its generated Android icon map (rerunning the generator also pulled in unrelated icon drift, left out). B. Leave Nitro on the plain glyph. A, as built.

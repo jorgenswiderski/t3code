@@ -5,7 +5,13 @@ import {
   type SidebarRowLayout,
   type SidebarRowToken,
 } from "@t3tools/client-runtime/thread-row-layout";
-import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
+import { leastFinishedJiraSync } from "@t3tools/client-runtime/state/thread-priority";
+import type {
+  EnvironmentId,
+  EnvironmentMachineKind,
+  ThreadIssueLink,
+  ThreadIssueSyncStatusCategory,
+} from "@t3tools/contracts";
 import type { ReactNode } from "react";
 import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
@@ -19,6 +25,13 @@ import { ProviderIcon, ProviderInstanceIcon } from "../modelPicker/ProviderIcon.
 const TITLE_LINE_HEIGHT = 23;
 const METADATA_LINE_HEIGHT = 17;
 const PROJECT_ICON_SIZE = 20;
+
+/** Jira's status category as a shape in muted ink, since green on a card means the thread needs you. */
+const JIRA_PROGRESS_SYMBOL: Record<ThreadIssueSyncStatusCategory, string> = {
+  new: "circle",
+  indeterminate: "circle.lefthalf.filled",
+  done: "checkmark.circle",
+};
 
 const MACHINE_SYMBOLS: Record<EnvironmentMachineKind, string> = {
   server: "server.rack",
@@ -132,7 +145,12 @@ export interface ThreadRowItemContent {
   readonly projectIconFallbacks?: ReadonlyArray<ProjectFaviconSource> | undefined;
   readonly branch: string | null;
   readonly isWorktree?: boolean;
-  readonly issues: ReadonlyArray<{ readonly displayKey: string }> | undefined;
+  readonly issues:
+    | ReadonlyArray<
+        Pick<ThreadIssueLink, "displayKey"> &
+          Partial<Pick<ThreadIssueLink, "tracker" | "sync" | "syncError">>
+      >
+    | undefined;
   /** Makes the linked issue badge a button; the settings preview leaves it inert. */
   readonly issueAction?: (() => void) | undefined;
   readonly pr: ThreadRowPrDisplay | null;
@@ -312,9 +330,15 @@ export function renderThreadRowToken(
       const issues = content.issues;
       const first = issues?.[0];
       if (!issues || !first) return null;
+      const jiraSync = leastFinishedJiraSync(issues);
       const badge = (
         <View layout={INLINE_ROW_LAYOUT}>
-          <Icon name="git.issue" size={12} color={tertiary} opacity={opacity} />
+          <Icon
+            name={jiraSync ? JIRA_PROGRESS_SYMBOL[jiraSync.statusCategory] : "git.issue"}
+            size={12}
+            color={tertiary}
+            opacity={opacity}
+          />
           <Text
             fontSize={13}
             lineHeight={METADATA_LINE_HEIGHT}

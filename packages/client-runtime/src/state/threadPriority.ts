@@ -23,9 +23,28 @@ export interface EffectiveThreadPriority {
 
 type PriorityThreadInput = Pick<EnvironmentThreadShell, "issues" | "priority">;
 
+type JiraSyncLink = Partial<Pick<ThreadIssueLink, "tracker" | "sync" | "syncError">>;
+
 /** A Jira link whose last read succeeded; links never read, or unreachable, carry no priority. */
-export function jiraSyncOf(link: ThreadIssueLink): ThreadIssueSync | null {
+export function jiraSyncOf(link: JiraSyncLink): ThreadIssueSync | null {
   return link.tracker === "jira" && link.syncError === undefined ? (link.sync ?? null) : null;
+}
+
+const PROGRESS_ORDER = { new: 0, indeterminate: 1, done: 2 } as const;
+
+/** The least-finished synced Jira status across the links; null unless every link has one. */
+export function leastFinishedJiraSync(links: ReadonlyArray<JiraSyncLink>): ThreadIssueSync | null {
+  let least: ThreadIssueSync | null = null;
+  for (const link of links) {
+    const sync = jiraSyncOf(link);
+    if (sync === null) return null;
+    if (
+      least === null ||
+      PROGRESS_ORDER[sync.statusCategory] < PROGRESS_ORDER[least.statusCategory]
+    )
+      least = sync;
+  }
+  return least;
 }
 
 export function effectiveThreadPriority(

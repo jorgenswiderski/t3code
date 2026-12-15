@@ -1,6 +1,13 @@
-import type { IssueState, IssueTrackerKind } from "@t3tools/contracts";
+import type { IssueState, IssueTrackerKind, ThreadIssueSync } from "@t3tools/contracts";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { CircleCheckIcon, CircleDotIcon, CircleSlashIcon, TicketIcon } from "lucide-react";
+import {
+  CircleCheckIcon,
+  CircleDotIcon,
+  CircleIcon,
+  CircleSlashIcon,
+  ContrastIcon,
+  TicketIcon,
+} from "lucide-react";
 
 import { cn } from "~/lib/utils";
 import { JiraIcon, LinearIcon, type Icon } from "~/components/Icons";
@@ -51,6 +58,30 @@ export function issueStatePresentation(state: IssueState) {
     label: state.name,
     Icon: CircleCheckIcon,
   };
+}
+
+/** Jira's status category as a shape alone: To Do, In Progress, Done. */
+const JIRA_PROGRESS_ICON = {
+  new: CircleIcon,
+  indeterminate: ContrastIcon,
+  done: CircleCheckIcon,
+} as const;
+
+/**
+ * A thread badge's status is a shape in muted ink: green on a card means the thread needs you,
+ * so an open issue must not wear it. A synced Jira status shows its three steps; any other
+ * issue shows its open or closed shape.
+ */
+export function linkedIssueBadgeStatus(
+  jiraSync: ThreadIssueSync | null,
+  liveState: IssueState | null,
+): { readonly label: string; readonly Icon: Icon } | null {
+  if (jiraSync !== null) {
+    return { label: jiraSync.statusName, Icon: JIRA_PROGRESS_ICON[jiraSync.statusCategory] };
+  }
+  if (liveState === null) return null;
+  const { label, Icon } = issueStatePresentation(liveState);
+  return { label, Icon };
 }
 
 export function IssueStateGlyph({ state, className }: { state: IssueState; className?: string }) {

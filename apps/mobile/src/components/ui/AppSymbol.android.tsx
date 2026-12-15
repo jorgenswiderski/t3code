@@ -41,6 +41,7 @@ import IconChevronsUp from "@tabler/icons-react-native/IconChevronsUp";
 import IconEqual from "@tabler/icons-react-native/IconEqual";
 import IconFlag from "@tabler/icons-react-native/IconFlag";
 import IconCircle from "@tabler/icons-react-native/IconCircle";
+import IconCircleHalf2 from "@tabler/icons-react-native/IconCircleHalf2";
 import IconCircleFilled from "@tabler/icons-react-native/IconCircleFilled";
 import IconCircleCheck from "@tabler/icons-react-native/IconCircleCheck";
 import IconCircleDashed from "@tabler/icons-react-native/IconCircleDashed";
@@ -198,6 +199,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "checkmark.circle": IconCircleCheck,
   "checkmark.circle.fill": IconCircleCheck,
   circle: IconCircle,
+  "circle.lefthalf.filled": IconCircleHalf2,
   "circle.fill": IconCircleFilled,
   "circle.dashed": IconCircleDashed,
   "circle.inset.filled": IconCircleDot,
