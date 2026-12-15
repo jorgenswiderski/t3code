@@ -9,6 +9,7 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 
 import { pullRequestDetailToVcsStatus } from "@t3tools/client-runtime/state/pull-requests";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { leastFinishedJiraSync } from "@t3tools/client-runtime/state/thread-priority";
 import {
   resolveEnvironmentMachineKind,
   resolveThreadPullRequestWatchMode,
@@ -81,7 +82,7 @@ import {
 } from "./pullRequest/pullRequestIcons";
 import { resolvePullRequestState } from "./pullRequest/pullRequestPresentation";
 import { ThreadDetailsIssueRows } from "./chat/ThreadDetailsIssueRows";
-import { IssueGlyph, issueStatePresentation } from "./issue/issuePresentation";
+import { IssueGlyph, linkedIssueBadgeStatus } from "./issue/issuePresentation";
 import { useSidebarLinkedIssueState } from "../state/issues";
 import type { ThreadIssueLink } from "@t3tools/contracts";
 
@@ -763,8 +764,12 @@ export function ThreadLinkedIssueBadgeControl({
   const gt = useGT();
   const firstIssue = issues[0];
   const issueCount = issues.length;
-  const issueState = useSidebarLinkedIssueState(environmentId, liveStatus ? issues : undefined);
-  const issueStatus = issueState === null ? null : issueStatePresentation(issueState);
+  const jiraSync = leastFinishedJiraSync(issues);
+  const issueState = useSidebarLinkedIssueState(
+    environmentId,
+    liveStatus && jiraSync === null ? issues : undefined,
+  );
+  const issueStatus = linkedIssueBadgeStatus(jiraSync, issueState);
   const issueLabel =
     issueCount === 1 && firstIssue
       ? issueStatus
@@ -796,7 +801,7 @@ export function ThreadLinkedIssueBadgeControl({
     <ThreadLinkBadge
       control={control}
       Icon={issueStatus?.Icon ?? IssueGlyph.issue}
-      toneClassName={issueStatus?.toneClassName ?? "text-muted-foreground"}
+      toneClassName="text-muted-foreground"
       text={issueCount === 1 ? firstIssue.displayKey.replace(/^#/, "") : `+${issueCount}`}
       capText={false}
       side={side}

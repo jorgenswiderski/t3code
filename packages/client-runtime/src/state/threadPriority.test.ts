@@ -13,6 +13,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   effectiveThreadPriority,
+  leastFinishedJiraSync,
   sortInboxThreadsByPriority,
   threadJiraRank,
   ticketPriorityScaleOf,
@@ -242,6 +243,30 @@ describe("threadJiraRank", () => {
       ),
     ).toBe("0|a");
     expect(threadJiraRank(shell("a", { issues: [link("PROJ-1")] }))).toBeNull();
+  });
+});
+
+describe("leastFinishedJiraSync", () => {
+  it("picks the least-finished status, and gives up unless every link is synced Jira", () => {
+    const category = (issues: ReadonlyArray<ThreadIssueLink>) =>
+      leastFinishedJiraSync(issues)?.statusCategory ?? null;
+    expect(
+      category([
+        link("PROJ-1", { statusCategory: "done" }),
+        link("PROJ-2", { statusCategory: "indeterminate" }),
+        link("PROJ-3", { statusCategory: "done" }),
+      ]),
+    ).toBe("indeterminate");
+    expect(
+      category([
+        link("PROJ-1", { statusCategory: "done" }),
+        link("PROJ-2", { statusCategory: "new" }),
+      ]),
+    ).toBe("new");
+    expect(category([link("PROJ-1"), link("PROJ-2", { unsynced: true })])).toBeNull();
+    expect(category([link("PROJ-1"), link("PROJ-2", { syncError: "forbidden" })])).toBeNull();
+    expect(category([link("PROJ-1"), link("12", { tracker: "github" })])).toBeNull();
+    expect(category([])).toBeNull();
   });
 });
 
