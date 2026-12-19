@@ -101,8 +101,12 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   badgeClassName?: string;
   indicatorBackground?: string;
 }) {
-  const Icon = PROVIDER_ICON_BY_PROVIDER[props.driverKind] ?? null;
-  const packageIcon = providerClients.get(props.driverKind)?.icon;
+  const iconDriver =
+    props.driverKind === "claudeAgent" && props.displayName === "Antigravity (proxy)"
+      ? ProviderDriverKind.make("antigravity")
+      : props.driverKind;
+  const Icon = PROVIDER_ICON_BY_PROVIDER[iconDriver] ?? null;
+  const packageIcon = providerClients.get(iconDriver)?.icon;
   const indicatorBackground = props.indicatorBackground ?? "var(--card)";
   const accentColor = normalizeProviderAccentColor(props.accentColor);
   const accentStyle = accentColor
