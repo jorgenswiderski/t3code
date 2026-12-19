@@ -4,7 +4,7 @@ import {
   type ProviderOptionSelection,
   type ServerProviderModel,
 } from "@t3tools/contracts";
-import { createModelCapabilities } from "@t3tools/shared/model";
+import { claudeCustomModels, createModelCapabilities } from "@t3tools/shared/model";
 import { useState } from "react";
 import { expect, it } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -123,4 +123,38 @@ it("draws an agent's reasoning as bars and keeps its mode out of the levels", as
     .element(screen.getByRole("button", { name: "Session Mode: Plan" }))
     .toBeInTheDocument();
   await expect.element(page.getByRole("menuitemradio")).not.toBeInTheDocument();
+});
+
+it("selects Neon High within one Gemini model", async () => {
+  const [neon] = claudeCustomModels([
+    "gemini-4-neon-xhigh",
+    "gemini-4-neon-low",
+    "gemini-4-neon-medium",
+    "gemini-4-neon-high",
+  ]);
+  if (!neon?.capabilities) throw new Error("Missing Neon effort options");
+  const model = { ...neon, capabilities: neon.capabilities, isCustom: true };
+  function NeonColumn() {
+    const [options, setOptions] = useState<ReadonlyArray<ProviderOptionSelection>>([]);
+    return (
+      <ComposerEffortColumn
+        traits={{
+          provider: ProviderDriverKind.make("claudeAgent"),
+          instanceId: ProviderInstanceId.make("antigravityProxy"),
+          models: [model],
+          model: model.slug,
+          modelOptions: options,
+          onModelOptionsChange: (next) => setOptions(next ?? []),
+        }}
+      />
+    );
+  }
+  await using screen = await render(<NeonColumn />, { router: false });
+  await expect.element(screen.getByRole("radio")).toHaveLength(4);
+  await expect
+    .element(screen.getByRole("radio", { name: "XHigh Default" }))
+    .toHaveAttribute("aria-checked", "true");
+  const high = screen.getByRole("radio", { name: "High", exact: true });
+  await high.click();
+  await expect.element(high).toHaveAttribute("aria-checked", "true");
 });

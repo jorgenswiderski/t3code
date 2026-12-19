@@ -13,6 +13,7 @@ import {
   getProviderOptionCurrentValue,
   getProviderOptionDescriptors,
   readCustomModelEntries,
+  claudeCustomModels,
 } from "@t3tools/shared/model";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 
@@ -128,7 +129,7 @@ export function scopeClaudeModelCatalog(
   catalog: ClaudeModelCatalog,
   customModels: ReadonlyArray<CustomModelSetting>,
 ): ClaudeModelCatalog {
-  const customEntries = readCustomModelEntries(customModels);
+  const customEntries = claudeCustomModels(customModels);
   if (customEntries.length === 0) return catalog;
   const customAliases = new Set(customEntries.map((entry) => entry.slug.toLowerCase()));
 
@@ -155,7 +156,14 @@ export function scopeClaudeModelCatalog(
         isCustom: true,
         capabilities: withUltracodeToggle(entry.capabilities),
       },
-      runtime: {},
+      runtime: entry.effortSuffixes
+        ? {
+            modelSuffixes: { effort: entry.effortSuffixes },
+            effortMap: Object.fromEntries(
+              Object.keys(entry.effortSuffixes).map((id) => [id, null]),
+            ),
+          }
+        : {},
       compatibility: {},
     });
   }

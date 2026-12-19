@@ -469,6 +469,63 @@ export function readCustomModelEntries(value: unknown): CustomModelDefinition[] 
   return entries;
 }
 
+/** Antigravity routes effort by model ID. Keep the first configured variant as the default. */
+export function claudeCustomModels(
+  value: unknown,
+  selectedModel?: string | null,
+): Array<CustomModelDefinition & { readonly effortSuffixes?: Readonly<Record<string, string>> }> {
+  const entries = readCustomModelEntries(value);
+  const levels = ["low", "medium", "high", "xhigh"];
+  const families = new Map<string, string[]>();
+  for (const entry of entries) {
+    const match = /^(gemini-4-neon|gemini-helium)-(low|medium|high|xhigh)$/.exec(entry.slug);
+    if (!match || entry.capabilities) continue;
+    const [, family, level] = match;
+    if (!family || !level) continue;
+    const group = families.get(family) ?? [];
+    group.push(level);
+    families.set(family, group);
+  }
+  return entries.flatMap((entry) => {
+    const family = entry.slug.slice(0, entry.slug.lastIndexOf("-"));
+    const group = families.get(family);
+    if (
+      entry.capabilities ||
+      !group ||
+      group.length < 2 ||
+      entries.some((item) => item.slug === family)
+    )
+      return [entry];
+    const level = entry.slug.slice(family.length + 1);
+    if (!group.includes(level)) return [entry];
+    const legacy = entry.slug === selectedModel ? [entry] : [];
+    if (level !== group[0]) return legacy;
+    const options = levels
+      .filter((id) => group.includes(id))
+      .map((id) => ({
+        id,
+        label: id === "xhigh" ? "XHigh" : id.charAt(0).toUpperCase() + id.slice(1),
+        isDefault: id === level,
+      }));
+    return [
+      {
+        slug: family,
+        name:
+          entry.name === entry.slug
+            ? family === "gemini-4-neon"
+              ? "Gemini 4 Neon"
+              : "Gemini Helium"
+            : entry.name.replace(/ \((low|medium|high|xhigh)\)$/i, ""),
+        capabilities: createModelCapabilities({
+          optionDescriptors: [{ type: "select", id: "effort", label: "Reasoning", options }],
+        }),
+        effortSuffixes: Object.fromEntries(group.map((id) => [id, "-" + id])),
+      },
+      ...legacy,
+    ];
+  });
+}
+
 export function toCustomModelSetting(entry: CustomModelDefinition): CustomModelSetting {
   const descriptors = entry.capabilities?.optionDescriptors ?? [];
   const name = entry.name !== entry.slug ? entry.name : undefined;

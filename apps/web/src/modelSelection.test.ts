@@ -72,6 +72,38 @@ function settingsWithProviderInstances(): UnifiedSettings {
 }
 
 describe("instance-scoped model selection", () => {
+  it("groups Gemini variants without changing an existing explicit selection", () => {
+    const instanceId = ProviderInstanceId.make("antigravityProxy");
+    const driver = ProviderDriverKind.make("claudeAgent");
+    const providers = [provider({ instanceId, provider: driver })];
+    const settings: UnifiedSettings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: {
+        [instanceId]: {
+          driver,
+          config: {
+            customModels: [
+              "gemini-helium-high",
+              "gemini-helium-low",
+              "gemini-4-neon-xhigh",
+              "gemini-4-neon-high",
+              "gemini-3-flash",
+            ],
+          },
+        },
+      },
+    };
+    const entry = deriveProviderInstanceEntries(providers)[0]!;
+    expect(getAppModelOptionsForInstance(settings, entry).map((option) => option.slug)).toEqual([
+      "gemini-helium",
+      "gemini-4-neon",
+      "gemini-3-flash",
+    ]);
+    expect(
+      resolveAppModelSelectionForInstance(instanceId, settings, providers, "gemini-4-neon-xhigh"),
+    ).toBe("gemini-4-neon-xhigh");
+  });
+
   it("falls back when the selected model is hidden", () => {
     const providers = [
       provider({

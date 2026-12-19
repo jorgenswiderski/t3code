@@ -18,7 +18,11 @@ import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { createModelCapabilities } from "@t3tools/shared/model";
+import {
+  claudeCustomModels,
+  toCustomModelSetting,
+  createModelCapabilities,
+} from "@t3tools/shared/model";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { parseCliArgs } from "@t3tools/shared/cliArgs";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
@@ -95,7 +99,7 @@ function claudeProviderModels(
 ): ReadonlyArray<ServerProviderModel> {
   return providerModelsFromSettings(
     builtInModels,
-    customModels,
+    claudeCustomModels(customModels).map(toCustomModelSetting),
     DEFAULT_CLAUDE_MODEL_CAPABILITIES,
   ).map((model) =>
     model.isCustom ? { ...model, capabilities: withUltracodeToggle(model.capabilities) } : model,

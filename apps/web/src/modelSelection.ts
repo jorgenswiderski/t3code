@@ -14,6 +14,7 @@ import {
   createModelSelection,
   normalizeCustomModelSlug,
   readCustomModelEntries,
+  claudeCustomModels,
   resolveSelectableModel,
 } from "@t3tools/shared/model";
 import { getComposerProviderState } from "./components/chat/composerProviderState";
@@ -48,6 +49,7 @@ export function readInstanceCustomModels(
   settings: UnifiedSettings,
   instanceId: ProviderInstanceId,
   driverKind: ProviderDriverKind,
+  selectedModel?: string | null,
 ): ReadonlyArray<CustomModelDefinition> {
   if (driverKind === "antigravity") return [];
   const instance = settings.providerInstances?.[instanceId];
@@ -55,7 +57,9 @@ export function readInstanceCustomModels(
   if (config !== null && typeof config === "object") {
     const value = (config as Record<string, unknown>).customModels;
     if (Array.isArray(value)) {
-      return readCustomModelEntries(value);
+      return driverKind === "claudeAgent"
+        ? claudeCustomModels(value, selectedModel)
+        : readCustomModelEntries(value);
     }
   }
   return [];
@@ -179,7 +183,12 @@ function getAppModelOptions(
   );
 
   const defaultInstanceId = defaultInstanceIdForDriver(provider);
-  const customModels = readInstanceCustomModels(settings, defaultInstanceId, provider);
+  const customModels = readInstanceCustomModels(
+    settings,
+    defaultInstanceId,
+    provider,
+    selectedModel,
+  );
   for (const entry of normalizeCustomModelEntries(customModels, builtInModelSlugs)) {
     if (seen.has(entry.slug)) {
       continue;
@@ -222,7 +231,12 @@ export function getAppModelOptionsForInstance(
     ),
   );
 
-  const customModels = readInstanceCustomModels(settings, entry.instanceId, entry.driverKind);
+  const customModels = readInstanceCustomModels(
+    settings,
+    entry.instanceId,
+    entry.driverKind,
+    selectedModel,
+  );
   for (const custom of normalizeCustomModelEntries(customModels, builtInModelSlugs)) {
     if (seen.has(custom.slug)) {
       continue;
@@ -283,7 +297,9 @@ export function resolveAppModelSelectionForInstance(
   const options = getAppModelOptionsForInstance(
     settings,
     entry,
-    resolutionOptions?.preserveUnavailableSelection || resolutionOptions?.preserveHiddenSelection
+    entry.driverKind === "claudeAgent" ||
+      resolutionOptions?.preserveUnavailableSelection ||
+      resolutionOptions?.preserveHiddenSelection
       ? selectedModel
       : null,
     { keepHiddenSelection: resolutionOptions?.preserveHiddenSelection === true },
