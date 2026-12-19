@@ -3,7 +3,6 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
 import * as IssuePriorityScale from "../../../issue/IssuePriorityScale.ts";
-import * as JiraConnection from "../../../issue/JiraConnection.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadPriorityService from "../../../orchestration-v2/ThreadPriorityService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -13,20 +12,17 @@ import {
   TicketPriorityFailedError,
   TicketPriorityUnknownError,
   TicketThreadRequiredError,
-  TicketTrackerNotConfiguredError,
   TicketsToolkit,
 } from "./tools.ts";
 
 const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const priorities = yield* ThreadPriorityService.ThreadPriorityService;
-  const jira = yield* JiraConnection.JiraConnection;
   const priorityScale = yield* IssuePriorityScale.IssuePriorityScale;
 
   const requireThread = Effect.fn("TicketsToolkit.requireThread")(function* (
     requested: ThreadId | undefined,
   ) {
-    if (!(yield* jira.isConnected)) return yield* new TicketTrackerNotConfiguredError();
     const scope = yield* McpInvocationContext.McpInvocationContext;
     const threadId = requested ?? scope.thread?.threadId;
     if (threadId === undefined) return yield* new TicketThreadRequiredError();

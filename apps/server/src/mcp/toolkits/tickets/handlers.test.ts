@@ -15,13 +15,10 @@ import {
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
-import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import type { Tool } from "effect/ai";
 
 import * as IssuePriorityScale from "../../../issue/IssuePriorityScale.ts";
-import * as JiraConnection from "../../../issue/JiraConnection.ts";
 import * as SqlitePersistence from "../../../persistence/Sqlite.ts";
 import { CodexProviderCapabilitiesV2 } from "../../../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
@@ -39,7 +36,6 @@ import { TicketsToolkit } from "./tools.ts";
 const PROJECT_ID = ProjectId.make("project:ticket-tools");
 const THREAD_ID = ThreadId.make("thread-1");
 const OTHER_THREAD_ID = ThreadId.make("thread-2");
-const SITE = "https://acme.atlassian.net";
 
 const modelSelection = {
   instanceId: ProviderInstanceId.make("codex"),
@@ -83,7 +79,7 @@ const invocation: McpInvocationContext.McpInvocationScope = {
   client: undefined,
   capabilities: new Set(),
   issuedAt: 1,
-  ticketTracker: true,
+  ticketTracker: false,
 };
 
 const BLOCKER_SCALE: ReadonlyArray<TicketPriorityScaleEntry> = [
@@ -94,32 +90,16 @@ const BLOCKER_SCALE: ReadonlyArray<TicketPriorityScaleEntry> = [
 
 const makeHarness = Effect.fn("makeTicketsToolkitHarness")(function* (
   options: {
-    readonly connected?: boolean;
     readonly scale?: ReadonlyArray<TicketPriorityScaleEntry>;
   } = {},
 ) {
-  const connected = yield* Ref.make(options.connected ?? true);
-  const scale = yield* Ref.make(options.scale ?? DEFAULT_TICKET_PRIORITY_SCALE);
   const layerDependencies = Layer.mergeAll(
     layerOrchestrator,
     layerPriorities,
     Layer.succeed(
-      JiraConnection.JiraConnection,
-      JiraConnection.JiraConnection.of({
-        site: Ref.get(connected).pipe(
-          Effect.map((on) =>
-            on ? Option.some({ origin: SITE, hostname: "acme.atlassian.net" }) : Option.none(),
-          ),
-        ),
-        isConnected: Ref.get(connected),
-        browseUrlForKey: () => Effect.succeedNone,
-        legacyStatus: Effect.die("unused by the ticket tools"),
-      }),
-    ),
-    Layer.succeed(
       IssuePriorityScale.IssuePriorityScale,
       IssuePriorityScale.IssuePriorityScale.of({
-        scale: Ref.get(scale),
+        scale: Effect.succeed(options.scale ?? DEFAULT_TICKET_PRIORITY_SCALE),
         stream: Stream.empty,
         refresh: Effect.void,
         lastReadAtMillis: Effect.succeedNone,
@@ -156,7 +136,7 @@ const makeHarness = Effect.fn("makeTicketsToolkitHarness")(function* (
       Effect.map((shell) => shell?.priority),
       Effect.provideContext(shared),
     );
-  return { call, connected, scale, priorityOf, shared };
+  return { call, priorityOf, shared };
 });
 
 let commandCounter = 0;
@@ -357,16 +337,18 @@ describe("ticket toolkit handlers", () => {
       ),
     );
 
-    it.effect("fails while Jira is not connected, including after the tool list was fetched", () =>
+    it.effect("sets priorities on this and another thread without Jira", () =>
       run({}, (harness) =>
         Effect.gen(function* () {
           yield* harness.call("set_thread_priority", { priority: "High" });
-          yield* Ref.set(harness.connected, false);
-          const error = yield* harness
-            .call("set_thread_priority", { priority: "Low" })
-            .pipe(Effect.flip);
-          expect(error._tag).toBe("TicketTrackerNotConfiguredError");
+          yield* harness.call("set_thread_priority", {
+            threadId: OTHER_THREAD_ID,
+            priority: "Low",
+          });
           expect(yield* harness.priorityOf(THREAD_ID)).toMatchObject({ agent: { name: "High" } });
+          expect(yield* harness.priorityOf(OTHER_THREAD_ID)).toMatchObject({
+            agent: { name: "Low" },
+          });
         }),
       ),
     );
