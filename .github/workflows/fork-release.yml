@@ -1,0 +1,191 @@
+name: Fork release
+run-name: Fork 1.0.${{ github.run_number }} at ${{ github.sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: Full commit SHA of the previous private release (initial fork baseline on first run)
+        required: true
+        type: string
+      recipient:
+        description: Public age recipient of the Fedora release host
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-release
+  cancel-in-progress: false
+
+env:
+  VERSION: 1.0.${{ github.run_number }}
+
+jobs:
+  check:
+    if: github.repository == 'jorgenswiderski/t3code' && github.ref == 'refs/heads/main' && !github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+      - name: Verify release inputs
+        env:
+          BASE: ${{ inputs.base }}
+          RECIPIENT: ${{ inputs.recipient }}
+        run: |
+          [[ "$BASE" =~ ^[a-f0-9]{40}$ && "$BASE" != "$GITHUB_SHA" ]]
+          git merge-base --is-ancestor "$BASE" HEAD
+          [[ "$RECIPIENT" =~ ^age1(pq1[a-z0-9]{1952}|[a-z0-9]{58})$ ]]
+      - uses: ./.github/actions/setup-ci-deps
+      - name: Check changes since the previous release
+        env:
+          BASE: ${{ inputs.base }}
+        run: |
+          node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
+          vp run --filter @t3tools/desktop ensure:electron
+          vp run check:changed "$BASE" --concurrency 2
+      - name: Test migrations, updates and recovery
+        run: |
+          vp test run \
+            apps/server/src/{serviceLauncher,cli/update,cloud/selfUpdate,cloud/pinnedRuntime,persistence/Migrations}.test.ts \
+            apps/desktop/src/updates/DesktopUpdates.test.ts \
+            packages/shared/src/{cliRelease,managedPolicyFile,databaseMigrationLog}.test.ts
+
+  package:
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux
+            arch: x64
+            rust: x86_64-unknown-linux-gnu
+            target: AppImage
+            key: linux-x64
+          - runner: ubuntu-24.04-arm
+            platform: linux
+            arch: arm64
+            rust: aarch64-unknown-linux-gnu
+            target: AppImage
+            key: linux-arm64
+          - runner: macos-26
+            platform: mac
+            arch: arm64
+            rust: aarch64-apple-darwin
+            target: dmg
+            key: darwin-arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLATFORM: ${{ matrix.platform }}
+      ARCH: ${{ matrix.arch }}
+      RUST_TARGET: ${{ matrix.rust }}
+      KEY: ${{ matrix.key }}
+      T3CODE_TELEMETRY_CHANNEL: dev
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+      - uses: ./.github/actions/setup-ci-deps
+        with:
+          save-pnpm-store: "false"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: stable
+          targets: ${{ matrix.rust }}
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y patchelf libsecret-1-dev pkg-config libgtk-3-0t64 libnss3 libasound2t64 libgbm1 imagemagick xvfb
+      - name: Install age 1.4 with the same recipient support on all runners
+        run: |
+          case "$KEY" in
+            linux-x64) asset=linux-amd64; digest=63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd ;;
+            linux-arm64) asset=$KEY; digest=2d6f8a8c3eb30f365103993601a71fce71e57eeccf6a4c43c42192f899eab436 ;;
+            darwin-arm64) asset=$KEY; digest=4df1e454ac5385da12332df159e74c1c834cd59aac80dc084d0dcac3a9ce4876 ;;
+          esac
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 "https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-$asset.tar.gz" -o age.tar.gz
+          echo "$digest  age.tar.gz" | shasum -a 256 -c -
+          tar -xzf age.tar.gz
+          echo "$RUNNER_TEMP/age" >> "$GITHUB_PATH"
+      - name: Build native runtime and test its archive
+        run: |
+          node scripts/update-release-package-versions.ts "$VERSION"
+          vp run build:desktop:bundle
+          cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target "$RUST_TARGET"
+          mkdir -p "$RUNNER_TEMP/monitor/$KEY"
+          cp "native/resource-monitor/target/$RUST_TARGET/release/t3-resource-monitor" "$RUNNER_TEMP/monitor/$KEY/"
+          node scripts/apply-web-brand-assets.ts production apps/server/dist/client
+          node apps/server/scripts/cli.ts build-exe --verbose
+          node scripts/build-cli-archive.ts --platform "$PLATFORM" --arch "$ARCH" --version "$VERSION" \
+            --resource-monitor-dir "$RUNNER_TEMP/monitor" --output-dir release-cli
+          node scripts/smoke-cli-archive.ts --archive release-cli/* --expect-version "$VERSION"
+      - name: Build desktop and launch the packaged app
+        env:
+          T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR: "true"
+        run: |
+          vp run dist:desktop:artifact --platform "$PLATFORM" --target "${{ matrix.target }}" \
+            --arch "$ARCH" --build-version "$VERSION" --skip-build
+          check=(node scripts/smoke-desktop-app.ts --artifacts-dir "$RUNNER_TEMP/launch")
+          if [[ "$PLATFORM" == mac ]]; then
+            mount="$RUNNER_TEMP/dmg"
+            hdiutil attach -nobrowse -readonly -mountpoint "$mount" release/*.dmg
+            trap 'hdiutil detach "$mount" -force' EXIT
+            app=("$mount"/*.app)
+            exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
+            "${check[@]}" --executable "$app/Contents/MacOS/$exe"
+          else
+            image=("$GITHUB_WORKSPACE"/release/*.AppImage)
+            chmod +x "$image"
+            (cd "$RUNNER_TEMP" && "$image" --appimage-extract >/dev/null)
+            xvfb-run -a "${check[@]}" --executable "$RUNNER_TEMP/squashfs-root/t3code"
+          fi
+      - name: Smoke-test the Linux container
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p "$RUNNER_TEMP/image/runtime"
+          tar -xzf release-cli/*.tar.gz --strip-components=1 -C "$RUNNER_TEMP/image/runtime"
+          image="fork-runtime:$VERSION-$ARCH"
+          docker build -t "$image" -f .github/fork-runtime.Dockerfile "$RUNNER_TEMP/image"
+          docker run --rm "$image" --version | grep -F "$VERSION"
+          docker save "$image" | gzip -1 > "fork-runtime-$VERSION-$ARCH.tar.gz"
+      - name: Encrypt tested packages for the private mirror
+        env:
+          RECIPIENT: ${{ inputs.recipient }}
+        run: |
+          mkdir packages-out
+          cp "release-cli/t3-$VERSION-$KEY.tar.gz" release/latest*.yml packages-out/
+          if [[ "$PLATFORM" == mac ]]; then
+            cp release/*.zip release/*.dmg packages-out/
+          else
+            cp release/*.AppImage "fork-runtime-$VERSION-$ARCH.tar.gz" packages-out/
+          fi
+          for file in release/*.blockmap; do
+            if [[ -f "$file" ]]; then cp "$file" packages-out/; fi
+          done
+          tar -C packages-out -cf - . | age -r "$RECIPIENT" -o "$KEY.tar.age"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ${{ matrix.key }}
+          path: ${{ matrix.key }}.tar.age
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
