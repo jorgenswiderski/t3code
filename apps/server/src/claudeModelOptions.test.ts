@@ -12,6 +12,7 @@ import {
 import {
   BUNDLED_CLAUDE_MODEL_CATALOG,
   resolveClaudeCatalogContextWindowTokens,
+  scopeClaudeModelCatalog,
 } from "./provider/ClaudeModelCatalog.ts";
 
 const selection = (
@@ -24,6 +25,33 @@ const selection = (
 });
 
 describe("compileClaudeModelSelection", () => {
+  it("routes grouped Gemini effort through the exact configured variant", () => {
+    const catalog = scopeClaudeModelCatalog({ models: [] }, [
+      "gemini-4-neon-xhigh",
+      "gemini-4-neon-high",
+      "gemini-helium-low",
+    ]);
+    expect(catalog.models.map((entry) => entry.model.slug)).toEqual(["gemini-4-neon"]);
+    for (const [value, expected] of [
+      ["high", "high"],
+      ["xhigh", "xhigh"],
+      [undefined, "xhigh"],
+    ] as const) {
+      expect(
+        compileClaudeModelSelection(
+          selection("gemini-4-neon", value ? [{ id: "effort", value }] : []),
+          catalog,
+        ),
+      ).toMatchObject({
+        apiModelId: "gemini-4-neon-" + expected,
+        effort: undefined,
+      });
+    }
+    expect(
+      compileClaudeModelSelection(selection("gemini-4-neon-high", []), catalog).apiModelId,
+    ).toBe("gemini-4-neon-high");
+  });
+
   it("compiles context, effort, and settings together", () => {
     expect(
       compileClaudeModelSelection(
