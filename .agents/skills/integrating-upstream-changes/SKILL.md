@@ -1,46 +1,47 @@
 ---
 name: integrating-upstream-changes
-description: Merge upstream T3 Code changes into Jorgen's fork on demand or on a schedule. Resolve Git conflicts, reconcile overlapping features and test how independently changed workflows interact. Use for upstream syncs, including clean merges.
+description: Merge upstream T3 Code changes into Jorgen's fork on demand or on a schedule. Resolve Git conflicts, reconcile overlapping features and verify interactions even when Git merges cleanly.
 ---
 
 # Integrate upstream changes
 
-Preserve what the user can accomplish. Prefer upstream's maintained implementation when it covers that need. Keep the smallest fork extension that still earns its maintenance cost. A clean merge gets the same product review as a conflicted one.
+Preserve what the user can accomplish. Prefer upstream's maintained implementation when it covers that need. Keep the smallest fork extension that still earns its maintenance cost.
 
-## Pin the two inputs
+## Pin the inputs
 
-- Read the fork's AGENTS.md before merging. Verify origin is jorgenswiderski/t3code and upstream is pingdotgg/t3code. Fetch origin/main. Honor a requested upstream ref. Otherwise resolve the latest published stable release from the upstream repository (e.g. `gh api repos/pingdotgg/t3code/releases/latest --jq .tag_name`). Fetch that exact upstream ref and pin its commit with `git rev-parse 'FETCH_HEAD^{commit}'`. Never substitute a branch tip if release lookup fails.
-- Record fork and upstream SHAs. If upstream is already an ancestor of origin/main, report the no-op and finish. Inspect `git worktree list` and local branches for an existing integration. If another run is active, leave it alone and report it. Resume an interrupted run only after verifying ownership, both inputs and its current Git state. Preserve unrelated work.
-- For a new run, use a dedicated local branch (e.g. `sync/upstream-<tag>`) in an isolated worktree under the main checkout's `.claude/worktrees/`, based on the fetched fork tip. Follow repo setup instructions. Keep the main checkout free of integration edits.
+Read the fork's AGENTS.md before merging. Verify origin is jorgenswiderski/t3code and upstream is pingdotgg/t3code. Fetch origin/main. Use the requested upstream ref or resolve the latest stable release with `gh api repos/pingdotgg/t3code/releases/latest --jq .tag_name`. Fetch that exact ref from upstream and pin `git rev-parse 'FETCH_HEAD^{commit}'`. Never fall back to a branch tip on lookup failure.
 
-## Find the conflicts Git cannot see
+Record the fork and upstream SHAs as `$fork` and `$upstream`. If `git merge-base --is-ancestor "$upstream" "$fork"` succeeds, report the no-op and finish. Check existing worktrees and branches for a sync in progress. Leave active runs alone. Resume interrupted work only after verifying ownership, inputs and Git state. Otherwise start an isolated local branch from `$fork` under the main checkout's `.claude/worktrees/`.
 
-Before resolving files, find the common base with `git merge-base "$fork" "$upstream"` (variables are pinned SHAs). Inspect both base-to-tip diffs with rename detection, the fork's first-parent history, upstream release notes and relevant commits. Include fork behavior from **before** the previous sync that still differs from upstream. Consult tests, docs/decisions and current callers to recover intent. Check for later corrections and superseding decisions.
+## Find conflicts Git cannot see
 
-Group each side's changes by what a person does. For each surviving fork feature, look for upstream work that solves the same problem under different names, or changes something it relies on. Walk the other direction too. Which fork paths should inherit a new upstream setting, constraint or convention? Include changed defaults, deleted hooks, moved ownership and cleanly merged files. File intersection alone misses these.
+From the merge base, inspect **both** diffs with rename detection. Include older fork features still present after previous syncs. Use first-parent history, release notes, tests, current callers and relevant decisions to recover intent.
 
-For each plausible interaction, jot down in scratch space the user's goal, old fork behavior, incoming behavior, expected combined outcome and how to prove it. Trace one action from entry point through state, persistence and side effects back to what the user sees. Ask what happens on undo, retry, reconnect and when another client opens the same item. Look for two sources of truth, controls that lie, duplicate background actions, and settings that only some paths respect.
+Group changes by what a person does. For each fork workflow, look for upstream features solving the same problem under different names or changing its dependencies. Also work backwards from upstream changes. Which fork paths should inherit a new setting, safeguard or convention? Include cleanly merged files and features that share no files.
+
+For each plausible interaction, write down the user's goal, what each side does, the expected combined outcome and how to prove it. Trace the action from entry point through persisted state and side effects back to what the user sees. Consider undo, reconnect and other clients. Look for duplicate actions, contradictory controls and unreachable behavior.
 
 ## Reconcile by outcome
 
-Run `git merge --no-ff --no-commit "$upstream"` on the integration branch. Inspect unmerged paths and all three index stages where present. Resolve by workflow across files. Avoid wholesale ours/theirs strategies. Regenerate derived files with the repo's tools after resolving their inputs.
+Run `git merge --no-ff --no-commit "$upstream"` on the integration branch. Resolve each workflow as a whole, including related files outside Git's conflict list. Regenerate derived files after resolving their inputs.
 
-- **Same need, equivalent coverage.** Route callers through upstream and remove superseded fork wiring, controls and redundant tests. Verify parity for the actual workflows, including saved data and automation. Different styling or implementation alone is little reason to maintain a fork.
-- **Partial coverage.** Use the upstream concept as the single source of truth. Port only the missing behavior. For instance, upstream covered web downloads while the fork still needed a mobile action. Check each surface before retiring code.
-- **Different needs that interact.** Preserve both and define an observable rule for how they compose. When upstream adds “auto-compaction off”, the fork's per-thread threshold must stay dormant while off. Test toggling back on with the saved threshold. Apply new upstream safeguards to fork paths and preserve fork constraints such as API quotas.
-- **Distinct, independent needs.** Keep the fork behavior and adapt it to upstream's current extension points. Check it is still reachable. A passing test for an orphaned helper proves little.
+- **Equivalent coverage.** Move callers to upstream. Remove superseded wiring, controls and redundant tests once parity is verified.
+- **Partial coverage.** Extend upstream only where a real gap remains. Check each surface separately.
+- **Interacting features.** Define an observable rule for how they compose. Check which settings take precedence and what happens when the user changes them back.
+- **Independent behavior.** Adapt it to upstream's current extension points and verify users can still reach it.
 
-Use the Jira integration as a warning. Two working link systems left tickets visible under “Branch and worktree” while “Linked issues” ignored them. The fix was to migrate links onto upstream's issue model and carry over priority, branch detection and sync. Test that linking through one entry point, viewing through another and unlinking all agree. See [the follow-up decision](../../../docs/decisions/2026-12-14-jira-links-onto-upstream-issues.md).
+For example, suppose upstream adds reminders and the fork already has alarms with snooze. Even if Git merges cleanly, two schedulers could fire twice. Use upstream's reminder model and scheduler, carry over snooze, and migrate existing alarms. On disposable data, test old, new and mixed records. Retry the migration. Verify a snoozed reminder fires once at the deferred time and a cancelled one never fires.
 
-When replacing a model, account for old-only, new-only and mixed saved state. Preserve identifiers, prevent duplicates on replay and verify upgrades on disposable data. Keep compatibility where needed. Avoid silently losing data or dropping a unique workflow to simplify the diff.
+## Verify and land
 
-## Prove and land
+Review the staged result with `git diff --cached "$fork"` for lost behavior and `git diff --cached "$upstream"` for remaining customizations. Exercise the predicted outcomes, reverse paths and an unaffected upstream case. Follow AGENTS.md for focused checks and real-client verification.
 
-1. Inspect the staged result against **both** parents with `git diff --cached "$fork"` and `git diff --cached "$upstream"`. Against the fork, explain lost behavior. Against upstream, justify remaining customizations. Revisit the scratch list even if Git found zero conflicts. Check for unresolved paths, stray markers and unstaged fixes.
-2. Run focused checks and exercise each interaction's predicted outcome, including the reverse path and a case where upstream should work unchanged. Follow AGENTS.md for real-client verification, relevant providers, local/remote modes, migrations and test selection. Use isolated test data. Never run the merged server against live userdata. Fix failures and repeat affected checks.
-3. Commit the integration with both parents. Get a fresh review of the result for missed workflows, duplication and regressions. Address findings. Run `vp run check:changed` before pushing and verify its scope. Recheck fork main with `git pull --ff-only` in the clean main checkout. Confirm local main equals origin/main before landing so no unrelated local commits ride along. If the remote advanced, repeat the ancestry check, rebuild on the new tip if still needed and reverify. If it keeps moving, preserve the work and report the race. A plain rebase can discard the merge and its resolutions.
-4. Follow the fork's landing rules. Merge the reviewed branch into main with `--no-ff`, verify both pinned commits are ancestors, push only main to origin and verify the remote contains the result. Never force a push. Clean up only this run's worktree and branch after success. Rollout requires a separate request.
+Commit with both parents. Ask a fresh reviewer to challenge missed interactions and unnecessary complexity. Look for bloat, duplicated logic, special cases fitted to one example and abstractions without a current need. Resolve findings. Run `vp run check:changed "$fork"` on the integration branch. The default can select upstream/main and miss incoming changes.
 
-For scheduled runs, follow the invocation's authorization and decision rules. Resolve ordinary ambiguities using evidence and the preferences above. If a required decision, unsafe migration or failed verification blocks landing, finish independent work, preserve the isolated branch and worktree, and report the precise blocker and recommended next step. Never publish a partial integration.
+Follow the fork's landing rules in AGENTS.md. Before landing, confirm clean local main matches refreshed origin/main. If the remote advanced, repeat the ancestry check and rebuild on the new tip if needed. Reverify the result. A plain rebase can discard the merge and its resolutions. Verify both pinned inputs are ancestors before pushing and confirm the remote contains the result afterwards.
 
-Report the target and resulting commits, what moved to upstream, what remains fork-specific and why, any visible behavior or migration changes, verification evidence and gaps, and whether the push succeeded.
+If a push is rejected, fetch again. Retry only if safe without rewriting main or publishing unrelated commits. Otherwise preserve the reviewed work and report the local and remote SHAs.
+
+If a required decision, unsafe migration, concurrent changes or failed verification blocks landing, preserve the isolated work and report the blocker and recommended next step. Never publish a partial integration.
+
+Report the target and resulting commits, what moved upstream, what remains fork-specific and why, visible changes, migration effects, verification evidence and gaps and push status.
