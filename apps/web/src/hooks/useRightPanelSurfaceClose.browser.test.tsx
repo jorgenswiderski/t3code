@@ -64,6 +64,8 @@ vi.mock("../state/use-atom-command", () => ({
     },
 }));
 // The commands are replaced above; importing their runtime would connect a client.
+vi.mock("../state/presentation", () => ({ environmentSummaries: {} }));
+vi.mock("../state/projects", () => ({ environmentProjects: {} }));
 vi.mock("../state/terminal", () => ({ terminalEnvironment: { open: {}, close: {}, write: {} } }));
 vi.mock("../state/preview", () => ({ previewEnvironment: { close: {} } }));
 vi.mock("../state/threads", () => ({ threadEnvironment: { delete: {} } }));
