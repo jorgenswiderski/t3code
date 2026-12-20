@@ -5,7 +5,7 @@ import {
   threadPriorityIndicator,
   threadPriorityMenu,
 } from "@t3tools/client-runtime/state/thread-priority-presentation";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -20,13 +20,16 @@ export function ThreadPrioritySheet(
 ) {
   const navigation = useNavigation();
   const gt = useGT();
+  const m = useMessages();
   const insets = useSafeAreaInsets();
   const { selectedThread, selectedEnvironmentRuntime } = useThreadSelection();
   const config = selectedEnvironmentRuntime?.serverConfig ?? null;
   const actions = useThreadPriorityActions(selectedThread);
   const scale = ticketPriorityScaleOf(config);
-  const indicator = selectedThread ? threadPriorityIndicator(selectedThread, scale) : null;
-  const menu = selectedThread ? threadPriorityMenu(selectedThread, scale) : null;
+  const indicator = selectedThread
+    ? threadPriorityIndicator(selectedThread, scale, undefined, m)
+    : null;
+  const menu = selectedThread ? threadPriorityMenu(selectedThread, scale, m) : null;
 
   return (
     <View collapsable={false} className="flex-1 bg-sheet">

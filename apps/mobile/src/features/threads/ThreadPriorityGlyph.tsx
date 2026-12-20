@@ -3,7 +3,7 @@ import type { PriorityGlyph } from "@t3tools/contracts";
 import { View } from "react-native";
 
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
-import { selectedThreadRowColors } from "./thread-list-v2-row-appearance";
+import { selectedThreadRowColors } from "./thread-list-row-appearance";
 
 // Shape carries the level, so colour alone never does (accessibility).
 const GLYPHS = {

@@ -1,13 +1,12 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { T, useGT } from "gt-react-native";
+import { T, useGT, useMessages } from "gt-react-native";
 import { View } from "react-native";
 
 import { AppText } from "../../../components/ui/AppText";
 import * as Dialog from "../../../components/ui/Dialog";
 import { Button } from "../../../components/ui/Button";
 import { ListRowLayout } from "../../../components/ui/ListRowLayout";
-import { m } from "../../../i18n/messages";
 import {
   OUTDATED_SERVER_MESSAGE,
   setMcpAppServerHidden,
@@ -43,6 +42,7 @@ function EnvironmentHiddenMcpApps(props: {
 }) {
   const { environment } = props;
   const gt = useGT();
+  const m = useMessages();
   const servers = [
     ...useAtomValue(serverEnvironment.hiddenMcpAppServersAtom(environment.environmentId)),
   ];

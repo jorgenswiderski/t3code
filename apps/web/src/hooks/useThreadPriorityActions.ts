@@ -11,17 +11,17 @@ import {
   threadPriorityMenu,
 } from "@t3tools/client-runtime/state/thread-priority-presentation";
 import type { ScopedThreadRef, ServerConfig } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 
 import { openPriorityGlyphsDialog } from "../components/tickets/priorityGlyphsDialogState";
 import type { ThreadPriorityMenuState } from "../components/threadActionMenu.logic";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
-import { m, type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 import { readEnvironmentServerConfig } from "../state/threadPriority";
 import { threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 
-function failureToast(title: string, error: unknown) {
+function failureToast(m: MessageResolver, title: string, error: unknown) {
   toastManager.add(
     stackedThreadToast({
       type: "error",
@@ -35,13 +35,14 @@ function failureToast(title: string, error: unknown) {
 export function buildPriorityMenuState(
   thread: Pick<EnvironmentThreadShell, "issues" | "priority">,
   config: Pick<ServerConfig, "environment" | "ticketPriorityScale"> | null,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): ThreadPriorityMenuState | undefined {
   if (!priorityUiAvailability(config).priority) return undefined;
   return threadPriorityMenu(thread, ticketPriorityScaleOf(config), resolve);
 }
 
 export function useThreadPriorityActions() {
+  const m = useMessages();
   const setPriorityCommand = useOrchestrationCommand(threadEnvironment.setPriority, {
     reportFailure: false,
   });
@@ -49,7 +50,7 @@ export function useThreadPriorityActions() {
   const report = async (title: string, run: () => Promise<AtomCommandResult<unknown, unknown>>) => {
     const result = await run();
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      failureToast(title, squashAtomCommandFailure(result));
+      failureToast(m, title, squashAtomCommandFailure(result));
     }
   };
 
@@ -68,6 +69,7 @@ export function useThreadPriorityActions() {
     ).find((entry) => entry.id === priorityId);
     if (!priority) {
       failureToast(
+        m,
         m(msg("Failed to set priority")),
         new Error(m(msg("That priority is no longer available."))),
       );

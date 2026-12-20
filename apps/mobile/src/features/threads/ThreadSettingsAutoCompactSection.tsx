@@ -205,11 +205,11 @@ function AutoCompactBody(props: {
     <View>
       <Text
         accessibilityRole="header"
-        className="px-5 pb-2 pt-7 text-sm font-t3-medium text-foreground-muted"
+        className="mb-1.5 mt-3 pl-1.5 text-xs font-t3-semibold text-foreground-muted"
       >
         <T>Auto-compact at</T>
       </Text>
-      <View className="mx-4 gap-2 overflow-hidden rounded-2xl bg-grouped-card p-3">
+      <View className="gap-2 overflow-hidden rounded-2xl bg-grouped-card p-3">
         <SegmentedControl
           size="compact"
           variant="card"
@@ -233,7 +233,10 @@ function AutoCompactBody(props: {
             disabled={!props.canEdit}
             onDismiss={() => setCustomOpen(false)}
             onCommit={(text) => {
-              const commit = resolveCustomCommit({ text, capability, windowTokens, stored });
+              const commit = resolveCustomCommit(
+                { text, capability, windowTokens, stored },
+                messages,
+              );
               if (commit.kind === "invalid") return commit.message;
               if (commit.kind === "set") void submit(commit.tokens, "custom");
               return null;

@@ -7,7 +7,7 @@ import {
 } from "@t3tools/contracts";
 
 import * as Equal from "effect/Equal";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import type { EnvironmentThreadShell } from "./models.ts";
@@ -104,7 +104,7 @@ export function threadPriorityIndicator(
   thread: IndicatorThread,
   scale: ReadonlyArray<TicketPriorityScaleEntry>,
   glyphSettings: Readonly<Record<string, string>> = {},
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ThreadPriorityIndicator | null {
   const effective = effectiveThreadPriority(thread, scale);
   if (effective) {
@@ -168,7 +168,7 @@ export function threadPriorityMenu(
   thread: Pick<EnvironmentThreadShell, "priority"> &
     Partial<Pick<EnvironmentThreadShell, "issues">>,
   scale: ReadonlyArray<PriorityRef>,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): {
   readonly entries: ReadonlyArray<{ readonly ref: PriorityRef; readonly checked: boolean }>;
   readonly canClear: boolean;
