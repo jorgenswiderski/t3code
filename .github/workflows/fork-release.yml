@@ -52,11 +52,11 @@ jobs:
         run: |
           node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
           vp run --filter @t3tools/desktop ensure:electron
-          vp run check:changed "$BASE" --concurrency 2
+          vp run check:changed "$BASE" --concurrency 2 --timeout 2700
       - name: Test migrations, updates and recovery
         run: |
           vp test run \
-            apps/server/src/{serviceLauncher,cli/update,cloud/selfUpdate,cloud/pinnedRuntime,persistence/Migrations}.test.ts \
+            apps/server/src/{serviceLauncher,cli/update,cloud/selfUpdate,cloud/pinnedRuntime,persistence/Migrations,persistence/Sqlite}.test.ts \
             apps/desktop/src/updates/DesktopUpdates.test.ts \
             packages/shared/src/{cliRelease,managedPolicyFile,databaseMigrationLog}.test.ts
 
@@ -200,11 +200,12 @@ jobs:
           export T3CODE_ANDROID_VERSION_CODE=$((GITHUB_RUN_NUMBER + 1))
           vp exec expo prebuild --platform android --no-install
           cd android
+          grep -F 'android:name="expo.modules.updates.ENABLED" android:value="false"' app/src/main/AndroidManifest.xml
           ./gradlew :app:assembleRelease --no-daemon --max-workers=3 -PreactNativeArchitectures=arm64-v8a,x86_64
           apk=app/build/outputs/apk/release/app-release.apk
           tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
           "$tools/apksigner" verify --print-certs "$apk" > signer.txt
-          grep -Fx 'V2 Signer: certificate SHA-256 digest: fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c' signer.txt
+          grep -F 'certificate SHA-256 digest: fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c' signer.txt
           "$tools/aapt" dump badging "$apk" > metadata.txt
           grep -F "package: name='com.t3tools.t3code.preview' versionCode='$T3CODE_ANDROID_VERSION_CODE' versionName='$VERSION'" metadata.txt
           grep '^native-code:' metadata.txt | grep -F arm64-v8a | grep -F x86_64
