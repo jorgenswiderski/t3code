@@ -27,7 +27,9 @@ jobs:
   check:
     if: github.repository == 'jorgenswiderski/t3code' && github.ref == 'refs/heads/main' && !github.event.repository.private
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 110
+    env:
+      VITEST_MAX_WORKERS: "3"
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -51,8 +53,9 @@ jobs:
           BASE: ${{ inputs.base }}
         run: |
           node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
+          sudo apt-get install -y libsecret-1-dev pkg-config
           vp run --filter @t3tools/desktop ensure:electron
-          vp run check:changed "$BASE" --concurrency 2 --timeout 2700
+          vp run check:changed "$BASE" --concurrency 1 --timeout 5400
       - name: Test migrations, updates and recovery
         run: |
           vp test run \
