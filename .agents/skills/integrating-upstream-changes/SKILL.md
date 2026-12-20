@@ -45,3 +45,12 @@ If a push is rejected, fetch again. Retry only if safe without rewriting main or
 If a required decision, unsafe migration, concurrent changes or failed verification blocks landing, preserve the isolated work and report the blocker and recommended next step. Never publish a partial integration.
 
 Report the target and resulting commits, what moved upstream, what remains fork-specific and why, visible changes, migration effects, verification evidence and gaps and push status.
+
+## Fedora automation
+
+The [workflow definition](workflows/fork-release.ts) runs on Fedora as a reviewed copy at `~/.t3/workflows/fork-release.ts`. Keep the installed copy independent of upstream checkouts. Preserve versions with unfinished runs when updating it.
+
+- `fork-weekend` starts `fork-integrate` once per Friday evening through Sunday. To recheck immediately, run `t3 workflow start fork-integrate --key "sync-$(date +%s)"`.
+- During the reconciliation step, checkpoint only on the local pending branch. Return individual blockers to the workflow. The separate landing step owns review, verification and pushing. A blocked or failed run never grants permission to land.
+- `fork-decision` owns one Inbox discussion and waits indefinitely for an explicit answer. Use the workflow's Resume action after fixing a failed step. A stopped integration needs a fresh integration run.
+- For a release of committed main alone, run `t3 workflow start fork-publish --key "release-$(date +%s)"`. This never includes unmerged work.
