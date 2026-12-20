@@ -1,12 +1,17 @@
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
-export default Effect.gen(function* () {
+export const hasPeerLinkPolicy = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 
   // Keep fork extensions outside upstream's numbered sequence.
   const columns = yield* sql<{ readonly name: string }>`PRAGMA table_info(peer_environment_links)`;
-  if (columns.some(({ name }) => name === "runtime_mode_policy")) return;
+  return columns.some(({ name }) => name === "runtime_mode_policy");
+});
+
+export default Effect.gen(function* () {
+  if (yield* hasPeerLinkPolicy) return;
+  const sql = yield* SqlClient.SqlClient;
 
   // How local callers' runtime modes limit forwarded calls over each link.
   // Existing links default to narrowing to the calling thread's runtime mode.

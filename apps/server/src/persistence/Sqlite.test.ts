@@ -185,6 +185,22 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("layerCliConfig",
     }).pipe(Effect.provide(layerT3Home)),
   );
 
+  it.effect("repairs a current upstream database before reading peer links", () =>
+    Effect.gen(function* () {
+      yield* migrateTo();
+      const { dbPath } = yield* ServerConfig.ServerConfig;
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`ALTER TABLE peer_environment_links DROP COLUMN runtime_mode_policy`;
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`SELECT runtime_mode_policy FROM peer_environment_links LIMIT 1`;
+      }).pipe(Effect.provide(SqlitePersistence.layerFromPath(dbPath)));
+    }).pipe(Effect.provide(layerT3Home)),
+  );
+
   it.effect("opens a current T3 home while a running server owns it", () =>
     Effect.gen(function* () {
       yield* migrateTo();
