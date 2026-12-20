@@ -10,7 +10,7 @@ import {
   resolveDesiredAppliedAutoCompactTokens,
   resolveEffectiveAutoCompactTokens,
 } from "@t3tools/shared/threadAutoCompact";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 const THREAD_AUTO_COMPACT_PRESETS = [200_000, 300_000, 400_000] as const;
@@ -82,7 +82,7 @@ export function validateCustomAutoCompactTokens(
     readonly capability: ServerProviderThreadAutoCompact;
     readonly windowTokens: number | null;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ThreadAutoCompactCustomValidation {
   const tokens = parseAutoCompactTokensInput(input.text);
   if (tokens === null) {

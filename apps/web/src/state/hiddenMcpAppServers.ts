@@ -1,9 +1,8 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { setMcpAppServerHidden as queueMcpAppServerHidden } from "@t3tools/client-runtime/state/hidden-mcp-app-servers";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { msg } from "gt-react";
+import { msg, getMessages } from "gt-react";
 import { toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { serverEnvironment } from "~/state/server";
 
@@ -28,6 +27,7 @@ export async function setMcpAppServerHidden(
   });
   if (outcome._tag === "Applied") return true;
   if (outcome._tag === "Interrupted") return false;
+  const m = await getMessages();
   toastManager.add({
     type: "error",
     title: hidden

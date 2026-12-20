@@ -5,14 +5,14 @@ import {
   type threadPriorityMenu,
 } from "@t3tools/client-runtime/state/thread-priority-presentation";
 import type { MenuAction } from "@react-native-menu/menu";
-import { msg } from "gt-react-native";
+import { mSource, msg } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 /** Shared by the list row menu and the priority sheet, so both agree on ids and check marks. */
 export function buildPriorityMenuAction(
   menu: ReturnType<typeof threadPriorityMenu>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): MenuAction {
   return {
     id: PRIORITY_MENU_ID,
@@ -41,7 +41,7 @@ export function buildPriorityMenuItems(
     readonly canOperate: boolean;
     readonly priorityMenu: ReturnType<typeof threadPriorityMenu>;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): MenuAction[] {
   if (!input.priorityAvailable || !input.canOperate) return [];
   return [buildPriorityMenuAction(input.priorityMenu, resolve)];

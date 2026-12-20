@@ -10,7 +10,7 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
-import { makeIssueSync, makeJiraIssueLink } from "./testkit/issueLinkFixtures.ts";
+import { makeIssueSync, makeJiraIssueLink } from "../../testkit/issueLinkFixtures.ts";
 import {
   applyBranchDismissal,
   setThreadPriorityValue,

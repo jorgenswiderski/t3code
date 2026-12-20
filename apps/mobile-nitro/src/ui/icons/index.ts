@@ -4,12 +4,14 @@ import type { ImageLoader } from "nitro-ui-renderer/hybrids";
 import glyph_tabler_git_branch from "./tabler-git-branch.svg";
 import glyph_tabler_git_merge from "./tabler-git-merge.svg";
 import glyph_tabler_git_pull_request from "./tabler-git-pull-request.svg";
+import glyph_tabler_circle_half2 from "./tabler-circle-half2.svg";
 import glyph_tabler_file_diff from "./tabler-file-diff.svg";
 import glyph_tabler_git_commit from "./tabler-git-commit.svg";
 import glyph_tabler_circle_dot from "./tabler-circle-dot.svg";
 import glyph_tabler_git_pull_request_closed from "./tabler-git-pull-request-closed.svg";
 import glyph_tabler_git_pull_request_draft from "./tabler-git-pull-request-draft.svg";
 import glyph_tabler_robot from "./tabler-robot.svg";
+import glyph_tabler_user_exclamation from "./tabler-user-exclamation.svg";
 import glyph_browser_app from "./browser-app.svg";
 import file_agents from "./files/agents.svg";
 import file_astro from "./files/astro.svg";
@@ -82,12 +84,14 @@ export const glyphIcons: Record<string, ImageLoader> = {
   "arrow.triangle.branch": glyph_tabler_git_branch,
   "arrow.triangle.merge": glyph_tabler_git_merge,
   "arrow.triangle.pull": glyph_tabler_git_pull_request,
+  "circle.lefthalf.filled": glyph_tabler_circle_half2,
   "file.diff": glyph_tabler_file_diff,
   "git.commit": glyph_tabler_git_commit,
   "git.issue": glyph_tabler_circle_dot,
   "git.pull-request.closed": glyph_tabler_git_pull_request_closed,
   "git.pull-request.draft": glyph_tabler_git_pull_request_draft,
   robot: glyph_tabler_robot,
+  "user.exclamation": glyph_tabler_user_exclamation,
   "browser.app": glyph_browser_app,
 };
 

@@ -9,7 +9,6 @@ import {
   ProviderInstanceId,
 } from "./providerInstance.ts";
 import {
-  ClientSettingsPatch,
   ClientSettingsSchema,
   ClaudeSettings,
   DEFAULT_SERVER_SETTINGS,
@@ -17,6 +16,7 @@ import {
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
   resolveProviderInstanceEnabled,
+  resolveReportedProviderEnabled,
   ServerSettings,
   ServerSettingsPatch,
   withIdleCompaction,
@@ -24,7 +24,7 @@ import {
 
 const decodeClientSettings = Schema.decodeUnknownSync(ClientSettingsSchema);
 const encodeClientSettings = Schema.encodeSync(ClientSettingsSchema);
-const decodeClientSettingsPatch = Schema.decodeUnknownSync(ClientSettingsPatch);
+
 const decodeServerSettings = Schema.decodeUnknownSync(ServerSettings);
 const encodeProviderInstanceEnvironment = Schema.encodeSync(ProviderInstanceEnvironment);
 const decodeProviderInstanceEnvironment = Schema.decodeSync(ProviderInstanceEnvironment);
@@ -213,13 +213,6 @@ describe("ClientSettings composer context ring", () => {
     expect(decoded.composerContextRingEnabled).toBe(true);
     expect(decoded).not.toHaveProperty("contextWindowMeterEnabled");
   });
-
-  it("is patchable and rejects non-booleans", () => {
-    expect(
-      decodeClientSettingsPatch({ composerContextRingEnabled: false }).composerContextRingEnabled,
-    ).toBe(false);
-    expect(() => decodeClientSettingsPatch({ composerContextRingEnabled: "no" })).toThrow();
-  });
 });
 
 describe("ClientSettings usage pacing", () => {
@@ -248,23 +241,12 @@ describe("ClientSettings usage pacing", () => {
   });
 
   it.each([
-    ["usagePacingShowSession", false],
-    ["usagePacingShowWeekly", false],
-    ["usagePacingShowModelScoped", false],
-    ["usagePacingWorkHours", "garbage"],
-    ["usagePacingWorkDays", [0, 6]],
-    ["usagePacingOffHoursWeight", 0.5],
-  ] as const)("patch accepts %s", (key, value) => {
-    expect(decodeClientSettingsPatch({ [key]: value })[key]).toEqual(value);
-  });
-
-  it.each([
     { usagePacingWorkDays: [7] },
     { usagePacingWorkDays: [1.5] },
     { usagePacingOffHoursWeight: 1.01 },
     { usagePacingOffHoursWeight: -0.01 },
-  ])("patch rejects %j", (patch) => {
-    expect(() => decodeClientSettingsPatch(patch)).toThrow();
+  ])("rejects invalid pacing settings %j", (patch) => {
+    expect(() => decodeClientSettings(patch)).toThrow();
   });
 });
 
@@ -354,6 +336,67 @@ describe("ServerSettings project overrides across versions", () => {
       defaultAutoPull: false,
       addedByNewerServer: { mode: "kept" },
     });
+  });
+});
+
+describe("resolveReportedProviderEnabled", () => {
+  const instanceId = ProviderInstanceId.make("grok");
+  const projectId = ProjectId.make("project-a");
+  const grok = { driver: ProviderDriverKind.make("grok"), enabled: true };
+  const settings: ServerSettings = {
+    ...DEFAULT_SERVER_SETTINGS,
+    providerInstances: { [instanceId]: grok },
+  };
+  // Older servers omit `availability`.
+  const live = {
+    instanceId,
+    driver: "grok",
+    enabled: true,
+    installed: true,
+    auth: { status: "authenticated" },
+  };
+
+  it("keeps a legacy Grok an older server still runs selectable", () => {
+    expect(resolveReportedProviderEnabled(settings, null, live)).toBe(true);
+    expect(
+      resolveReportedProviderEnabled(settings, null, { ...live, auth: { status: "unknown" } }),
+    ).toBe(true);
+    expect(
+      resolveReportedProviderEnabled(settings, null, {
+        ...live,
+        auth: { status: "unauthenticated" },
+      }),
+    ).toBe(false);
+    expect(
+      resolveReportedProviderEnabled(settings, null, {
+        ...live,
+        installed: false,
+        availability: "unavailable",
+      }),
+    ).toBe(false);
+  });
+
+  it("still honors every off switch for a live legacy Grok", () => {
+    const off = (instance: ServerSettings["providerInstances"][ProviderInstanceId]) =>
+      resolveReportedProviderEnabled(
+        { ...settings, providerInstances: { [instanceId]: instance } },
+        null,
+        live,
+      );
+    expect(off({ ...grok, enabled: false })).toBe(false);
+    expect(off({ driver: grok.driver, config: { enabled: false } })).toBe(false);
+    expect(
+      resolveReportedProviderEnabled(
+        {
+          ...settings,
+          projectSettingsOverrides: {
+            [projectId]: { providerInstances: { [instanceId]: { enabled: false } } },
+          },
+        },
+        projectId,
+        live,
+      ),
+    ).toBe(false);
   });
 });
 

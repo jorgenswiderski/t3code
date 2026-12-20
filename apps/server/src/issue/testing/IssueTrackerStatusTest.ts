@@ -8,16 +8,27 @@ import * as JiraConnection from "../JiraConnection.ts";
 
 /** A disconnected Jira with the default scale, for tests that build the WebSocket server. */
 export const layerIssueTrackerStatusTest = Layer.mergeAll(
-  Layer.mock(JiraConnection.JiraConnection)({
-    legacyStatus: Effect.succeed({
-      state: "disconnected",
-      siteUrl: null,
-      accountName: null,
-      error: null,
+  Layer.succeed(
+    JiraConnection.JiraConnection,
+    JiraConnection.JiraConnection.of({
+      site: Effect.succeedNone,
+      isConnected: Effect.succeed(false),
+      browseUrlForKey: () => Effect.succeedNone,
+      legacyStatus: Effect.succeed({
+        state: "disconnected",
+        siteUrl: null,
+        accountName: null,
+        error: null,
+      }),
     }),
-  }),
-  Layer.mock(IssuePriorityScale.IssuePriorityScale)({
-    scale: Effect.succeed(DEFAULT_TICKET_PRIORITY_SCALE),
-    stream: Stream.make(DEFAULT_TICKET_PRIORITY_SCALE),
-  }),
+  ),
+  Layer.succeed(
+    IssuePriorityScale.IssuePriorityScale,
+    IssuePriorityScale.IssuePriorityScale.of({
+      refresh: Effect.void,
+      lastReadAtMillis: Effect.succeedNone,
+      scale: Effect.succeed(DEFAULT_TICKET_PRIORITY_SCALE),
+      stream: Stream.make(DEFAULT_TICKET_PRIORITY_SCALE),
+    }),
+  ),
 );
