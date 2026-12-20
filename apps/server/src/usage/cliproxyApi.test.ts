@@ -58,6 +58,7 @@ function fixture(
       id_token?: { chatgpt_account_id: string; plan_type?: string; chatgpt_plan_type?: string };
     }>;
     upstream?: (request: RequestBody) => { status: number; body: unknown };
+    antigravity?: (index: string) => Response;
     cooldownStatus?: number;
     models?: (name: string) => Response;
   } = {},
@@ -72,6 +73,17 @@ function fixture(
           ? decodeRequest(new TextDecoder().decode(request.body.body))
           : undefined;
       requests.push({ path, ...(body ? { body } : {}) });
+      if (path.endsWith("/credentials/antigravity/usage")) {
+        expect(request.method).toBe("GET");
+        expect(body).toBeUndefined();
+        const url = new URL(request.url);
+        expect(url.origin).toBe(config.url);
+        expect(path).toBe("/proxy/v8/management/credentials/antigravity/usage");
+        return HttpClientResponse.fromWeb(
+          request,
+          options.antigravity!(url.searchParams.get("auth_index")!),
+        );
+      }
       if (path.endsWith("/auth-files/models"))
         return HttpClientResponse.fromWeb(
           request,
@@ -128,6 +140,139 @@ function fixture(
     ),
   };
 }
+
+const agyUsage = (groups: readonly unknown[]) =>
+  Response.json({ status: "SUCCESS", command: { name: "usage", data: { groups } } });
+
+describe("CLIProxyAPI Antigravity usage", () => {
+  const hub = { ...config, url: config.url + "/proxy/management.html" };
+  const account = (index: string) => ({
+    id: index + ".json",
+    provider: "antigravity",
+    auth_index: index,
+    email: index + "@example.com",
+  });
+
+  it.effect("keeps each account's reported groups, windows and resets", () =>
+    Effect.gen(function* () {
+      const indices: string[] = [];
+      const test = fixture({
+        accounts: [
+          { ...account("first"), auth_index: "a+&/#?" },
+          account("second"),
+          { ...account("off"), disabled: true },
+        ],
+        antigravity: (index) => {
+          indices.push(index);
+          return index === "a+&/#?"
+            ? agyUsage([
+                {
+                  name: "Gemini Models",
+                  buckets: [
+                    {
+                      id: "gemini-weekly",
+                      window: "weekly",
+                      remaining_fraction: 0.4,
+                      reset_time: "2026-12-28T06:00:00Z",
+                    },
+                  ],
+                },
+              ])
+            : agyUsage([
+                {
+                  name: "Gemini Models",
+                  buckets: [
+                    {
+                      id: "gemini-5h",
+                      window: "5h",
+                      remaining_fraction: 0,
+                      reset_time: "2026-12-20T06:00:00Z",
+                    },
+                    { id: "gemini-weekly", window: "weekly", remaining_fraction: 1 },
+                  ],
+                },
+                {
+                  name: "Claude and GPT models",
+                  buckets: [
+                    { id: "3p-5h", remaining_amount: 12 },
+                    { id: "3p-weekly", window: "weekly", remaining_fraction: 0.25 },
+                  ],
+                },
+                { name: "Empty", buckets: null },
+              ]);
+        },
+      });
+      const api = yield* test.api;
+      const result = yield* api.readAccounts(hub);
+      expect(indices.toSorted()).toEqual(["a+&/#?", "second"]);
+      expect(result.unreadProviders).toEqual([]);
+      expect(result.accounts).toMatchObject([
+        { id: "first.json", driver: "antigravity", email: "first@example.com" },
+        { id: "second.json", driver: "antigravity", email: "second@example.com" },
+      ]);
+      expect(result.accounts.map((a) => a.usageLimits.windows)).toEqual([
+        [
+          {
+            id: "gemini-weekly",
+            kind: "weekly",
+            label: "Gemini Models · Weekly",
+            windowDurationMins: 10080,
+            usedPercent: 60,
+            resetsAt: "2026-12-28T06:00:00.000Z",
+          },
+        ],
+        [
+          {
+            id: "gemini-5h",
+            kind: "session",
+            label: "Gemini Models · 5-hour",
+            windowDurationMins: 300,
+            usedPercent: 100,
+            resetsAt: "2026-12-20T06:00:00.000Z",
+          },
+          {
+            id: "gemini-weekly",
+            kind: "weekly",
+            label: "Gemini Models · Weekly",
+            windowDurationMins: 10080,
+            usedPercent: 0,
+          },
+          {
+            id: "3p-weekly",
+            kind: "weekly",
+            label: "Claude and GPT models · Weekly",
+            windowDurationMins: 10080,
+            usedPercent: 75,
+          },
+        ],
+      ]);
+    }),
+  );
+
+  it.effect("isolates old hubs, unavailable accounts and count-only readings from Codex", () =>
+    Effect.gen(function* () {
+      const test = fixture({
+        accounts: [account("404"), account("503"), account("counts"), accounts[0]!],
+        antigravity: (index) =>
+          index === "counts"
+            ? agyUsage([
+                { name: "Claude and GPT models", buckets: [{ id: "3p-5h", remaining_amount: 12 }] },
+              ])
+            : new Response("private", { status: Number(index) }),
+      });
+      const api = yield* test.api;
+      const result = yield* api.readAccounts(hub);
+      expect(result.accounts.slice(0, 3).map((a) => a.usageLimits)).toMatchObject(
+        ["404", "503", "counts"].map(() => ({
+          windows: [],
+          unavailable: { reason: "probeFailed" },
+        })),
+      );
+      expect(encodeJson(result)).not.toContain("private");
+      expect(result.accounts[3]?.usageLimits.windows).toMatchObject([{ usedPercent: 78 }]);
+    }),
+  );
+});
 
 describe("CLIProxyAPI hub failures", () => {
   it.effect("does not follow a redirect from the hub", () =>
@@ -361,7 +506,7 @@ describe("CLIProxyAPI built-in management API", () => {
       const test = fixture({
         accounts: [
           { id: "kimi.json", auth_index: "k", provider: "kimi-ai" },
-          { id: "gemini.json", auth_index: "g", provider: "antigravity" },
+          { id: "gemini.json", auth_index: "g", provider: "gemini" },
           { id: "other.json", auth_index: "o", provider: "kimi-ai" },
           { id: "off.json", auth_index: "x", provider: "qwen", disabled: true },
         ],
@@ -369,7 +514,7 @@ describe("CLIProxyAPI built-in management API", () => {
       const api = yield* test.api;
       expect(yield* api.readAccounts(config)).toEqual({
         accounts: [],
-        unreadProviders: ["antigravity", "kimi-ai"],
+        unreadProviders: ["gemini", "kimi-ai"],
       });
       expect(test.requests.every((request) => request.path.endsWith("/auth-files"))).toBe(true);
     }),
