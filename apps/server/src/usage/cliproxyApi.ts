@@ -43,6 +43,7 @@ const AuthFile = Schema.Struct({
   provider: Schema.String,
   email: Schema.optional(Schema.String),
   disabled: Schema.optional(Schema.Boolean),
+  status: Schema.optional(Schema.String),
   id_token: Schema.optional(
     Schema.Struct({
       chatgpt_account_id: Schema.optional(Schema.String),
@@ -485,9 +486,11 @@ export const makeCliproxyApi = Effect.gen(function* () {
     return response;
   });
 
-  const authFiles = Effect.fn("CliproxyApi.authFiles")(function* (hub: CliproxyHub) {
+  const enabledAuthFiles = Effect.fn("CliproxyApi.enabledAuthFiles")(function* (hub: CliproxyHub) {
     const response = yield* management(hub, "v0/management/auth-files");
-    return (yield* decodeAuthFiles(response)).files;
+    return (yield* decodeAuthFiles(response)).files.filter(
+      (account) => !account.disabled && account.status !== "disabled",
+    );
   });
 
   // Older hubs lack this endpoint; the account then counts for every model of its driver.
@@ -573,7 +576,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
     },
     UsageLimitSourceError
   > {
-    const accounts = yield* authFiles(hub).pipe(
+    const accounts = yield* enabledAuthFiles(hub).pipe(
       Effect.mapError((error) =>
         isUsageLimitSourceError(error)
           ? error
@@ -582,12 +585,12 @@ export const makeCliproxyApi = Effect.gen(function* () {
     );
     const readable = accounts.flatMap((account) => {
       const provider = HUB_PROVIDERS.get(account.provider);
-      return provider && !account.disabled ? [{ account, provider }] : [];
+      return provider ? [{ account, provider }] : [];
     });
     const unreadProviders = [
       ...new Set(
         accounts.flatMap((account) =>
-          account.disabled || HUB_PROVIDERS.has(account.provider) || !account.provider.trim()
+          HUB_PROVIDERS.has(account.provider) || !account.provider.trim()
             ? []
             : [account.provider.trim()],
         ),
@@ -627,8 +630,8 @@ export const makeCliproxyApi = Effect.gen(function* () {
     creditId: string,
   ): Effect.fn.Return<ProviderConsumeResetCreditResult, UsageLimitSourceError> {
     const operation = Effect.gen(function* () {
-      const account = (yield* authFiles(hub)).find((account) => account.id === accountId);
-      if (!account || account.disabled || account.provider !== "codex") {
+      const account = (yield* enabledAuthFiles(hub)).find((account) => account.id === accountId);
+      if (!account || account.provider !== "codex") {
         return yield* new UsageLimitSourceError({
           detail: "The Codex hub account is missing or disabled.",
         });

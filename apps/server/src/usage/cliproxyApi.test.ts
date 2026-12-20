@@ -54,6 +54,7 @@ function fixture(
       provider: string;
       email?: string;
       disabled?: boolean;
+      status?: string;
       project_id?: string;
       id_token?: { chatgpt_account_id: string; plan_type?: string; chatgpt_plan_type?: string };
     }>;
@@ -161,6 +162,7 @@ describe("CLIProxyAPI Antigravity usage", () => {
           { ...account("first"), auth_index: "a+&/#?" },
           account("second"),
           { ...account("off"), disabled: true },
+          { ...account("status-off"), disabled: false, status: "disabled" },
         ],
         antigravity: (index) => {
           indices.push(index);
