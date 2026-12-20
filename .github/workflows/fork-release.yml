@@ -114,18 +114,6 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y patchelf libsecret-1-dev pkg-config libgtk-3-0t64 libnss3 libasound2t64 libgbm1 imagemagick xvfb
-      - name: Install age 1.4 with the same recipient support on all runners
-        run: |
-          case "$KEY" in
-            linux-x64) asset=linux-amd64; digest=63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd ;;
-            linux-arm64) asset=$KEY; digest=2d6f8a8c3eb30f365103993601a71fce71e57eeccf6a4c43c42192f899eab436 ;;
-            darwin-arm64) asset=$KEY; digest=4df1e454ac5385da12332df159e74c1c834cd59aac80dc084d0dcac3a9ce4876 ;;
-          esac
-          cd "$RUNNER_TEMP"
-          curl -fsSL --retry 3 "https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-$asset.tar.gz" -o age.tar.gz
-          echo "$digest  age.tar.gz" | shasum -a 256 -c -
-          tar -xzf age.tar.gz
-          echo "$RUNNER_TEMP/age" >> "$GITHUB_PATH"
       - name: Build native runtime and test its archive
         run: |
           node scripts/update-release-package-versions.ts "$VERSION"
@@ -167,9 +155,7 @@ jobs:
           docker build -t "$image" -f .github/fork-runtime.Dockerfile "$RUNNER_TEMP/image"
           docker run --rm "$image" --version | grep -F "$VERSION"
           docker save "$image" | gzip -1 > "fork-runtime-$VERSION-$ARCH.tar.gz"
-      - name: Encrypt tested packages for the private mirror
-        env:
-          RECIPIENT: ${{ inputs.recipient }}
+      - name: Collect tested packages
         run: |
           mkdir packages-out
           cp "release-cli/t3-$VERSION-$KEY.tar.gz" release/latest*.yml packages-out/
@@ -181,11 +167,50 @@ jobs:
           for file in release/*.blockmap; do
             if [[ -f "$file" ]]; then cp "$file" packages-out/; fi
           done
-          tar -C packages-out -cf - . | age -r "$RECIPIENT" -o "$KEY.tar.age"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - uses: ./.github/actions/upload-fork-packages
         with:
-          name: ${{ matrix.key }}
-          path: ${{ matrix.key }}.tar.age
-          retention-days: 1
-          compression-level: 0
-          if-no-files-found: error
+          recipient: ${{ inputs.recipient }}
+
+  android:
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      KEY: android
+      APP_VARIANT: preview
+      T3CODE_MOBILE_UPDATES_ENABLED: "0"
+      EXPO_NO_TELEMETRY: "1"
+      EXPO_NO_GIT_STATUS: "1"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+      - uses: ./.github/actions/setup-ci-deps
+        with:
+          save-pnpm-store: "false"
+      - name: Build and verify the Android preview update
+        working-directory: apps/mobile
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export T3CODE_MOBILE_VERSION="$VERSION"
+          export T3CODE_ANDROID_VERSION_CODE=$((GITHUB_RUN_NUMBER + 1))
+          vp exec expo prebuild --platform android --no-install
+          cd android
+          ./gradlew :app:assembleRelease --no-daemon --max-workers=3 -PreactNativeArchitectures=arm64-v8a,x86_64
+          apk=app/build/outputs/apk/release/app-release.apk
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          "$tools/apksigner" verify --print-certs "$apk" > signer.txt
+          grep -Fx 'V2 Signer: certificate SHA-256 digest: fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c' signer.txt
+          "$tools/aapt" dump badging "$apk" > metadata.txt
+          grep -F "package: name='com.t3tools.t3code.preview' versionCode='$T3CODE_ANDROID_VERSION_CODE' versionName='$VERSION'" metadata.txt
+          grep '^native-code:' metadata.txt | grep -F arm64-v8a | grep -F x86_64
+          unzip -tq "$apk" assets/index.android.bundle
+          mkdir "$GITHUB_WORKSPACE/packages-out"
+          cp "$apk" "$GITHUB_WORKSPACE/packages-out/t3-$VERSION-android.apk"
+      - uses: ./.github/actions/upload-fork-packages
+        with:
+          recipient: ${{ inputs.recipient }}
