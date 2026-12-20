@@ -21,6 +21,7 @@ import {
   HttpClientResponse,
 } from "effect/http";
 
+import { antigravityUsageOutputToLimits } from "../provider/antigravityUsageLimits.ts";
 import { codexPlanLabel } from "../provider/CodexProvider.ts";
 import { codexRateLimitsToLimits } from "../provider/codexUsageLimits.ts";
 import { claudeUsageResponseToLimits } from "../provider/claudeUsageLimits.ts";
@@ -42,6 +43,7 @@ const AuthFile = Schema.Struct({
   provider: Schema.String,
   email: Schema.optional(Schema.String),
   disabled: Schema.optional(Schema.Boolean),
+  status: Schema.optional(Schema.String),
   id_token: Schema.optional(
     Schema.Struct({
       chatgpt_account_id: Schema.optional(Schema.String),
@@ -264,7 +266,7 @@ type HubCall = (
   data?: unknown,
 ) => Effect.Effect<string, UsageLimitSourceError | Schema.SchemaError>;
 type HubReading = Omit<UsageLimitSourceAccount, "id" | "driver">;
-interface HubProvider {
+interface UpstreamProvider {
   readonly driver: ProviderDriverKind;
   readonly header: (account: AuthFile) => Record<string, string>;
   readonly read: (input: {
@@ -294,7 +296,7 @@ const credits = Effect.fn("CliproxyApi.credits")(function* (call: HubCall) {
     .toSorted((a, b) => Date.parse(a.expires_at) - Date.parse(b.expires_at));
 });
 
-const CODEX_HUB: HubProvider = {
+const CODEX_HUB: UpstreamProvider = {
   driver: ProviderDriverKind.make("codex"),
   header: (account) => ({
     Authorization: "Bearer $TOKEN$",
@@ -362,9 +364,29 @@ const CODEX_HUB: HubProvider = {
 
 const GROK_CLI_VERSION = "1.0.77";
 
+type HubProvider =
+  | UpstreamProvider
+  | {
+      readonly driver: ProviderDriverKind;
+      readonly path: (account: AuthFile) => `v${number}/management/${string}`;
+      readonly toLimits: (
+        response: unknown,
+        checkedAt: string,
+      ) => UsageLimitSourceAccount["usageLimits"];
+    };
+
 // Keyed by the auth-files `provider`; accounts of any other provider are skipped.
 const HUB_PROVIDERS = new Map<string, HubProvider>([
   ["codex", CODEX_HUB],
+  [
+    "antigravity",
+    {
+      driver: ProviderDriverKind.make("antigravity"),
+      path: (account) =>
+        `v8/management/credentials/antigravity/usage?auth_index=${encodeURIComponent(account.auth_index)}`,
+      toLimits: antigravityUsageOutputToLimits,
+    },
+  ],
   [
     "claude",
     {
@@ -435,7 +457,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
 
   const management = Effect.fn("CliproxyApi.management")(function* (
     hub: CliproxyHub,
-    path: string,
+    path: `v${number}/management/${string}`,
     body?: unknown,
   ) {
     const url = yield* Effect.try({
@@ -443,7 +465,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
         const base = new URL(hub.url);
         // Users often paste the hub's web panel URL, which ends in management.html.
         base.pathname = base.pathname.replace(/(\/management\.html)?\/?$/i, "/");
-        return new URL(`v0/management/${path}`, base).toString();
+        return new URL(path, base).toString();
       },
       catch: () => new UsageLimitSourceError({ detail: "The hub URL is not valid." }),
     });
@@ -464,9 +486,11 @@ export const makeCliproxyApi = Effect.gen(function* () {
     return response;
   });
 
-  const authFiles = Effect.fn("CliproxyApi.authFiles")(function* (hub: CliproxyHub) {
-    const response = yield* management(hub, "auth-files");
-    return (yield* decodeAuthFiles(response)).files;
+  const enabledAuthFiles = Effect.fn("CliproxyApi.enabledAuthFiles")(function* (hub: CliproxyHub) {
+    const response = yield* management(hub, "v0/management/auth-files");
+    return (yield* decodeAuthFiles(response)).files.filter(
+      (account) => !account.disabled && account.status !== "disabled",
+    );
   });
 
   // Older hubs lack this endpoint; the account then counts for every model of its driver.
@@ -476,7 +500,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
   ) {
     const response = yield* management(
       hub,
-      `auth-files/models?name=${encodeURIComponent(account.id)}`,
+      `v0/management/auth-files/models?name=${encodeURIComponent(account.id)}`,
     );
     return (yield* decodeAuthFileModels(response)).models.flatMap(({ id }) =>
       id.trim() ? [id.trim()] : [],
@@ -490,7 +514,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
     url: string,
     data?: unknown,
   ) {
-    const raw = yield* management(hub, "api-call", {
+    const raw = yield* management(hub, "v0/management/api-call", {
       auth_index: account.auth_index,
       method: data === undefined ? "GET" : "POST",
       url,
@@ -512,8 +536,20 @@ export const makeCliproxyApi = Effect.gen(function* () {
     provider: HubProvider,
   ) {
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
-    const call: HubCall = (url, data) => apiCall(hub, account, provider.header(account), url, data);
-    const reading = yield* provider.read({ account, call, checkedAt }).pipe(
+    const read: Effect.Effect<HubReading, UsageLimitSourceError | Schema.SchemaError> =
+      "path" in provider
+        ? management(hub, provider.path(account)).pipe(
+            Effect.map((response) => ({
+              ...listedIdentity(account),
+              usageLimits: provider.toLimits(response, checkedAt),
+            })),
+          )
+        : provider.read({
+            account,
+            checkedAt,
+            call: (url, data) => apiCall(hub, account, provider.header(account), url, data),
+          });
+    const reading = yield* read.pipe(
       Effect.catch((error) =>
         Effect.succeed({
           ...listedIdentity(account),
@@ -540,7 +576,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
     },
     UsageLimitSourceError
   > {
-    const accounts = yield* authFiles(hub).pipe(
+    const accounts = yield* enabledAuthFiles(hub).pipe(
       Effect.mapError((error) =>
         isUsageLimitSourceError(error)
           ? error
@@ -549,12 +585,12 @@ export const makeCliproxyApi = Effect.gen(function* () {
     );
     const readable = accounts.flatMap((account) => {
       const provider = HUB_PROVIDERS.get(account.provider);
-      return provider && !account.disabled ? [{ account, provider }] : [];
+      return provider ? [{ account, provider }] : [];
     });
     const unreadProviders = [
       ...new Set(
         accounts.flatMap((account) =>
-          account.disabled || HUB_PROVIDERS.has(account.provider) || !account.provider.trim()
+          HUB_PROVIDERS.has(account.provider) || !account.provider.trim()
             ? []
             : [account.provider.trim()],
         ),
@@ -594,8 +630,8 @@ export const makeCliproxyApi = Effect.gen(function* () {
     creditId: string,
   ): Effect.fn.Return<ProviderConsumeResetCreditResult, UsageLimitSourceError> {
     const operation = Effect.gen(function* () {
-      const account = (yield* authFiles(hub)).find((account) => account.id === accountId);
-      if (!account || account.disabled || account.provider !== "codex") {
+      const account = (yield* enabledAuthFiles(hub)).find((account) => account.id === accountId);
+      if (!account || account.provider !== "codex") {
         return yield* new UsageLimitSourceError({
           detail: "The Codex hub account is missing or disabled.",
         });
@@ -623,7 +659,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
         } as const
       )[response.code];
       if (outcome !== "reset" && outcome !== "alreadyRedeemed") return { outcome };
-      const cleared = yield* management(hub, "reset-quota", {
+      const cleared = yield* management(hub, "v0/management/reset-quota", {
         auth_index: account.auth_index,
       }).pipe(Effect.result);
       return {

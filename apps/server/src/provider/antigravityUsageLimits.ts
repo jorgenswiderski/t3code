@@ -53,13 +53,14 @@ const UsageOutput = Schema.Struct({
       groups: Schema.Array(
         Schema.Struct({
           name: Schema.optional(Schema.String),
-          buckets: Schema.optional(Schema.Array(UsageBucket)),
+          buckets: Schema.optional(Schema.NullOr(Schema.Array(UsageBucket))),
         }),
       ),
     }),
   }),
 });
-const decodeUsageOutput = Schema.decodeUnknownOption(Schema.fromJsonString(UsageOutput));
+const decodeUsageOutput = Schema.decodeUnknownOption(UsageOutput);
+const parseUsageJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 const decodeTokenEmail = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ id_token_email: Schema.optional(Schema.String) })),
 );
@@ -73,11 +74,11 @@ const WINDOWS: Record<
 };
 
 /** Maps `agy usage --json` output; groups such as Gemini and Claude/GPT are metered apart. */
-function antigravityUsageOutputToLimits(
-  stdout: string,
+export function antigravityUsageOutputToLimits(
+  output: unknown,
   checkedAt: string,
 ): ServerProviderUsageLimits {
-  const decoded = decodeUsageOutput(stdout.trim());
+  const decoded = decodeUsageOutput(output);
   if (Option.isNone(decoded) || decoded.value.status !== "SUCCESS") {
     return makeUnavailableUsageLimits({
       checkedAt,
@@ -89,7 +90,9 @@ function antigravityUsageOutputToLimits(
   for (const group of decoded.value.command.data.groups) {
     for (const bucket of group.buckets ?? []) {
       const fraction = bucket.remaining_fraction;
-      if (fraction === undefined || !Number.isFinite(fraction)) continue;
+      // A remaining amount alone has no denominator for a Limits bar.
+      if (!bucket.id.trim() || fraction === undefined || !(fraction >= 0 && fraction <= 1))
+        continue;
       const window = WINDOWS[bucket.window ?? ""];
       const reset = DateTime.make(bucket.reset_time ?? "");
       // An untouched bucket reports the Unix epoch: its window has not started.
@@ -98,7 +101,7 @@ function antigravityUsageOutputToLimits(
           ? DateTime.formatIso(reset.value)
           : undefined;
       windows.push({
-        id: bucket.id,
+        id: bucket.id.trim(),
         kind: window?.kind ?? "other",
         label: `${group.name?.trim() || "Antigravity"} · ${window?.label ?? (bucket.name?.trim() || "Quota")}`,
         usedPercent: clampPercent((1 - fraction) * 100),
@@ -205,7 +208,12 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       ],
       { concurrency: "unbounded" },
     );
-    if (Number(exitCode) === 0) return antigravityUsageOutputToLimits(stdout.text, checkedAt);
+    if (Number(exitCode) === 0) {
+      return antigravityUsageOutputToLimits(
+        Option.getOrUndefined(parseUsageJson(stdout.text)),
+        checkedAt,
+      );
+    }
     if (/please sign in/i.test(stderr.text)) {
       return makeUnavailableUsageLimits({
         checkedAt,
