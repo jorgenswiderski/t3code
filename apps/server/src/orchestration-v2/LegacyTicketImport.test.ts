@@ -32,14 +32,14 @@ import {
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as LegacyTicketImport from "./LegacyTicketImport.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
-import { makeLegacyTicketSnapshot } from "./testkit/issueLinkFixtures.ts";
-import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import { makeLegacyTicketSnapshot } from "../../testkit/issueLinkFixtures.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
 const SEEDED_AT = "2026-11-13T09:00:00.000Z";
 const SITE = "https://acme.atlassian.net";
@@ -56,10 +56,10 @@ const driver = ProviderDriverKind.make("codex");
 const orchestrationAdapter = {
   instanceId: modelSelection.instanceId,
   driver,
-  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
   openSession: () => Effect.die("sessions are not used by legacy import tests"),
-} as ProviderAdapter.ProviderAdapterV2["Service"];
+} as ProviderAdapter.ProviderAdapter["Service"];
 
 const layerDatabase = SqlitePersistence.layerMemory;
 const layerOrchestrator = Layer.mergeAll(
@@ -89,22 +89,30 @@ const makeLayer = (stored: Map<string, Uint8Array>, savedJira: boolean) => {
     }),
   );
   // The connected site as JiraConnection derives it: from the stored first-account credential.
+  const site = Effect.sync(() =>
+    Option.fromNullishOr(stored.get(SECRET_NAME)).pipe(
+      Option.flatMap((bytes) =>
+        Option.fromNullishOr(
+          normalizeJiraSiteUrl(decodeIssueTrackerCredential(bytes).fields["site"] ?? ""),
+        ),
+      ),
+      Option.map((origin) => ({ origin, hostname: new URL(origin).hostname })),
+    ),
+  );
   const connection = Layer.succeed(
     JiraConnection.JiraConnection,
     JiraConnection.JiraConnection.of({
-      site: Effect.sync(() =>
-        Option.fromNullishOr(stored.get(SECRET_NAME)).pipe(
-          Option.flatMap((bytes) =>
-            Option.fromNullishOr(
-              normalizeJiraSiteUrl(decodeIssueTrackerCredential(bytes).fields["site"] ?? ""),
-            ),
-          ),
-          Option.map((origin) => ({ origin, hostname: new URL(origin).hostname })),
-        ),
+      site,
+      isConnected: site.pipe(Effect.map(Option.isSome)),
+      browseUrlForKey: () => Effect.succeedNone,
+      legacyStatus: site.pipe(
+        Effect.map((current) => ({
+          state: Option.isSome(current) ? ("connected" as const) : ("disconnected" as const),
+          siteUrl: Option.isSome(current) ? current.value.origin : null,
+          accountName: null,
+          error: null,
+        })),
       ),
-      isConnected: Effect.die("unused by the import"),
-      browseUrlForKey: () => Effect.die("unused by the import"),
-      legacyStatus: Effect.die("unused by the import"),
     }),
   );
   const resolver = Layer.succeed(SecretResolver.SecretResolver, {

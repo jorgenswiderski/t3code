@@ -10,9 +10,9 @@ import {
   validateCustomAutoCompactTokens,
   type ThreadAutoCompactView,
 } from "@t3tools/client-runtime/thread-auto-compact";
-import { msg } from "gt-react-native";
+import { mSource, msg } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 /** "default" clears the value, "custom" opens the free-form input, a number is a preset. */
 export type AutoCompactSegmentValue = "default" | "custom" | number;
@@ -37,7 +37,7 @@ export function presentAutoCompactControl(
     /** The environment session holds the operate scope. */
     readonly canEdit: boolean;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): AutoCompactControlModel {
   const { view, customOpen, canEdit } = input;
   const selected: AutoCompactSegmentValue =
@@ -83,17 +83,23 @@ export type AutoCompactCustomCommit =
   | { readonly kind: "unchanged" }
   | { readonly kind: "invalid"; readonly message: string };
 
-export function resolveCustomCommit(input: {
-  readonly text: string;
-  readonly capability: ServerProviderThreadAutoCompact;
-  readonly windowTokens: number | null;
-  readonly stored: number | null | undefined;
-}): AutoCompactCustomCommit {
-  const validation = validateCustomAutoCompactTokens({
-    text: input.text,
-    capability: input.capability,
-    windowTokens: input.windowTokens,
-  });
+export function resolveCustomCommit(
+  input: {
+    readonly text: string;
+    readonly capability: ServerProviderThreadAutoCompact;
+    readonly windowTokens: number | null;
+    readonly stored: number | null | undefined;
+  },
+  resolve: MessageResolver = mSource,
+): AutoCompactCustomCommit {
+  const validation = validateCustomAutoCompactTokens(
+    {
+      text: input.text,
+      capability: input.capability,
+      windowTokens: input.windowTokens,
+    },
+    resolve,
+  );
   if (!validation.ok) return { kind: "invalid", message: validation.message };
   return validation.tokens === input.stored
     ? { kind: "unchanged" }

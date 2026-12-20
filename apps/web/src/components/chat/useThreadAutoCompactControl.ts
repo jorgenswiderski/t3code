@@ -3,12 +3,11 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { msg, useGT } from "gt-react";
+import { msg, useGT, useMessages } from "gt-react";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useComposerDraftStore, type ComposerThreadTarget } from "../../composerDraftStore";
 import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
-import { m } from "../../i18n/messages";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 
 /**
@@ -31,6 +30,7 @@ export function useThreadAutoCompactControl(input: {
   const { isLocalDraftThread, composerDraftTarget, environmentId, threadId, canOperateThread } =
     input;
   const gt = useGT();
+  const m = useMessages();
   const draftStored = useComposerDraftStore(
     (store) => store.getComposerDraft(composerDraftTarget)?.autoCompactTokens ?? null,
   );

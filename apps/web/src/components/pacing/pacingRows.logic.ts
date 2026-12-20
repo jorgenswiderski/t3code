@@ -13,9 +13,9 @@ import {
   type PaceTierColor,
   type PaceWindowRole,
 } from "@t3tools/shared/usagePacing";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 export interface PacingSettings {
   readonly showSession: boolean;
@@ -261,7 +261,7 @@ export function pacingRowSpacing(rowCount: number): {
 
 export function pacingAriaLabel(
   rows: ReadonlyArray<PacingRowModel>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (rows.length === 0) return resolve(msg("Usage pacing"));
   const summary = rows

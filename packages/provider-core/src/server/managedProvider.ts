@@ -30,6 +30,7 @@ import {
   recordUsageSamples,
   usageLimitsLookSame,
   resolveUsageLimitsAfterProbe,
+  usageProbeTime,
 } from "./usageLimits.ts";
 import type { ManagedServerProvider } from "./snapshot.ts";
 
@@ -113,6 +114,8 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   readonly checkUsageLimits?: Effect.Effect<UsageLimitsProbeResult>;
   /** While usage reads probeFailed, the interval reruns only `checkUsageLimits`, not the full check. */
   readonly recoverUsageOnInterval?: boolean;
+  /** Rereads shown usage windows on the interval; an undefined result keeps the current reading. */
+  readonly refreshUsageOnInterval?: Effect.Effect<UsageLimitsProbeResult>;
   readonly invalidateUsageCache?: Effect.Effect<void>;
   readonly enrichSnapshot?: (input: {
     readonly settings: Settings;
@@ -359,8 +362,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
             a !== undefined && b !== undefined && a !== b;
           const switchedAccount =
             differs(probedSnapshot.auth.email?.toLowerCase(), previous.email?.toLowerCase()) ||
-            (probedSnapshot.auth.workspaceId !== undefined &&
-              probedSnapshot.auth.workspaceId !== previous.workspaceId);
+            differs(probedSnapshot.auth.workspaceId, previous.workspaceId);
           const usageLimits = switchedAccount
             ? probedSnapshot.usageLimits
             : probedSnapshot.usageLimits === undefined &&
@@ -369,9 +371,16 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
               : resolveUsageLimitsAfterProbe({
                   published: state.snapshot.usageLimits,
                   probed: probedSnapshot.usageLimits,
+                  retainedWorkspace: probedSnapshot.auth.workspaceId ? undefined : state.snapshot,
                 });
+          const workspaceId =
+            switchedAccount ||
+            !usageLimits ||
+            probedSnapshot.auth.status !== "authenticated" ||
+            probedSnapshot.auth.type !== previous.type
+              ? undefined
+              : state.snapshot.auth.workspaceId;
           const probeAccepted = usageLimits === probedSnapshot.usageLimits;
-          const workspaceId = probeAccepted ? undefined : state.snapshot.auth.workspaceId;
           // Samples belong to one account. `applyUsageLimitsUpdate` rebuilds
           // limits without `credentialFingerprint`, so a fingerprint change is
           // only seen between two probes; the providers that publish one
@@ -580,6 +589,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
         : resolveUsageLimitsAfterProbe({
             published: state.snapshot.usageLimits,
             probed,
+            retainedWorkspace: probedAuth?.workspaceId ? undefined : state.snapshot,
           });
       const carried =
         probedSwitched ||
@@ -632,7 +642,8 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       if (
         Equal.equals(state.snapshot, snapshot) &&
         usageAuthLabel === state.usageAuthLabel &&
-        usageHistory === state.usageHistory
+        usageHistory === state.usageHistory &&
+        usageProbeTime(state.snapshot) === usageProbeTime(snapshot)
       ) {
         return [null, state] as const;
       }
@@ -681,12 +692,13 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     );
   });
 
-  const needsUsageRecovery = (snapshot: ServerProvider) =>
-    input.recoverUsageOnInterval === true &&
-    snapshot.installed &&
-    snapshot.status === "ready" &&
-    snapshot.auth.status === "authenticated" &&
-    snapshot.usageLimits?.unavailable?.reason === "probeFailed";
+  const intervalUsageRead = (snapshot: ServerProvider) => {
+    if (!snapshot.installed || snapshot.status !== "ready") return undefined;
+    if (snapshot.auth.status !== "authenticated") return undefined;
+    if (input.recoverUsageOnInterval && snapshot.usageLimits?.unavailable?.reason === "probeFailed")
+      return input.checkUsageLimits;
+    return snapshot.usageLimits?.windows.length ? input.refreshUsageOnInterval : undefined;
+  };
 
   const needsProviderRefresh = (snapshot: ServerProvider) =>
     input.refreshOnInterval !== false &&
@@ -697,13 +709,14 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   ) {
     const { snapshot } = yield* Ref.get(snapshotStateRef);
     if (!snapshot.enabled) return;
-    if (!needsUsageRecovery(snapshot) || !input.checkUsageLimits) {
+    const usageRead = intervalUsageRead(snapshot);
+    if (!usageRead) {
       if (needsProviderRefresh(snapshot)) {
         yield* applySnapshotBase(yield* input.getSettings, { forceRefresh: true, deferFailure });
       }
       return;
     }
-    yield* applyUsageLimitsProbe(input.checkUsageLimits);
+    yield* usageRefreshSemaphore.withPermits(1)(applyUsageLimitsProbe(usageRead));
   });
 
   const shouldRefreshOnInterval = Effect.gen(function* () {
@@ -712,7 +725,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     // republish a snapshot that differs in checkedAt.
     if (
       !state.snapshot.enabled ||
-      (!needsUsageRecovery(state.snapshot) && !needsProviderRefresh(state.snapshot))
+      (!intervalUsageRead(state.snapshot) && !needsProviderRefresh(state.snapshot))
     ) {
       return false;
     }

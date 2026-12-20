@@ -1,13 +1,12 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { ThreadFeedEntry } from "@t3tools/client-runtime/work-log/thread-feed";
 import { AuthSettingsWriteScope, type EnvironmentId, type ThreadId } from "@t3tools/contracts";
-import { msg, useGT } from "gt-react-native";
+import { msg, useGT, useMessages } from "gt-react-native";
 import { useRef } from "react";
 import { Pressable, View } from "react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
-import { m } from "../../i18n/messages";
 import { OUTDATED_SERVER_MESSAGE, setMcpAppServerHidden } from "../../state/hidden-mcp-app-servers";
 import { useEnvironmentScope } from "../../state/session";
 import { showGitActionResult } from "../../state/use-vcs-action-state";
@@ -23,6 +22,7 @@ export function McpAppFeedRow(props: {
   const { app } = entry;
   const server = app.server;
   const gt = useGT();
+  const m = useMessages();
   const canHide = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const writing = useRef(false);
 

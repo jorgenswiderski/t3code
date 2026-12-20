@@ -217,7 +217,7 @@ describe("CLIProxyAPI Antigravity usage", () => {
           {
             id: "gemini-weekly",
             kind: "weekly",
-            label: "Gemini Models · Weekly",
+            label: "Weekly",
             windowDurationMins: 10080,
             usedPercent: 60,
             resetsAt: "2026-12-28T06:00:00.000Z",
@@ -227,7 +227,7 @@ describe("CLIProxyAPI Antigravity usage", () => {
           {
             id: "gemini-5h",
             kind: "session",
-            label: "Gemini Models · 5-hour",
+            label: "Session",
             windowDurationMins: 300,
             usedPercent: 100,
             resetsAt: "2026-12-20T06:00:00.000Z",
@@ -235,14 +235,14 @@ describe("CLIProxyAPI Antigravity usage", () => {
           {
             id: "gemini-weekly",
             kind: "weekly",
-            label: "Gemini Models · Weekly",
+            label: "Weekly",
             windowDurationMins: 10080,
             usedPercent: 0,
           },
           {
             id: "3p-weekly",
             kind: "weekly",
-            label: "Claude and GPT models · Weekly",
+            label: "Claude and GPT weekly",
             windowDurationMins: 10080,
             usedPercent: 75,
           },
@@ -451,7 +451,7 @@ describe("CLIProxyAPI built-in management API", () => {
       const {
         accounts: [account],
       } = yield* (yield* test.api).readAccounts(config);
-      expect(account).toMatchObject({ driver: "grok", email: "x@example.com" });
+      expect(account).toMatchObject({ driver: "cursor", email: "x@example.com" });
       expect(account?.usageLimits.windows).toMatchObject([
         { id: "subscription", kind: "weekly", usedPercent: 40 },
       ]);
