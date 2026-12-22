@@ -21,7 +21,7 @@ import {
 import { useWorkflowEnvironmentIds, useWorkflowsStarting } from "./useWorkflowEnvironmentIds";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
-import { SidebarInset, useSidebar } from "../ui/sidebar";
+import { SidebarInset } from "../ui/sidebar";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import {
@@ -38,6 +38,7 @@ import {
   toggleWorkflowPaneTab,
   type WorkflowPaneState,
 } from "./workflowPane.logic";
+import { writeWorkflowsEnvironment } from "./workflowsEnvironmentPreference";
 
 const COPY_PATH = "copy-path";
 
@@ -86,6 +87,13 @@ export function WorkflowsPage() {
           ?.environmentId ??
         connected[0]?.environmentId ??
         null);
+  // Null for a default nobody chose: only looking at the page while the remembered environment is
+  // away keeps that one. Opening a run or switching the view there names the default, and saves it.
+  const shownAsked = asked === null ? null : environmentId;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- saves the environment to local storage for the next visit, however the address came to name it
+  useEffect(() => {
+    if (shownAsked !== null) writeWorkflowsEnvironment(shownAsked);
+  }, [shownAsked]);
   const select = (next: WorkflowsSearch) =>
     void navigate({ to: "/workflows", search: next, replace: true });
   // A level of the page, which the browser's Back should step out of again.
@@ -131,17 +139,6 @@ export function WorkflowsPage() {
       router.history.back();
     } else select({ ...env, ...scopeView, ...run });
   };
-  const sidebar = useSidebar();
-  // Workflows wants the width the threads sidebar takes, in either view; leaving gives it back.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- collapses the app sidebar while Workflows is open and restores it after
-  useEffect(() => {
-    const wasOpen = sidebar.open && !sidebar.isMobile;
-    if (wasOpen) sidebar.setOpen(false);
-    return () => {
-      if (wasOpen) sidebar.setOpen(true);
-    };
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- once per visit to Workflows
-  }, []);
   // An open file stays open while its environment is away, so a draft in it is not lost.
   const fileEnvironmentId =
     environmentId ?? (search.file === undefined || turnedOff ? null : asked);

@@ -62,3 +62,8 @@ export function useWorkflowsStarting(asked: EnvironmentId | null): boolean {
 export function readWorkflowEnvironmentIds(): ReadonlyArray<EnvironmentId> {
   return appAtomRegistry.get(workflowEnvironmentIdsAtom);
 }
+
+/** Whether the app is still starting up for this environment, so it may yet have workflows. */
+export function readWorkflowEnvironmentStarting(environmentId: EnvironmentId): boolean {
+  return appAtomRegistry.get(environmentStartingAtom(environmentId));
+}
