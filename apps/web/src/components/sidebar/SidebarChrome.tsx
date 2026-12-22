@@ -44,6 +44,7 @@ import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPr
 import { readIssueListPreferences } from "../issue/issueListPreferences";
 import { IssueGlyph } from "../issue/issuePresentation";
 import { useWorkflowEnvironmentIds } from "../workflows/useWorkflowEnvironmentIds";
+import { readWorkflowsOpenSearch } from "../workflows/workflowsEnvironmentPreference";
 import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
@@ -265,7 +266,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   };
   const handleWorkflowsClick = () => {
     closeMobileSidebar();
-    void navigate({ to: "/workflows" });
+    void navigate({ to: "/workflows", search: readWorkflowsOpenSearch() });
   };
   const handleSettingsClick = () => {
     closeMobileSidebar();
