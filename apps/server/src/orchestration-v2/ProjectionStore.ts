@@ -860,7 +860,7 @@ export interface ProjectionStoreV2Shape {
       | "none"
       | { readonly recent: number }
       | { readonly threadIds: ReadonlyArray<ThreadId> };
-    readonly excludeSubagents?: boolean;
+    readonly excludeSubagentsAndWorkflowSteps?: boolean;
   }) => Effect.Effect<
     {
       readonly snapshotSequence: number;
@@ -13045,12 +13045,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     const getPullRequestSnapshot: ProjectionStoreV2Shape["getPullRequestSnapshot"] = Effect.fn(
       "ProjectionStore.getPullRequestSnapshot",
-    )(function* ({ threadId, settled, excludeSubagents = false }) {
+    )(function* ({ threadId, settled, excludeSubagentsAndWorkflowSteps = false }) {
       const visible = sql`t.deleted_at IS NULL AND ${
         threadId === undefined ? sql`t.archived_at IS NULL` : sql`t.thread_id = ${threadId}`
       }${
-        threadId === undefined && excludeSubagents
-          ? sql` AND ${indexedField("$.lineage.relationshipToParent")} IS NOT 'subagent'`
+        threadId === undefined && excludeSubagentsAndWorkflowSteps
+          ? sql` AND ${indexedField("$.lineage.relationshipToParent")} IS NOT 'subagent'
+              AND json_extract(t.payload_json, '$.lineage.workflowStep') IS NOT 1`
           : sql``
       }`;
       const unsettled = sql`(${indexedField("$.settledAt")} IS NULL

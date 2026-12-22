@@ -3667,7 +3667,7 @@ it.effect("SQL shells read a subagent family and a worktree's threads", () =>
 
     const discovery = yield* store.getPullRequestSnapshot({});
     const sweep = yield* store.getPullRequestSnapshot({
-      excludeSubagents: true,
+      excludeSubagentsAndWorkflowSteps: true,
       settled: "none",
     });
     assert.deepEqual(

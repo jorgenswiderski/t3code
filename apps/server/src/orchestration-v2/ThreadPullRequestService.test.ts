@@ -336,6 +336,82 @@ describe("ThreadPullRequestServiceV2 reads", () => {
     }),
   );
 
+  it.effect("sweeps listed threads and side chats but not workflow steps", () =>
+    Effect.gen(function* () {
+      // Finished runs leave their steps unsettled, so sweeping them would exhaust the host's limit.
+      const listed = makeThread("listed", { branch: "feature/listed" });
+      const threads = [
+        listed,
+        makeThread("side-chat", {
+          branch: "feature/side-chat",
+          lineage: {
+            parentThreadId: listed.id,
+            relationshipToParent: "fork",
+            rootThreadId: listed.id,
+            sideChat: true,
+          },
+        }),
+        ...[
+          { id: "step", settledAt: null },
+          { id: "settled-step", settledAt: NOW },
+        ].map(({ id, settledAt }) =>
+          makeThread(id, {
+            branch: `feature/${id}`,
+            settledAt,
+            lineage: {
+              parentThreadId: null,
+              relationshipToParent: null,
+              rootThreadId: ThreadId.make(id),
+              workflowStep: true,
+            },
+          }),
+        ),
+      ];
+      const activation = yield* Deferred.make<void>();
+      const domainEvents = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+      const snapshots = yield* Queue.unbounded<void>();
+      const lookups: Array<string> = [];
+      const dependencies = makeHarnessLayer({
+        projects: [defaultProject({ id: listed.projectId })],
+        threads,
+        domainEvents: Stream.fromQueue(domainEvents),
+        onPullRequestSnapshot: () => Queue.offer(snapshots, undefined).pipe(Effect.asVoid),
+        gitManager: {
+          branchPullRequest: ({ branch }) =>
+            Effect.sync(() => {
+              lookups.push(branch);
+              return null;
+            }),
+        },
+        resolveRepositoryIdentity: () => Effect.succeed(acmeIdentity),
+        backgroundPolicy: { shouldRunOpportunisticWork: Effect.succeed(true) },
+        activation: Deferred.await(activation),
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadPullRequestService.make;
+        yield* service.start();
+        yield* Deferred.succeed(activation, undefined);
+        yield* Queue.take(snapshots);
+        yield* service.drain;
+        expect(lookups.toSorted()).toEqual(["feature/listed", "feature/side-chat"]);
+
+        // Branches without a pull request are due again within the hour.
+        lookups.length = 0;
+        yield* TestClock.adjust("1 hour");
+        yield* service.drain;
+        expect(new Set(lookups)).toEqual(new Set(["feature/listed", "feature/side-chat"]));
+
+        // A step's own turn still finds its pull request.
+        lookups.length = 0;
+        yield* Queue.takeAll(snapshots);
+        yield* Queue.offer(domainEvents, checkpointCapturedEvent(ThreadId.make("step")));
+        yield* Queue.take(snapshots);
+        yield* service.drain;
+        expect(lookups).toEqual(["feature/step"]);
+      }).pipe(Effect.provide(dependencies));
+    }),
+  );
+
   it.effect("refreshes linked-thread readers at most every 10s while activity reorders them", () =>
     Effect.gen(function* () {
       const link = {

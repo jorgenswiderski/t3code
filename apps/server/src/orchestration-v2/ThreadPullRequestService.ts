@@ -144,12 +144,13 @@ export const make = Effect.gen(function* () {
     }
   };
 
-  // Subagents refresh after their own runs, so sweeps can skip their payloads.
+  // Subagents and workflow steps refresh after their own runs, so sweeps can skip them. Finished
+  // steps can stay unsettled, and sweeping them would spend the host's request limit.
   const readThreadSnapshot = ({ threadId, backfill }: RefreshRequest) =>
     orchestrator.getPullRequestSnapshot(
       threadId === null
         ? {
-            excludeSubagents: true,
+            excludeSubagentsAndWorkflowSteps: true,
             settled: backfill
               ? { recent: BACKFILL_THREADS }
               : pendingBackfill.size > 0
