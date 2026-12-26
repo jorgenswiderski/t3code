@@ -32,6 +32,8 @@ Run `git merge --no-ff --no-commit "$upstream"` on the integration branch. Resol
 
 For example, suppose upstream adds reminders and the fork already has alarms with snooze. Even if Git merges cleanly, two schedulers could fire twice. Use upstream's reminder model and scheduler, carry over snooze, and migrate existing alarms. On disposable data, test old, new and mixed records. Retry the migration. Verify a snoozed reminder fires once at the deferred time and a cancelled one never fires.
 
+Keep the root `CLAUDE.md` deleted, even if upstream changes it. Claude Code loads AGENTS.md by itself, and a root `CLAUDE.md` stops it loading nested AGENTS.md files. If upstream adds instructions there, move the ones the fork needs into AGENTS.md.
+
 ## Verify and land
 
 Review the staged result with `git diff --cached "$fork"` for lost behavior and `git diff --cached "$upstream"` for remaining customizations. Exercise the predicted outcomes, reverse paths and an unaffected upstream case. Follow AGENTS.md for focused checks and real-client verification.
