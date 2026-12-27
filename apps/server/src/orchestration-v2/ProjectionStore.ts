@@ -1471,7 +1471,6 @@ export function applyToProjection(
     case "thread.metadata-updated":
     case "thread.runtime-mode-updated":
     case "thread.interaction-mode-updated":
-    case "thread.auto-compact-updated":
     case "thread.model-selection-updated":
     case "thread.provider-switched":
     case "thread.guest-share-updated":
@@ -1709,7 +1708,6 @@ type ShellThreadRow = {
   readonly latest_user_message_at: string | null;
   readonly latest_user_authored_message_at: string | null;
   readonly has_actionable_proposed_plan: number;
-  readonly latest_token_usage_json: string | null;
 };
 
 type ShellForkRow = {
@@ -1905,9 +1903,6 @@ const decodeProviderThreadPayload = Schema.decodeUnknownEffect(
 );
 const decodeProviderTurnPayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2ProviderTurnJsonSchema),
-);
-const decodeProviderTurnTokenUsageJson = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(OrchestrationV2ProviderTurnTokenUsageSchema),
 );
 const decodeRuntimeRequestPayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2RuntimeRequestJsonSchema),
@@ -2514,10 +2509,6 @@ export function threadShellFromProjection(
       projection.providerThreads,
       projection.thread.activeProviderThreadId,
     ),
-    latestTokenUsage: latestTokenUsageForShell(
-      projection.providerTurns,
-      projection.thread.activeProviderThreadId,
-    ),
     itemCount: activeLocalTurnItems(projection).length,
     visibleItemCount: projection.visibleTurnItems.length,
     createdAt: projection.thread.createdAt,
@@ -2531,7 +2522,6 @@ export function threadShellFromProjection(
     pinnedAt: projection.thread.pinnedAt ?? null,
 
     autoSettleDisabledAt: projection.thread.autoSettleDisabledAt ?? null,
-    autoCompactTokens: projection.thread.autoCompactTokens ?? null,
     pinOrderKey: projection.thread.pinOrderKey ?? null,
     ...(projection.thread.group ? { group: projection.thread.group } : {}),
     ...(projection.thread.tags?.length ? { tags: projection.thread.tags } : {}),
@@ -2577,36 +2567,6 @@ function activeProviderGoalForShell(
   activeProviderThreadId: OrchestrationV2ThreadProjection["thread"]["activeProviderThreadId"],
 ): OrchestrationV2ThreadShell["goal"] {
   return providerThreads.find((thread) => thread.id === activeProviderThreadId)?.goal ?? null;
-}
-
-/**
- * Newest token usage the active provider thread reported: latest `updatedAt`,
- * ties to the higher ordinal. Other provider threads (subagents, the previous
- * provider after a handoff) never count. Mirrors the `latest_token_usage_json`
- * subquery in `selectShellThreadRows`; keep the two in step.
- */
-function latestTokenUsageForShell(
-  providerTurns: ReadonlyArray<
-    Pick<OrchestrationV2ProviderTurn, "providerThreadId" | "ordinal" | "tokenUsage">
-  >,
-  activeProviderThreadId: OrchestrationV2ThreadProjection["thread"]["activeProviderThreadId"],
-): OrchestrationV2ProviderTurnTokenUsage | null {
-  if (activeProviderThreadId === null) return null;
-  let latest: {
-    readonly at: number;
-    readonly ordinal: number;
-    readonly usage: OrchestrationV2ProviderTurnTokenUsage;
-  } | null = null;
-  for (const turn of providerTurns) {
-    if (turn.providerThreadId !== activeProviderThreadId || turn.tokenUsage === undefined) continue;
-    const parsed = Date.parse(turn.tokenUsage.updatedAt);
-    // SQLite's julianday() is NULL for an unparseable time and sorts it last.
-    const at = Number.isNaN(parsed) ? Number.NEGATIVE_INFINITY : parsed;
-    if (latest === null || at > latest.at || (at === latest.at && turn.ordinal > latest.ordinal)) {
-      latest = { at, ordinal: turn.ordinal, usage: turn.tokenUsage };
-    }
-  }
-  return latest?.usage ?? null;
 }
 
 function isSilentRunForShell(
@@ -2736,7 +2696,6 @@ type ShellThreadState = {
   readonly runningSubagentCount: number;
   readonly providerInstanceHistory: OrchestrationV2ThreadShell["providerInstanceHistory"];
   readonly goal: OrchestrationV2ThreadShell["goal"];
-  readonly latestTokenUsage: OrchestrationV2ProviderTurnTokenUsage | null;
   readonly itemCount: number;
   readonly updatedAt: OrchestrationV2ThreadProjection["updatedAt"];
 };
@@ -2837,7 +2796,6 @@ function shellFromState(input: {
       : {}),
     providerInstanceHistory: input.state.providerInstanceHistory,
     goal: input.state.goal,
-    latestTokenUsage: input.state.latestTokenUsage,
     itemCount: input.state.itemCount,
     visibleItemCount: input.visibleItemCount,
     createdAt: input.state.thread.createdAt,
@@ -2851,7 +2809,6 @@ function shellFromState(input: {
     pinnedAt: input.state.thread.pinnedAt ?? null,
 
     autoSettleDisabledAt: input.state.thread.autoSettleDisabledAt ?? null,
-    autoCompactTokens: input.state.thread.autoCompactTokens ?? null,
     pinOrderKey: input.state.thread.pinOrderKey ?? null,
     ...(input.state.thread.group ? { group: input.state.thread.group } : {}),
     ...(input.state.thread.tags?.length ? { tags: input.state.thread.tags } : {}),
@@ -3183,7 +3140,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             case "thread.issue-synced":
             case "thread.runtime-mode-updated":
             case "thread.interaction-mode-updated":
-            case "thread.auto-compact-updated":
             case "thread.model-selection-updated":
             case "thread.provider-switched":
             case "thread.guest-share-updated": {
@@ -4167,7 +4123,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             event.type !== "thread.pull-request-link-updated" &&
             event.type !== "thread.runtime-mode-updated" &&
             event.type !== "thread.interaction-mode-updated" &&
-            event.type !== "thread.auto-compact-updated" &&
             event.type !== "thread.model-selection-updated" &&
             event.type !== "thread.provider-switched" &&
             event.type !== "thread.guest-share-updated" &&
@@ -12008,19 +11963,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   AND plan.kind = 'proposed_plan'
                   AND plan.status = 'active'
               ) AS has_actionable_proposed_plan,
-              (
-                -- Mirrors latestTokenUsageForShell: the active provider
-                -- thread's newest report, by report time, then turn ordinal.
-                SELECT json_extract(turn.payload_json, '$.tokenUsage')
-                FROM orchestration_v2_projection_provider_turns turn
-                WHERE turn.provider_thread_id = t.active_provider_thread_id
-                  AND turn.thread_id = t.thread_id
-                  AND json_type(turn.payload_json, '$.tokenUsage') = 'object'
-                ORDER BY
-                  julianday(json_extract(turn.payload_json, '$.tokenUsage.updatedAt')) DESC,
-                  turn.ordinal DESC
-                LIMIT 1
-              ) AS latest_token_usage_json
             FROM orchestration_v2_projection_threads t
             LEFT JOIN orchestration_v2_projection_runs active ON active.run_id = (
               SELECT r.run_id
@@ -12844,14 +12786,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             pullRequests: thread.pullRequests,
           }),
         ];
-        // A row this build cannot decode reads as "no usage" rather than
-        // failing the whole shell; the sidebar then shows no glyph.
-        const latestTokenUsage =
-          row.latest_token_usage_json === null
-            ? null
-            : yield* decodeProviderTurnTokenUsageJson(row.latest_token_usage_json).pipe(
-                Effect.orElseSucceed(() => null),
-              );
         const runningSubagentCount = deriveRunningSubagentCount({
           latestRun: latestRunForBackground,
           providerThreads,
@@ -12899,7 +12833,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             providerThreadsByThreadId.get(thread.id) ?? [],
             thread.activeProviderThreadId,
           ),
-          latestTokenUsage,
           itemCount,
           updatedAt: thread.updatedAt,
         } satisfies ShellThreadState;

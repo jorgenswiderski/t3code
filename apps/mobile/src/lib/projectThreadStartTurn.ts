@@ -38,8 +38,6 @@ export interface ProjectThreadStartTurnSpec {
   readonly branch: string | null;
   readonly worktreePath: string | null;
   readonly startFromOrigin: boolean;
-  /** Per-thread auto-compact cap; omit unless the provider supports it. */
-  readonly autoCompactTokens?: number;
   /** Tracked repositories a new worktree takes, by path; absent leaves the choice to the server. */
   readonly worktreeRepositories?: ReadonlyArray<string>;
 }
@@ -77,9 +75,6 @@ export function buildProjectThreadStartTurnInput(
         interactionMode: spec.interactionMode,
         branch: spec.branch,
         worktreePath: isWorktree ? null : spec.worktreePath,
-        ...(spec.autoCompactTokens !== undefined
-          ? { autoCompactTokens: spec.autoCompactTokens }
-          : {}),
         createdAt: spec.createdAt,
       },
       ...(isWorktree

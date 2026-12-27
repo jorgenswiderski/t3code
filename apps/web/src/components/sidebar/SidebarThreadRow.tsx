@@ -4,7 +4,6 @@ import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
 import { threadHasTicketData } from "@t3tools/client-runtime/state/thread-priority-presentation";
 import { ThreadHoverCard, ThreadHoverCardTrigger } from "../ThreadHoverCard";
-import { ThreadContextGlyphBadge, ThreadContextTooltipLine } from "../pacing/ThreadContextGlyph";
 import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
 import { ThreadPriorityIndicator } from "../tickets/ThreadPriorityIndicator";
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
@@ -458,7 +457,6 @@ function SidebarThreadTooltip({
             </div>
           </div>
         ) : null}
-        <ThreadContextTooltipLine thread={thread} />
         {previousProviderNames.length > 0 ? (
           <div className="flex min-w-0 items-center gap-2">
             <ArrowRightLeftIcon className="size-3 shrink-0 stroke-muted-foreground" />
@@ -854,7 +852,6 @@ export function resolveSidebarThreadStatus(
 }
 
 export function ThreadTopStatusLabel(props: {
-  hideIcon?: boolean;
   topStatus: NonNullable<ReturnType<typeof resolveSidebarThreadStatus>["topStatus"]>;
   status: ThreadListStatus;
   thread: Pick<SidebarThreadSummary, "environmentId" | "latestRun" | "runtime">;
@@ -868,7 +865,7 @@ export function ThreadTopStatusLabel(props: {
         : null;
   return (
     <span className={cn("inline-flex items-center gap-1 font-medium", topStatus.className)}>
-      {props.hideIcon ? null : <TopStatusIcon icon={topStatus.icon} />}
+      <TopStatusIcon icon={topStatus.icon} />
       {/* Not a live region: a collapsed sidebar is inert, so
           BackgroundThreadAnnouncer and the open thread's
           timeline speak status changes instead. */}
@@ -1142,9 +1139,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     isSelected,
   });
   const isWokeStatus = topStatus?.icon === "woke";
-  const isWorkingStatus = topStatus?.icon === "working";
-  // A working row spins its context ring in place of the working icon; rows without usage have no ring.
-  const contextRingReplacesWorkingIcon = isWorkingStatus && thread.latestTokenUsage != null;
 
   const branchMismatch = resolveLocalCheckoutBranchMismatch({
     effectiveEnvMode: thread.worktreePath === null ? "local" : "worktree",
@@ -1657,12 +1651,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const statusNode = pendingSync ? (
     <PendingSyncLabel />
   ) : topStatus ? (
-    <ThreadTopStatusLabel
-      hideIcon={contextRingReplacesWorkingIcon}
-      topStatus={topStatus}
-      status={status}
-      thread={thread}
-    />
+    <ThreadTopStatusLabel topStatus={topStatus} status={status} thread={thread} />
   ) : null;
   const itemNode = (token: SidebarRowToken): ReactNode => {
     switch (token.id) {
@@ -2061,11 +2050,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     snoozeMenuOpen && "pointer-events-none absolute right-0 opacity-0",
                   )}
                 >
-                  <ThreadContextGlyphBadge
-                    thread={thread}
-                    working={inFolder && isWorkingStatus}
-                    className="mr-1.5"
-                  />
                   {pendingSync ? (
                     <span className="text-xs">
                       <PendingSyncLabel />
@@ -2085,9 +2069,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         topStatus.className,
                       )}
                     >
-                      {contextRingReplacesWorkingIcon ? null : (
-                        <TopStatusIcon icon={topStatus.icon} className="size-3" />
-                      )}
+                      <TopStatusIcon icon={topStatus.icon} className="size-3" />
                       {outline ? null : topStatus.label}
                     </span>
                   ) : outline ? null : (
@@ -2288,11 +2270,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     "flex items-center self-center justify-self-end tabular-nums text-secondary-label",
                   )}
                 >
-                  <ThreadContextGlyphBadge
-                    thread={thread}
-                    working={isWorkingStatus}
-                    className="mr-1.5"
-                  />
                   {statusInSlot && statusNode !== null ? (
                     statusNode
                   ) : timeInStatusSlot ? (

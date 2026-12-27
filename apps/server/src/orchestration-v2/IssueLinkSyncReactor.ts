@@ -88,7 +88,6 @@ const THREAD_PAYLOAD_EVENT_TYPES: Record<ThreadPayloadEvent["type"], true> = {
   "thread.tool-overrides-updated": true,
   "thread.runtime-mode-updated": true,
   "thread.interaction-mode-updated": true,
-  "thread.auto-compact-updated": true,
   "thread.model-selection-updated": true,
   "thread.provider-switched": true,
   "thread.guest-share-updated": true,

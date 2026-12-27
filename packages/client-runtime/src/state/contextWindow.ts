@@ -1,13 +1,12 @@
-import {
-  resolveIdleCompaction,
-  type ModelSelection,
-  type OrchestrationV2ProviderTurn,
-  type OrchestrationV2ProviderTurnTokenUsage,
-  type OrchestrationV2ProviderThread,
-  type ServerProvider,
-  type ServerSettings,
-  type ThreadTokenUsageSnapshot,
-} from "@t3tools/contracts";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  OrchestrationV2ProviderTurn,
+  OrchestrationV2ProviderTurnTokenUsage,
+  OrchestrationV2ProviderThread,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ThreadTokenUsageSnapshot } from "@t3tools/contracts/providerRuntime";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { resolveIdleCompaction, type ServerSettings } from "@t3tools/contracts/settings";
 import {
   CLAUDE_RESUME_COMPACTION_NEVER_ANSWER,
   COMPACTION_SUGGESTION_MIN_TOKENS,
@@ -97,24 +96,6 @@ export function latestProviderTurnTokenUsage(
   );
 }
 
-type ProviderThreadContext = Pick<OrchestrationV2ProviderThread, "contextUsage" | "updatedAt">;
-
-/**
- * The live report the context window is built from, or null when it comes from the provider
- * thread's contextUsage or a compaction item. Ranking: the windowed turns' report, then
- * contextUsage, then the shell's newest report (`shellUsage`, which outlives the detail window).
- * Cache fields shown beside the window must come from this same report.
- */
-export function contextWindowLiveReport(
-  liveUsage: OrchestrationV2ProviderTurnTokenUsage | null | undefined,
-  providerThread: ProviderThreadContext | null | undefined,
-  shellUsage: OrchestrationV2ProviderTurnTokenUsage | null | undefined,
-): OrchestrationV2ProviderTurnTokenUsage | null {
-  if (liveUsage != null) return liveUsage;
-  if (providerThread?.contextUsage != null && providerThread.updatedAt !== undefined) return null;
-  return shellUsage ?? null;
-}
-
 type CompactionItem = Extract<ThreadStructureTurnItem, { readonly type: "compaction" }>;
 
 // A retired provider thread's items say nothing about the active conversation.
@@ -163,16 +144,13 @@ function compactionSnapshot(
   };
 }
 
-/** Ranked as contextWindowLiveReport, unless a later completed compaction supersedes it. */
 export function deriveLatestContextWindowSnapshot(
   entries: ReadonlyArray<{
     readonly item: ThreadStructureTurnItem;
   }>,
-  windowUsage?: OrchestrationV2ProviderTurnTokenUsage | null,
+  liveUsage?: OrchestrationV2ProviderTurnTokenUsage | null,
   providerThread?: Pick<OrchestrationV2ProviderThread, "id" | "contextUsage" | "updatedAt"> | null,
-  shellUsage?: OrchestrationV2ProviderTurnTokenUsage | null,
 ): ContextWindowSnapshot | null {
-  const liveUsage = contextWindowLiveReport(windowUsage, providerThread, shellUsage);
   const latestCompletedCompaction = entries.findLast(
     (entry): entry is { readonly item: CompactionItem } =>
       entry.item.type === "compaction" &&
@@ -197,7 +175,7 @@ export function deriveLatestContextWindowSnapshot(
     }
   }
 
-  if (liveUsage !== null) {
+  if (liveUsage != null) {
     const usedTokens = Math.max(0, liveUsage.usedTokens);
     const maxTokens = liveUsage.maxTokens ?? null;
     const usedPercentage =

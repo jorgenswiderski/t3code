@@ -355,7 +355,6 @@ import {
 } from "../state/entities";
 import { useEnvironmentShellHasSnapshot } from "../state/shell";
 import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
-import { useThreadAutoCompactControl } from "./chat/useThreadAutoCompactControl";
 import {
   buildComposerPromptHistoryEntries,
   type ComposerPromptHistory,
@@ -382,8 +381,6 @@ import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveScrollToEndClearance } from "./composerFooterLayout";
 import { ChatHeader } from "./chat/ChatHeader";
-import { PacingWidget } from "./pacing/PacingWidget";
-import { resolvePacingPlacement } from "./pacing/pacingRows.logic";
 import { useSideChat } from "./chat/useSideChat";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { useOpenSurfaceInMainView } from "../hooks/useOpenSurfaceInMainView";
@@ -427,7 +424,6 @@ import { modelFallbackBannerItem } from "./chat/ComposerUsageLimits";
 import { ComposerSurface } from "./chat/ComposerSurface";
 import { hasAvailableCompactionProvider } from "./chat/compaction.logic";
 import {
-  contextWindowLiveReport,
   deriveLatestContextWindowSnapshot,
   hasDismissedResumeCompaction,
   keptProviderTurns,
@@ -488,7 +484,6 @@ import { useDraftHeroLayoutTransition } from "./chat/useDraftHeroLayoutTransitio
 import { useLocalDispatchState } from "./chat/useLocalDispatchState";
 import { draftFanoutSelectionsAtom, draftSendState } from "./chat/chatViewSend";
 import {
-  hasQueuedCompaction,
   isCompactCommandMessage,
   type LocalThreadErrorEntry,
   makeThreadErrorSetter,
@@ -741,20 +736,10 @@ export default function ChatView(props: ChatViewProps) {
   const activeProviderThread = serverProjection?.providerThreads.find(
     (thread) => thread.id === serverProjection.thread.activeProviderThreadId,
   );
-  // Only the windowed detail's turns (or the fork point's report); the shell's newest report is
-  // the lowest-ranked fallback, since it outlives the detail window.
-  const activeThreadWindowTokenUsage = latestProviderTurnTokenUsage(
+  const activeThreadLiveTokenUsage = latestProviderTurnTokenUsage(
     serverProjection ? keptProviderTurns(serverProjection) : [],
     serverProjection,
     activeProviderThread,
-  );
-  const shellLatestTokenUsage = serverThread?.latestTokenUsage ?? null;
-  // The report activeContextWindow is built from (null for contextUsage or a compaction item), so
-  // its cache fields describe the same reading.
-  const activeThreadLiveTokenUsage = contextWindowLiveReport(
-    activeThreadWindowTokenUsage,
-    activeProviderThread,
-    shellLatestTokenUsage,
   );
   const serverVisibleTurnItems = useQuietThreadVisibleTurnItems(routeThreadDetailRef);
   const serverThreadHistory = useThreadHistory(routeThreadDetailRef);
@@ -954,7 +939,6 @@ export default function ChatView(props: ChatViewProps) {
   const isCoarsePointer = useMediaQuery({ pointer: "coarse" });
   const [workspaceLayoutElement, setWorkspaceLayoutElement] = useState<HTMLDivElement | null>(null);
   const threadPanelPopoverAnchorRef = useRef<HTMLElement | null>(null);
-  const panelToggleControlsRef = useRef<HTMLDivElement | null>(null);
   const [terminalUiLaunchContext, setTerminalUiLaunchContext] =
     useState<TerminalLaunchContext | null>(null);
   // Overrides chosen before a server thread's first turn; they belong to that thread only.
@@ -1336,14 +1320,6 @@ export default function ChatView(props: ChatViewProps) {
   );
   const browserAvailable = isPreviewSupportedInRuntime() || activeEnvironmentServerBrowser;
   const activeThreadShell = serverThread;
-  const autoCompactControl = useThreadAutoCompactControl({
-    isLocalDraftThread,
-    composerDraftTarget,
-    environmentId,
-    threadId,
-    serverStored: serverThread?.autoCompactTokens,
-    canOperateThread,
-  });
   const limitRecoveryRun =
     serverRuntime?.status === "failed" && serverRuntime.lastErrorClass === "usage_limit"
       ? (activeThreadShell?.latestRun ?? null)
@@ -1898,9 +1874,8 @@ export default function ChatView(props: ChatViewProps) {
   });
   const activeContextWindow = deriveLatestContextWindowSnapshot(
     serverVisibleTurnItems ?? [],
-    activeThreadWindowTokenUsage,
+    activeThreadLiveTokenUsage,
     activeProviderThread,
-    shellLatestTokenUsage,
   );
   const pendingBackgroundTasks = deriveThreadPendingBackgroundTasks(
     serverProjection,
@@ -3084,14 +3059,6 @@ export default function ChatView(props: ChatViewProps) {
     pendingHandoffSelectionUsable ? pendingHandoffSelection : null,
     freshSessionPending,
   );
-  // A compaction already running or waiting in the queue covers a new request.
-  const compactionPending =
-    isCompacting ||
-    hasQueuedCompaction({
-      projection: serverProjection,
-      optimisticMessages: optimisticUserMessages,
-    });
-  // While the agent works, Compact queues to run once the thread is idle.
   const compactThreadUnavailable =
     !canOperateThread ||
     !activeThread ||
@@ -3099,7 +3066,6 @@ export default function ChatView(props: ChatViewProps) {
     !activeProject ||
     !isServerThread ||
     !manualCompactionProviderAvailable ||
-    compactionPending ||
     isRevertingCheckpoint ||
     threadDetailLoading ||
     isPreparingWorktree ||
@@ -3107,20 +3073,8 @@ export default function ChatView(props: ChatViewProps) {
     feedbackUploading ||
     pendingApprovals.length > 0 ||
     pendingUserInputs.length > 0;
-  const compactDisabled = compactThreadUnavailable || missingWorkspace !== null;
-  const compactDisabledReason = compactDisabled
-    ? !canOperateThread
-      ? gt`This connection cannot change threads.`
-      : !activeProject
-        ? gt`Choose a project before compacting`
-        : !manualCompactionProviderAvailable
-          ? gt`Compaction is unavailable for this provider`
-          : isCompacting
-            ? gt`Compacting context`
-            : compactionPending
-              ? gt`Compaction queued`
-              : gt`Compacting is unavailable right now`
-    : null;
+  // A typed /compact queues behind a running turn, so only the immediate compaction waits for idle.
+  const compactDisabled = compactThreadUnavailable || isWorking || missingWorkspace !== null;
   // The context window is the current conversation's, so neither a handoff destination nor
   // the fresh session armed by /clear inherits it.
   const resumeCompactionDeadlineMs =
@@ -3134,7 +3088,6 @@ export default function ChatView(props: ChatViewProps) {
     !resumeCompactionPermanentlyDismissed &&
     !nativeResumeCompactionDismissed &&
     !compactDisabled &&
-    !isWorking &&
     !hasHeldQueuedRuns &&
     multipleModelSelections === null
       ? resumeCompactionAvailableAtMs({
@@ -3624,7 +3577,7 @@ export default function ChatView(props: ChatViewProps) {
   const onForkLatest = forkTarget ? forkLatest : undefined;
   const onCompactContext = () => {
     if (compactDisabled) return;
-    void sendStandaloneCommand("/compact", gt`Failed to compact context.`, { queue: isWorking });
+    void sendStandaloneCommand("/compact", gt`Failed to compact context.`);
   };
 
   const {
@@ -4161,38 +4114,9 @@ export default function ChatView(props: ChatViewProps) {
       showThreadPanelControl={!inlineRightPanelOwnsTitleBar}
     />
   );
-  const pacingWidgetPlacement = resolvePacingPlacement({
-    inlineRightPanelOwnsTitleBar,
-    rightPanelControlsAtRoot,
-    rightPanelControlsInPanel,
-  });
-  // Panel header: in flow beside the thread-details toggle. Cluster: a direct child of the chat
-  // header that centers itself, measuring the cluster's toggles so it never reaches them.
-  const threadPanelHeaderControl = (
-    <ThreadPanelHeaderControl
-      {...panelToggleControlProps}
-      leading={
-        pacingWidgetPlacement === "panel-header" ? (
-          <div className="pointer-events-auto flex h-full items-center">
-            <PacingWidget
-              usageLimits={activeProviderStatus?.usageLimits}
-              headerRef={threadPanelPopoverAnchorRef}
-            />
-          </div>
-        ) : null
-      }
-    />
-  );
-  const clusterPacingWidget = (
-    <PacingWidget
-      usageLimits={activeProviderStatus?.usageLimits}
-      headerRef={threadPanelPopoverAnchorRef}
-      controlsRef={panelToggleControlsRef}
-    />
-  );
+  const threadPanelHeaderControl = <ThreadPanelHeaderControl {...panelToggleControlProps} />;
   const panelLayoutControls = (
     <WorkspaceTitlebarControls
-      controlsRef={panelToggleControlsRef}
       showMaximizeControl={!shouldUsePlanSidebarSheet}
       rightPanelOpen={rightPanelOpen}
       animationsActive={panelAnimationsActive}
@@ -4267,7 +4191,6 @@ export default function ChatView(props: ChatViewProps) {
               />
             ) : null}
             {!rightPanelControlsAtRoot && !rightPanelControlsInPanel ? panelLayoutControls : null}
-            {pacingWidgetPlacement === "cluster" ? clusterPacingWidget : null}
             {inlineRightPanelOwnsTitleBar ? threadPanelHeaderControl : null}
             <ChatHeader
               activeThreadEnvironmentId={activeThread.environmentId}
@@ -4575,13 +4498,6 @@ export default function ChatView(props: ChatViewProps) {
                                 draftId={draftId}
                                 activeThreadId={activeThreadId}
                                 activeThread={activeThread}
-                                activeThreadShell={activeThreadShell}
-                                autoCompactStored={autoCompactControl.stored}
-                                autoCompactApplied={
-                                  activeProviderThread?.appliedAutoCompact ?? null
-                                }
-                                autoCompactDisabledReason={autoCompactControl.disabledReason}
-                                onAutoCompactChange={autoCompactControl.onChange}
                                 activeThreadRuns={serverProjection?.runs ?? EMPTY_RUNS}
                                 readPromptHistory={readPromptHistoryStable}
                                 forceExpandedOnMobile={
@@ -4649,9 +4565,6 @@ export default function ChatView(props: ChatViewProps) {
                                 pendingUserInputs={pendingUserInputs}
                                 activePendingIsResponding={activePendingIsResponding}
                                 respondingRequestIds={respondingRequestIds}
-                                threadSyncPhase={
-                                  activeEnvironmentUnavailable ? null : threadSyncPhase
-                                }
                                 runtimeMode={runtimeMode}
                                 defaultRuntimeMode={defaultRuntimeMode}
                                 lockedProvider={modelPickerLockedProvider}
@@ -4663,12 +4576,8 @@ export default function ChatView(props: ChatViewProps) {
                                 activeThreadModelSelection={composerThreadModelSelection}
                                 activeProjectId={activeProject?.id ?? null}
                                 projectName={activeProject?.title}
-                                activeContextWindow={activeContextWindow}
-                                activeThreadLiveTokenUsage={activeThreadLiveTokenUsage}
                                 compactThreadUnavailable={compactThreadUnavailable}
-                                compactQueues={isWorking}
                                 compactDisabled={compactDisabled}
-                                compactDisabledReason={compactDisabledReason}
                                 resolvedTheme={resolvedTheme}
                                 settings={settings}
                                 keybindings={keybindings}

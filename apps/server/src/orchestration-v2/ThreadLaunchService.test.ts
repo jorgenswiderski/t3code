@@ -1,13 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import {
-  CommandId,
-  MessageId,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { CommandId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -19,7 +13,6 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
-import * as SqlClient from "effect/sql/SqlClient";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as ServerConfig from "../config.ts";
@@ -672,6 +665,280 @@ it.live(
     ),
 );
 
+it.live.each([
+  // The agent already works in the worktree, so its packages must still finish installing.
+  {
+    name: "leaves a background setup script running",
+    holdsAgent: false,
+    expected: { phase: "done", script: "done", keepsWorktree: true },
+  },
+  {
+    name: "cancels a setup script the agent waits for",
+    holdsAgent: true,
+    expected: { phase: "cancelled", script: "skipped", keepsWorktree: false },
+  },
+])("Stop $name", ({ holdsAgent, expected }) =>
+  withGitRepo("launch-stop-setup-", ({ repo }) =>
+    Effect.gen(function* () {
+      const scriptStarted = yield* Deferred.make<void>();
+      const scriptExited = yield* Deferred.make<void>();
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        runSetup: ({ worktreePath }) =>
+          Effect.succeed({
+            status: "started" as const,
+            scriptId: "install",
+            scriptName: "Install",
+            scriptCommand: "npm install",
+            terminalId: "setup-install",
+            cwd: worktreePath,
+            async: !holdsAgent,
+            completion: Deferred.succeed(scriptStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(scriptExited)),
+              Effect.as({ exitCode: 0, durationMs: 0 }),
+            ),
+          }),
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const { threadId, projection } = yield* launches.launch(
+          launchInput({
+            command: "command:launch:stop-setup",
+            thread: "thread:stop-setup",
+            message: "Start",
+            workspace: { type: "worktree", baseRef: "main" },
+          }),
+        );
+        yield* Deferred.await(scriptStarted);
+        if (!holdsAgent) {
+          assert.equal((yield* preparationSettled(threadId)).runs[0]?.status, "starting");
+        }
+        yield* threads.dispatch({
+          type: "run.interrupt",
+          commandId: CommandId.make("command:stop-setup"),
+          threadId,
+          runId: projection.runs[0]!.id,
+        });
+        yield* threads.streamStoredEventsFrom({ threadId }).pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.type === "run.updated" &&
+              (event.payload.status === "interrupted" || event.payload.status === "cancelled"),
+          ),
+          Stream.runHead,
+        );
+        if (!holdsAgent) yield* Deferred.succeed(scriptExited, undefined);
+        const setup = yield* tracker.stream({ threadId }).pipe(
+          Stream.filter((snapshot) => snapshot !== null && snapshot.phase !== "running"),
+          Stream.runHead,
+          Effect.map(Option.getOrThrow),
+        );
+        yield* tracker.awaitWorkspaceRelease(threadId);
+        const { thread } = yield* threads.getThreadProjection(threadId);
+        assert.deepEqual(
+          {
+            phase: setup!.phase,
+            script: setup!.stages.find((stage) => stage.id === "setup-script")!.status,
+            keepsWorktree: thread.worktreePath !== null,
+          },
+          expected,
+        );
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
+
+const launchInExistingTaskFolder = <E>(
+  prefix: string,
+  run: (folder: {
+    readonly projectPath: string;
+    readonly api: string;
+    readonly branch: string;
+    readonly current: (cwd: string) => Effect.Effect<string>;
+  }) => Effect.Effect<
+    void,
+    E,
+    ThreadLaunch.ThreadLaunchService | ThreadManagement.ThreadManagementService
+  >,
+) =>
+  withGitRepo(prefix, ({ repo, git }) =>
+    Effect.gen(function* () {
+      yield* git.execute({ operation: "launch-test", cwd: repo, args: ["clone", repo, "api"] });
+      const fixture = makeLaunchFixture({ workspaceRoot: repo });
+      yield* Effect.gen(function* () {
+        const folders = yield* TaskFolders.TaskFolders;
+        const branch = "t3/aaaa1111";
+        const plan = yield* folders.plan({ projectId });
+        assert(plan !== null);
+        const { taskFolder } = yield* folders.create({
+          plan,
+          branch,
+          projectStart: { refName: "main", baseRefName: "main" },
+          startFromOrigin: false,
+          projectCommands: "permitted",
+        });
+        const current = (cwd: string) =>
+          git.execute({ operation: "launch-test", cwd, args: ["branch", "--show-current"] }).pipe(
+            Effect.map(({ stdout }) => stdout.trim()),
+            Effect.orDie,
+          );
+        yield* run({
+          projectPath: taskFolder.projectPath,
+          api: taskFolder.repositories[0]!.worktreePath,
+          branch,
+          current,
+        });
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
+it.live("an existing task folder moves every checkout and its threads to the new branch", () =>
+  launchInExistingTaskFolder("launch-existing-folder-", ({ projectPath, api, branch, current }) =>
+    Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const siblingId = ThreadId.make("thread:api-sibling");
+      yield* threads.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("sibling:create"),
+        threadId: siblingId,
+        projectId,
+        title: "API",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch,
+        worktreePath: api,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const launched = yield* launches.launch(
+        launchInput({
+          command: "launch:existing-folder",
+          message: "Start",
+          workspace: { type: "existing_worktree", worktreePath: projectPath, branch },
+        }),
+      );
+      const settled = yield* preparationSettled(launched.threadId);
+      assert.equal(settled.thread.branch, "generated-branch");
+      assert.equal(yield* current(projectPath), "generated-branch");
+      assert.equal(yield* current(api), "generated-branch");
+      assert.equal(
+        (yield* threads.getThreadProjection(siblingId)).thread.branch,
+        "generated-branch",
+      );
+    }),
+  ),
+);
+
+it.live("a thread on one checkout of a task folder renames only that checkout", () =>
+  launchInExistingTaskFolder("launch-existing-nested-", ({ projectPath, api, branch, current }) =>
+    Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const launched = yield* launches.launch(
+        launchInput({
+          command: "launch:existing-nested",
+          message: "Start",
+          workspace: { type: "existing_worktree", worktreePath: api, branch },
+        }),
+      );
+      const settled = yield* preparationSettled(launched.threadId);
+      assert.equal(settled.thread.branch, "generated-branch");
+      assert.equal(yield* current(api), "generated-branch");
+      assert.equal(yield* current(projectPath), branch);
+    }),
+  ),
+);
+
+it.live("a chosen thread or task title names the branch without asking a model", () =>
+  withGitRepo("launch-title-branch-", ({ repo }) =>
+    Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const workspace = { type: "worktree", baseRef: "main" } as const;
+      const launch = Effect.fnUntraced(function* (name: string, title: string) {
+        const launched = yield* launches.launch({
+          ...launchInput({
+            command: `command:launch:${name}`,
+            thread: `thread:${name}`,
+            message: "Fix the login redirect",
+            workspace,
+          }),
+          title,
+          titleRenamed: true,
+        });
+        return yield* preparationSettled(launched.threadId);
+      });
+      const parent = yield* launch("first", "Expired sessions");
+      assert.equal(parent.thread.branch, "t3/expired-sessions");
+      assert.equal(
+        (yield* launch("second", "Expired sessions")).thread.branch,
+        "t3/expired-sessions-1",
+      );
+      // The start of the prompt was not chosen, so the model still names it.
+      assert.equal((yield* launch("prompt", "Fix the login")).thread.branch, "generated-branch");
+
+      const delegate = Effect.fnUntraced(function* (name: string, title?: string) {
+        const run = parent.runs[0]!;
+        const commandId = CommandId.make(`command:delegate:${name}`);
+        const { storedEvents } = yield* threads.dispatch({
+          type: "delegated_task.request",
+          commandId,
+          parentThreadId: parent.thread.id,
+          parentRunId: run.id,
+          parentNodeId: run.rootNodeId!,
+          task: "Check how long a session lasts",
+          ...(title === undefined ? {} : { title }),
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          workspaceStrategy: workspace,
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+        const child = storedEvents.flatMap(({ event }) =>
+          event.type === "run.created" ? [event.payload] : [],
+        )[0]!;
+        yield* launches.prepareRun({ commandId, threadId: child.threadId, runId: child.id });
+        return (yield* preparationSettled(child.threadId)).thread.branch;
+      });
+      assert.equal(yield* delegate("titled", "Session length"), "t3/session-length");
+      assert.equal(yield* delegate("untitled"), "generated-branch-1");
+    }).pipe(Effect.provide(makeLaunchFixture({ workspaceRoot: repo }).layer)),
+  ),
+);
+
+it.live("a custom generated branch name that is taken gets a free suffix", () =>
+  withGitRepo("launch-custom-taken-", ({ repo, git }) =>
+    Effect.gen(function* () {
+      yield* git.execute({
+        operation: "launch-test",
+        cwd: repo,
+        args: ["branch", "generated-branch"],
+      });
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        serverSettings: { branchNamingMode: "custom" },
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const launched = yield* launches.launch(
+          launchInput({
+            command: "command:launch:custom-taken",
+            message: "Start",
+            workspace: { type: "worktree", baseRef: "main" },
+          }),
+        );
+        const settled = yield* preparationSettled(launched.threadId);
+        assert.equal(settled.runs[0]?.status, "starting");
+        assert.equal(settled.thread.branch, "generated-branch-1");
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
+
 it.live("refuses a new worktree whose explicit branch already exists", () =>
   withGitRepo("launch-branch-exists-", ({ tmp, repo, git }) =>
     Effect.gen(function* () {
@@ -868,240 +1135,4 @@ it.live(
         }).pipe(Effect.provide(layerTaskFolders));
       }),
     ),
-);
-
-const countAutoCompactEvents = (threadId: ThreadId) =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<{ readonly count: number }>`
-      SELECT COUNT(*) AS count FROM orchestration_events
-      WHERE stream_id = ${threadId} AND event_type = 'thread.auto-compact-updated'
-    `;
-    return rows[0]?.count ?? 0;
-  });
-
-const createEmptyThread = (threadId: ThreadId, autoCompactTokens: number | null) =>
-  Effect.gen(function* () {
-    const threads = yield* ThreadManagement.ThreadManagementService;
-    yield* threads.dispatch({
-      type: "thread.create",
-      commandId: CommandId.make(`${threadId}:create`),
-      threadId,
-      projectId,
-      title: "Empty thread",
-      modelSelection,
-      runtimeMode: "full-access",
-      interactionMode: "default",
-      autoCompactTokens,
-      branch: null,
-      worktreePath: null,
-      createdBy: "user",
-      creationSource: "web",
-    });
-  });
-
-it.effect("launch carries the auto-compact value into thread.create", () =>
-  Effect.gen(function* () {
-    const harness = makeLaunchFixture({ workspaceRoot: process.cwd() });
-    yield* Effect.gen(function* () {
-      const launches = yield* ThreadLaunch.ThreadLaunchService;
-      const threads = yield* ThreadManagement.ThreadManagementService;
-      const launched = yield* launches.launch({
-        ...launchInput({
-          command: "command:launch:auto-compact-create",
-          thread: "thread:launch:auto-compact-create",
-          message: "Hello",
-        }),
-        autoCompactTokens: 300_000,
-      });
-      const projection = yield* threads.getThreadProjection(launched.threadId);
-      assert.equal(projection.thread.autoCompactTokens, 300_000);
-    }).pipe(Effect.provide(harness.layer));
-  }),
-);
-
-it.effect("launch without the key creates a Default thread", () =>
-  Effect.gen(function* () {
-    const harness = makeLaunchFixture({ workspaceRoot: process.cwd() });
-    yield* Effect.gen(function* () {
-      const launches = yield* ThreadLaunch.ThreadLaunchService;
-      const threads = yield* ThreadManagement.ThreadManagementService;
-      const launched = yield* launches.launch(
-        launchInput({
-          command: "command:launch:auto-compact-default",
-          thread: "thread:launch:auto-compact-default",
-          message: "Hello",
-        }),
-      );
-      const projection = yield* threads.getThreadProjection(launched.threadId);
-      assert.equal(projection.thread.autoCompactTokens, null);
-    }).pipe(Effect.provide(harness.layer));
-  }),
-);
-
-it.effect("reusing an empty thread applies a changed value once", () =>
-  Effect.gen(function* () {
-    const harness = makeLaunchFixture({ workspaceRoot: process.cwd() });
-    yield* Effect.gen(function* () {
-      const launches = yield* ThreadLaunch.ThreadLaunchService;
-      const threads = yield* ThreadManagement.ThreadManagementService;
-      const threadId = ThreadId.make("thread:launch:auto-compact-reuse");
-      yield* createEmptyThread(threadId, null);
-      yield* launches.launch({
-        ...launchInput({
-          command: "command:launch:auto-compact-reuse",
-          thread: threadId,
-          message: "Hello",
-        }),
-        reuseExistingThread: true,
-        autoCompactTokens: 200_000,
-      });
-      const projection = yield* threads.getThreadProjection(threadId);
-      assert.equal(projection.thread.autoCompactTokens, 200_000);
-      assert.equal(yield* countAutoCompactEvents(threadId), 1);
-    }).pipe(Effect.provide(harness.layer));
-  }),
-);
-
-it.effect("reusing an empty thread with the same value dispatches nothing extra", () =>
-  Effect.gen(function* () {
-    const harness = makeLaunchFixture({ workspaceRoot: process.cwd() });
-    yield* Effect.gen(function* () {
-      const launches = yield* ThreadLaunch.ThreadLaunchService;
-      const threads = yield* ThreadManagement.ThreadManagementService;
-      const threadId = ThreadId.make("thread:launch:auto-compact-reuse-same");
-      yield* createEmptyThread(threadId, 200_000);
-      yield* launches.launch({
-        ...launchInput({
-          command: "command:launch:auto-compact-reuse-same",
-          thread: threadId,
-          message: "Hello",
-        }),
-        reuseExistingThread: true,
-        autoCompactTokens: 200_000,
-      });
-      const projection = yield* threads.getThreadProjection(threadId);
-      assert.equal(projection.thread.autoCompactTokens, 200_000);
-      assert.equal(yield* countAutoCompactEvents(threadId), 0);
-    }).pipe(Effect.provide(harness.layer));
-  }),
-);
-
-it.effect("a retried launch keeps the value and does not fail", () =>
-  Effect.gen(function* () {
-    const harness = makeLaunchFixture({ workspaceRoot: process.cwd() });
-    yield* Effect.gen(function* () {
-      const launches = yield* ThreadLaunch.ThreadLaunchService;
-      const threads = yield* ThreadManagement.ThreadManagementService;
-      const threadId = ThreadId.make("thread:launch:auto-compact-retry");
-      yield* createEmptyThread(threadId, null);
-      const input = {
-        ...launchInput({
-          command: "command:launch:auto-compact-retry",
-          thread: threadId,
-          message: "Hello",
-        }),
-        reuseExistingThread: true,
-        autoCompactTokens: 200_000,
-      };
-      yield* launches.launch(input);
-      yield* launches.launch(input);
-      const projection = yield* threads.getThreadProjection(threadId);
-      assert.equal(projection.thread.autoCompactTokens, 200_000);
-      assert.equal(yield* countAutoCompactEvents(threadId), 1);
-    }).pipe(Effect.provide(harness.layer));
-  }),
-);
-
-it.effect("a retry after the message was accepted still applies the value", () =>
-  Effect.gen(function* () {
-    const harness = makeLaunchFixture({ workspaceRoot: process.cwd() });
-    yield* Effect.gen(function* () {
-      const launches = yield* ThreadLaunch.ThreadLaunchService;
-      const threads = yield* ThreadManagement.ThreadManagementService;
-      const threadId = ThreadId.make("thread:launch:auto-compact-retry-partial");
-      yield* createEmptyThread(threadId, null);
-      const base = {
-        ...launchInput({
-          command: "command:launch:auto-compact-retry-partial",
-          thread: threadId,
-          message: "Hello",
-        }),
-        reuseExistingThread: true,
-      };
-      // The first attempt stops after the initial message is accepted and
-      // before the auto-compact dispatch: same command id, no value applied.
-      yield* launches.launch(base);
-      assert.equal((yield* threads.getThreadProjection(threadId)).thread.autoCompactTokens, null);
-      yield* launches.launch({ ...base, autoCompactTokens: 200_000 });
-      const projection = yield* threads.getThreadProjection(threadId);
-      assert.equal(projection.thread.autoCompactTokens, 200_000);
-      assert.equal(yield* countAutoCompactEvents(threadId), 1);
-    }).pipe(Effect.provide(harness.layer));
-  }),
-);
-
-it.effect("a retry does not overwrite a value changed after the launch applied it", () =>
-  Effect.gen(function* () {
-    const harness = makeLaunchFixture({ workspaceRoot: process.cwd() });
-    yield* Effect.gen(function* () {
-      const launches = yield* ThreadLaunch.ThreadLaunchService;
-      const threads = yield* ThreadManagement.ThreadManagementService;
-      const threadId = ThreadId.make("thread:launch:auto-compact-retry-changed");
-      yield* createEmptyThread(threadId, null);
-      const input = {
-        ...launchInput({
-          command: "command:launch:auto-compact-retry-changed",
-          thread: threadId,
-          message: "Hello",
-        }),
-        reuseExistingThread: true,
-        autoCompactTokens: 200_000,
-      };
-      yield* launches.launch(input);
-      yield* threads.dispatch({
-        type: "thread.auto-compact.set",
-        commandId: CommandId.make("command:launch:auto-compact-retry-changed:reset"),
-        threadId,
-        autoCompactTokens: null,
-      });
-      // The retry's derived auto-compact command id already has a receipt, so
-      // it dedupes instead of reapplying the launch's value.
-      yield* launches.launch(input);
-      const projection = yield* threads.getThreadProjection(threadId);
-      assert.equal(projection.thread.autoCompactTokens, null);
-      assert.equal(yield* countAutoCompactEvents(threadId), 2);
-    }).pipe(Effect.provide(harness.layer));
-  }),
-);
-
-it.effect("a rejected initial message leaves a reused thread's value unchanged", () =>
-  Effect.gen(function* () {
-    const harness = makeLaunchFixture({ workspaceRoot: process.cwd() });
-    yield* Effect.gen(function* () {
-      const launches = yield* ThreadLaunch.ThreadLaunchService;
-      const threads = yield* ThreadManagement.ThreadManagementService;
-      const threadId = ThreadId.make("thread:launch:auto-compact-rejected");
-      yield* createEmptyThread(threadId, null);
-      const failed = yield* launches
-        .launch({
-          ...launchInput({
-            command: "command:launch:auto-compact-rejected",
-            thread: threadId,
-            message: "Hello",
-          }),
-          reuseExistingThread: true,
-          autoCompactTokens: 200_000,
-          modelSelection: {
-            instanceId: ProviderInstanceId.make("missing-provider"),
-            model: "missing-model",
-          },
-        })
-        .pipe(Effect.exit);
-      assert.isTrue(Exit.isFailure(failed));
-      const projection = yield* threads.getThreadProjection(threadId);
-      assert.equal(projection.thread.autoCompactTokens, null);
-      assert.equal(yield* countAutoCompactEvents(threadId), 0);
-    }).pipe(Effect.provide(harness.layer));
-  }),
 );

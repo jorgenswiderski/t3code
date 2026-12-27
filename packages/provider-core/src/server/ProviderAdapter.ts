@@ -37,7 +37,6 @@ import {
   RuntimeRequestId,
   RunAttemptId,
   RunId,
-  ThreadAutoCompactTokens,
   type ServerProviderAuth,
   ThreadId,
   TurnItemId,
@@ -74,9 +73,6 @@ export const ProviderAdapterRuntimePolicy = Schema.Struct({
   cwd: Schema.NullOr(Schema.String),
   approvalPolicy: Schema.optional(Schema.Unknown),
   sandboxPolicy: Schema.optional(Schema.Unknown),
-  /** The thread's stored per-thread auto-compact value (null = Default). Adapters resolve
-      the effective value with resolveEffectiveAutoCompactTokens. */
-  autoCompactTokens: Schema.optional(Schema.NullOr(ThreadAutoCompactTokens)),
   /**
    * The administrator's ceiling, when a managed policy sets one. `runtimeMode` is already under
    * it; adapters use it to refuse native mode choices a user makes beside T3 Code's own.

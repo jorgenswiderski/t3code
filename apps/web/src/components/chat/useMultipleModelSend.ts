@@ -4,7 +4,6 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   type EnvironmentId,
   type ModelSelection,
-  type ProviderInstanceId,
   type RuntimeMode,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -60,10 +59,6 @@ interface MultipleModelSendInput {
   readonly worktreeRepositories: ReadonlyArray<{ readonly path: string }> | undefined;
   readonly resetLocalDispatch: ReturnType<typeof useLocalDispatchState>["resetLocalDispatch"];
   readonly setThreadError: ReturnType<typeof makeThreadErrorSetter>;
-  /** The composer draft's auto-compact cap as a thread-creation fragment for an instance. */
-  readonly draftAutoCompactForCreate: (
-    instanceId: ProviderInstanceId,
-  ) => { autoCompactTokens: number } | Record<string, never>;
 }
 
 /**
@@ -86,7 +81,6 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
     worktreeRepositories,
     resetLocalDispatch,
     setThreadError,
-    draftAutoCompactForCreate,
   } = input;
   const navigate = useNavigate();
   const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
@@ -209,7 +203,6 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
                       modelSelection: target.selection,
                       runtimeMode,
                       interactionMode: DEFAULT_INTERACTION_MODE,
-                      ...draftAutoCompactForCreate(target.selection.instanceId),
                       branch,
                       worktreePath: null,
                       createdAt: createdAt,

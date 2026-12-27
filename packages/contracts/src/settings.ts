@@ -561,25 +561,6 @@ export const ClientSettingsSchema = Schema.Struct({
 
   pullRequestLinksOpenInApp: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
 
-  // Composer context ring. Kept apart from upstream's retired `contextWindowMeterEnabled`, which
-  // older installs persisted as `false`; a fresh key lets the default `true` reach them.
-  composerContextRingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
-  // Usage pacing (header widget). Work hours stay a plain string: a strict pattern that ever
-  // failed would discard every setting; shared/usagePacing's resolveWorkSchedule repairs them.
-  // Defaults duplicate shared/usagePacing's DEFAULT_* (contracts cannot import shared); a web
-  // test asserts they stay equal.
-  usagePacingShowSession: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
-  usagePacingShowWeekly: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
-  usagePacingShowModelScoped: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
-  usagePacingWorkHours: Schema.String.pipe(
-    Schema.withDecodingDefault(Effect.succeed("09:00-17:00")),
-  ),
-  usagePacingWorkDays: Schema.Array(
-    Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 6 })),
-  ).pipe(Schema.withDecodingDefault(Effect.succeed([1, 2, 3, 4, 5]))),
-  usagePacingOffHoursWeight: Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 1 })).pipe(
-    Schema.withDecodingDefault(Effect.succeed(0.2)),
-  ),
   composerRichTextEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   sendShortcut: Schema.Literals(["enter", "mod-enter-multiline", "mod-enter"]).pipe(
     Schema.withDecodingDefault(Effect.succeed("enter")),
