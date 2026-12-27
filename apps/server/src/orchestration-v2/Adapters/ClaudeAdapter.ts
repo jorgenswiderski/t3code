@@ -14906,6 +14906,20 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             request.serverName === CLAUDE_T3_MCP_SERVER
               ? yield* mcpSessions.findApprovalRequest(context.input.threadId, request.message)
               : undefined;
+          // Auto mode owns routine permission decisions. T3's push-hook request is recorded
+          // here so it can still be checked against the hook digest by the server, but it must
+          // not wait for a person in the app.
+          if (
+            ownRequest?.pushHooks !== undefined &&
+            context.input.runtimePolicy.runtimeMode === "auto"
+          ) {
+            yield* mcpSessions.answerApprovalRequests(
+              context.input.threadId,
+              request.message,
+              true,
+            );
+            return acceptance;
+          }
           const grantKey = `${request.serverName}\u0000${request.message}`;
           // T3 Code asks only when a person has to answer, so its own request is never answered
           // from an earlier answer and offers none to remember.
