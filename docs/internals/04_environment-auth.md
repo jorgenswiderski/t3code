@@ -74,12 +74,15 @@ model.
   read. A command that waited for another one's turn is checked again, who asked, file and
   approval, before it starts; one refused then ran nothing, so the project's `remove` does not run
   for it either.
-- **A repository's push hooks run for an agent below Full access only as a person approved
-  them.** `pull_request_create` pushes as the server's OS user, and Git would run the checkout's
+- **A repository's push hooks run for an agent in a prompted mode only as a person approved
+  them.** Claude Auto resolves T3 Code's own push-hook request automatically, while the server
+  still checks the hook digest immediately before the push. `pull_request_create` pushes as the
+  server's OS user, and Git would run the checkout's
   `pre-push` and `reference-transaction` hooks, which the agent may have written. By the rule
   above for who is in Full access, a thread below it gets every Git command of that call with
-  hooks off (`GitVcsDriver.RepositoryHooks`), except the push itself once a person approved the
-  hooks by a digest of their contents. Hooks are the files in the hooks directory and the ones
+  hooks off (`GitVcsDriver.RepositoryHooks`), except the push itself once its hook request is
+  approved by the person or Claude Auto, by a digest of the contents. Hooks are the files in the
+  hooks directory and the ones
   Git's configuration defines (`hook.<name>.command` with `hook.<name>.event`, which Git 2.54 and
   later run, read from every configuration file Git reads and whatever those include). Off means
   `-c core.hooksPath=/dev/null` on the command line, which every supported Git honors, and
@@ -112,9 +115,8 @@ model.
   (`McpClientInput.answered`): a decline pushes nothing, whatever the hooks are by then. A call
   asks at most three times; the request's state carries the count, so it holds across a
   sessionless client's calls. A client that cannot be asked gets the push with hooks off.
-  The Claude and Codex adapters never answer a request T3 Code's own tool made, whatever the
-  turn's runtime mode and whatever was allowed for the session: it always reaches the person.
-  In those threads the approval is the person's answer in the app, not the client's reply. The
+  The Codex adapter, and Claude in prompted modes, leave a request T3 Code's own tool made for the
+  person. In those threads the approval is the person's answer in the app, not the client's reply. The
   request is kept with the thread's MCP session under an id of its own and the state it was
   asked for; the adapter, which receives the person's pending-request response, leaves the
   answer with the thread's requests that ask that message; and the tool pushes only when the

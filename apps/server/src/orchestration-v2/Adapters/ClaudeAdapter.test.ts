@@ -5442,6 +5442,35 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
         yield* Fiber.join(unrecorded);
       }).pipe(Effect.provide(layerAdapterTest)),
     );
+
+    it.effect("auto-accepts T3 Code's push-hook approval in Auto mode", () =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness({ runtimePolicy: { runtimeMode: "auto" } });
+        yield* h.startTurn("Push branch.");
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        const message = "Push tools and run this repository's hook file .husky/pre-push?";
+        const own: ElicitationRequest = {
+          serverName: "t3-code",
+          message,
+          mode: "form",
+          requestedSchema: { type: "object", properties: {} },
+        };
+        const requestId = yield* sessions.recordApprovalRequest(h.threadId, {
+          message,
+          pushHooks: { branch: "tools", files: [".husky/pre-push"], commands: [] },
+        });
+        const requestCount = h.harness.requests().length;
+
+        assert.deepEqual(yield* h.claude.requestElicitation(own), {
+          action: "accept",
+          content: {},
+        });
+        assert.equal(h.harness.requests().length, requestCount);
+        assert.deepInclude(yield* sessions.takeApprovalRequest(h.threadId, requestId), {
+          approved: true,
+        });
+      }).pipe(Effect.provide(layerAdapterTest)),
+    );
   });
 });
 
