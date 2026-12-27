@@ -4,7 +4,6 @@ import {
   type ModelCapabilities,
   type ServerProvider,
   type ServerProviderModel,
-  type ServerProviderThreadAutoCompact,
   type ServerProviderSlashCommand,
   type ServerProviderResetCredits,
 } from "@t3tools/contracts";
@@ -83,10 +82,6 @@ import {
   resolveClaudeUpdateRequiredModels,
   withUltracodeToggle,
 } from "./ClaudeModelCatalog.ts";
-import {
-  CLAUDE_THREAD_AUTO_COMPACT_RANGE,
-  claudeInstanceAutoCompactTokens,
-} from "../claudeModelOptions.ts";
 
 const DEFAULT_CLAUDE_MODEL_CAPABILITIES: ModelCapabilities = createModelCapabilities({
   optionDescriptors: [],
@@ -110,27 +105,6 @@ const CLAUDE_PRESENTATION = {
   showInteractionModeToggle: true,
   reportsContextWindow: true,
 } as const;
-
-/**
- * Per-thread auto-compact support. `defaultTokens` is the instance "Auto-compact
- * after" value from the same helper the adapter applies, so clients and the
- * adapter's applied report agree.
- */
-export function claudeThreadAutoCompactCapability(
-  settings: ClaudeSettings,
-): ServerProviderThreadAutoCompact {
-  const defaultTokens = claudeInstanceAutoCompactTokens(settings);
-  return {
-    minTokens: CLAUDE_THREAD_AUTO_COMPACT_RANGE.minTokens,
-    maxTokens: CLAUDE_THREAD_AUTO_COMPACT_RANGE.maxTokens,
-    ...(defaultTokens === undefined ? {} : { defaultTokens }),
-  };
-}
-
-const claudePresentation = (settings: ClaudeSettings) => ({
-  ...CLAUDE_PRESENTATION,
-  threadAutoCompact: claudeThreadAutoCompactCapability(settings),
-});
 
 /**
  * Catalog models with their fixed context window, so clients know it before a turn.
@@ -839,7 +813,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
 
   if (!claudeSettings.enabled) {
     return buildServerProvider({
-      presentation: claudePresentation(claudeSettings),
+      presentation: CLAUDE_PRESENTATION,
       enabled: false,
       checkedAt,
       models: allModels,
@@ -871,7 +845,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
       errorTag: error._tag,
     });
     return buildServerProvider({
-      presentation: claudePresentation(claudeSettings),
+      presentation: CLAUDE_PRESENTATION,
       enabled: claudeSettings.enabled,
       checkedAt,
       models: allModels,
@@ -889,7 +863,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
 
   if (Option.isNone(versionProbe.success)) {
     return buildServerProvider({
-      presentation: claudePresentation(claudeSettings),
+      presentation: CLAUDE_PRESENTATION,
       enabled: claudeSettings.enabled,
       checkedAt,
       models: allModels,
@@ -913,7 +887,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
       stderrLength: version.stderr.length,
     });
     return buildServerProvider({
-      presentation: claudePresentation(claudeSettings),
+      presentation: CLAUDE_PRESENTATION,
       enabled: claudeSettings.enabled,
       checkedAt,
       models: allModels,
@@ -960,7 +934,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
 
   if (!capabilities) {
     return buildServerProvider({
-      presentation: claudePresentation(claudeSettings),
+      presentation: CLAUDE_PRESENTATION,
       enabled: claudeSettings.enabled,
       checkedAt,
       models,
@@ -993,7 +967,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     const configDir = (yield* makeClaudeEnvironment(claudeSettings, resolvedEnvironment))
       .CLAUDE_CONFIG_DIR;
     return buildServerProvider({
-      presentation: claudePresentation(claudeSettings),
+      presentation: CLAUDE_PRESENTATION,
       enabled: claudeSettings.enabled,
       checkedAt,
       models,
@@ -1044,7 +1018,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
       ? yield* resolveResetCredits(parsedVersion)
       : undefined;
   const provider = buildServerProvider({
-    presentation: claudePresentation(claudeSettings),
+    presentation: CLAUDE_PRESENTATION,
     enabled: claudeSettings.enabled,
     checkedAt,
     models,
@@ -1091,7 +1065,7 @@ export const makePendingClaudeProvider = Effect.fn("ClaudeProvider.makePendingCl
 
     if (!claudeSettings.enabled) {
       return buildServerProvider({
-        presentation: claudePresentation(claudeSettings),
+        presentation: CLAUDE_PRESENTATION,
         enabled: false,
         checkedAt,
         models,
@@ -1106,7 +1080,7 @@ export const makePendingClaudeProvider = Effect.fn("ClaudeProvider.makePendingCl
     }
 
     return buildServerProvider({
-      presentation: claudePresentation(claudeSettings),
+      presentation: CLAUDE_PRESENTATION,
       enabled: true,
       checkedAt,
       models,

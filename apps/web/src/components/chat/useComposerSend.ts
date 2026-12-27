@@ -33,7 +33,6 @@ import {
   type EnvironmentId,
   type ModelSelection,
   type PreviewAnnotationPayload,
-  type ProviderInstanceId,
   type ResponseContextRecord,
   type ScopedThreadRef,
   type ThreadContextRecord,
@@ -127,7 +126,6 @@ import {
   referencedThreadContexts,
 } from "./composerSend.logic";
 import { useMultipleModelSend } from "./useMultipleModelSend";
-import { resolveCreateAutoCompactTokens } from "./autoCompactCreate.logic";
 import type { SideChatMessage } from "./useSideChat";
 import {
   FORK_UNAVAILABLE,
@@ -446,14 +444,6 @@ export function useComposerSend(input: ComposerSendInput) {
   });
   const setComposerDraftPrompt = useComposerDraftStore((store) => store.setPrompt);
   const clearComposerDraftContent = useComposerDraftStore((store) => store.clearComposerContent);
-  // Read at send time so a cap picked while the send was being prepared is not lost.
-  const draftAutoCompactForCreate = (instanceId: ProviderInstanceId) =>
-    resolveCreateAutoCompactTokens({
-      draftTokens: useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)
-        ?.autoCompactTokens,
-      capability: providerInstanceEntries.find((entry) => entry.instanceId === instanceId)?.snapshot
-        .threadAutoCompact,
-    });
   const sendToMultipleModels = useMultipleModelSend({
     environmentId,
     routeThreadKey,
@@ -467,7 +457,6 @@ export function useComposerSend(input: ComposerSendInput) {
     worktreeRepositories,
     resetLocalDispatch,
     setThreadError,
-    draftAutoCompactForCreate,
   });
   const { sendInFlight: sendInFlightRef } = draftSendState(routeThreadKey);
   const composerSendGenerationRef = useRef(0);
@@ -1713,7 +1702,6 @@ export function useComposerSend(input: ComposerSendInput) {
                       modelSelection: threadCreateModelSelection,
                       runtimeMode,
                       interactionMode: DEFAULT_INTERACTION_MODE,
-                      ...draftAutoCompactForCreate(threadCreateModelSelection.instanceId),
                       branch: activeThreadBranch,
                       worktreePath: activeThread.worktreePath,
                       createdAt: activeThread.createdAt,

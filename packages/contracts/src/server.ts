@@ -275,14 +275,6 @@ export const ServerProviderUpdateState = Schema.Struct({
 });
 export type ServerProviderUpdateState = typeof ServerProviderUpdateState.Type;
 
-export const ServerProviderThreadAutoCompact = Schema.Struct({
-  minTokens: PositiveInt,
-  maxTokens: PositiveInt,
-  /** The instance default in user-facing tokens; absent = the provider's own default. It does
-      not apply to a model whose window is at or below it (see `@t3tools/shared/threadAutoCompact`). */
-  defaultTokens: Schema.optional(PositiveInt),
-});
-export type ServerProviderThreadAutoCompact = typeof ServerProviderThreadAutoCompact.Type;
 export const McpStartupFailure = Schema.Struct({
   name: Schema.String,
   canDisable: Schema.Boolean,
@@ -308,9 +300,6 @@ export const ServerProvider = Schema.Struct({
   continuation: Schema.optional(ServerProviderContinuation),
   showInteractionModeToggle: Schema.optional(Schema.Boolean),
   reportsContextWindow: Schema.optional(Schema.Boolean),
-  // The driver applies OrchestrationV2AppThread.autoCompactTokens. Absent (older servers,
-  // unsupported drivers) = clients hide the control.
-  threadAutoCompact: Schema.optional(ServerProviderThreadAutoCompact),
   supportedRuntimeModes: Schema.optional(ForwardCompatibleArray(RuntimeMode)),
   supportsConversationRollback: Schema.optional(Schema.Boolean),
   supportsTextGeneration: Schema.optional(Schema.Boolean),

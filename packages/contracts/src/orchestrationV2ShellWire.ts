@@ -103,8 +103,6 @@ export const THREAD_SHELL_WIRE_POLICY = {
   runningSubagentCount: "keep",
   providerInstanceHistory: "empty-array",
   goal: "null",
-  latestTokenUsage: "null",
-  autoCompactTokens: "null",
   itemCount: { default: 0 },
   visibleItemCount: "derived",
   createdAt: "keep",

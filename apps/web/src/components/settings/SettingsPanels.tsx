@@ -133,7 +133,6 @@ import {
   SettingsSection,
 } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
-import { sameWorkDays } from "./usagePacingSettings.logic";
 import { nativeLanguageName, SYSTEM_LANGUAGE } from "@t3tools/client-runtime/locales";
 import { SUPPORTED_LOCALES } from "../../i18n/locales";
 import { BackgroundActivitySettingsRow } from "./BackgroundActivitySettings";
@@ -612,27 +611,6 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.sideThreadOpenTarget !== DEFAULT_UNIFIED_SETTINGS.sideThreadOpenTarget
       ? [gt`Open subagents and side chats in`]
       : []),
-    ...(settings.composerContextRingEnabled !== DEFAULT_UNIFIED_SETTINGS.composerContextRingEnabled
-      ? [gt`Context ring in composer`]
-      : []),
-    ...(settings.usagePacingShowSession !== DEFAULT_UNIFIED_SETTINGS.usagePacingShowSession
-      ? [gt`Show session window`]
-      : []),
-    ...(settings.usagePacingShowWeekly !== DEFAULT_UNIFIED_SETTINGS.usagePacingShowWeekly
-      ? [gt`Show weekly window`]
-      : []),
-    ...(settings.usagePacingShowModelScoped !== DEFAULT_UNIFIED_SETTINGS.usagePacingShowModelScoped
-      ? [gt`Show model-scoped weekly windows`]
-      : []),
-    ...(settings.usagePacingWorkHours !== DEFAULT_UNIFIED_SETTINGS.usagePacingWorkHours
-      ? [gt`Work hours`]
-      : []),
-    ...(!sameWorkDays(settings.usagePacingWorkDays, DEFAULT_UNIFIED_SETTINGS.usagePacingWorkDays)
-      ? [gt`Work days`]
-      : []),
-    ...(settings.usagePacingOffHoursWeight !== DEFAULT_UNIFIED_SETTINGS.usagePacingOffHoursWeight
-      ? [gt`Off-hours weight`]
-      : []),
     ...(settings.toolCallVisibility !== DEFAULT_UNIFIED_SETTINGS.toolCallVisibility
       ? [gt`Tool calls in chat`]
       : []),
@@ -771,13 +749,6 @@ export function useSettingsRestore(onRestored?: () => void) {
       composerRichTextEnabled: DEFAULT_UNIFIED_SETTINGS.composerRichTextEnabled,
       sendShortcut: DEFAULT_UNIFIED_SETTINGS.sendShortcut,
       followUpBehavior: DEFAULT_UNIFIED_SETTINGS.followUpBehavior,
-      composerContextRingEnabled: DEFAULT_UNIFIED_SETTINGS.composerContextRingEnabled,
-      usagePacingShowSession: DEFAULT_UNIFIED_SETTINGS.usagePacingShowSession,
-      usagePacingShowWeekly: DEFAULT_UNIFIED_SETTINGS.usagePacingShowWeekly,
-      usagePacingShowModelScoped: DEFAULT_UNIFIED_SETTINGS.usagePacingShowModelScoped,
-      usagePacingWorkHours: DEFAULT_UNIFIED_SETTINGS.usagePacingWorkHours,
-      usagePacingWorkDays: DEFAULT_UNIFIED_SETTINGS.usagePacingWorkDays,
-      usagePacingOffHoursWeight: DEFAULT_UNIFIED_SETTINGS.usagePacingOffHoursWeight,
       sideThreadOpenTarget: DEFAULT_UNIFIED_SETTINGS.sideThreadOpenTarget,
       toolCallVisibility: DEFAULT_UNIFIED_SETTINGS.toolCallVisibility,
       openThreadsAtLastUserMessage: DEFAULT_UNIFIED_SETTINGS.openThreadsAtLastUserMessage,

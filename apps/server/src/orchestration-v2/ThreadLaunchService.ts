@@ -123,8 +123,6 @@ export interface ThreadLaunchInput {
   readonly modelSelection: ModelSelection;
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
-  /** Per-thread auto-compact value; absent leaves the thread's value unchanged. */
-  readonly autoCompactTokens?: number | null;
   readonly toolOverrides?: ThreadToolOverrides;
   /** The group a new thread starts in. */
   readonly group?: ThreadGroup;
@@ -1689,9 +1687,6 @@ const make = Effect.gen(function* () {
               modelSelection: input.modelSelection,
               runtimeMode: input.runtimeMode,
               interactionMode: input.interactionMode,
-              ...(input.autoCompactTokens === undefined
-                ? {}
-                : { autoCompactTokens: input.autoCompactTokens }),
               branch: initialBranch,
               worktreePath: initialWorktreePath,
               ...(input.reviewPullRequest === undefined
@@ -1779,24 +1774,6 @@ const make = Effect.gen(function* () {
             threadId,
           )("Initial message was accepted without a durable run.");
         }
-      }
-
-      // A reused thread takes the launch's auto-compact value only once its
-      // initial message is accepted, like its title. The derived command id
-      // lets a retry dedupe on the receipt.
-      if (
-        input.reuseExistingThread === true &&
-        input.autoCompactTokens !== undefined &&
-        (committedThread.autoCompactTokens ?? null) !== input.autoCompactTokens
-      ) {
-        yield* threads
-          .dispatch({
-            type: "thread.auto-compact.set",
-            commandId: CommandId.make(`${input.commandId}:auto-compact`),
-            threadId,
-            autoCompactTokens: input.autoCompactTokens,
-          })
-          .pipe(Effect.mapError(mapError(input, "update-thread", threadId)));
       }
 
       // Fork preparation before the full projection read; it is only part of the reply.
