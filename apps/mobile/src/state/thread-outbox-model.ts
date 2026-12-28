@@ -14,6 +14,7 @@ import {
   ProjectId,
   ProviderInteractionMode,
   RuntimeMode,
+  ThreadAutoCompactTokens,
   ThreadId,
   type ModelSelection as ModelSelectionType,
   type ProjectId as ProjectIdType,
@@ -53,6 +54,8 @@ const QueuedThreadCreationSchema = Schema.Struct({
   branch: Schema.NullOr(Schema.String),
   worktreePath: Schema.NullOr(Schema.String),
   startFromOrigin: Schema.optional(Schema.Boolean),
+  // Per-thread auto-compact cap, sent at creation only if the provider still supports it.
+  autoCompactTokens: Schema.optional(ThreadAutoCompactTokens),
   pullRequestReference: Schema.optional(Schema.String),
   repositories: Schema.optional(Schema.Array(Schema.String)),
   startsFromRepositoryDefaults: Schema.optional(Schema.Boolean),
@@ -89,6 +92,7 @@ export interface QueuedThreadCreation {
   readonly branch: string | null;
   readonly worktreePath: string | null;
   readonly startFromOrigin?: boolean;
+  readonly autoCompactTokens?: number;
   readonly pullRequestReference?: string;
   /** Tracked repositories the new worktree takes, by path; absent leaves the choice to the server. */
   readonly repositories?: ReadonlyArray<string>;

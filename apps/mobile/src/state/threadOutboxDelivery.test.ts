@@ -398,6 +398,7 @@ describe("thread outbox recovery rollback", () => {
           workspaceMode: "local",
           branch: null,
           worktreePath: null,
+          autoCompactTokens: 300_000,
         },
       };
       yield* Effect.promise(() => harness.manager.enqueue(message));
@@ -410,6 +411,7 @@ describe("thread outbox recovery rollback", () => {
         text: message.text,
         attachments: message.attachments,
         modelSelection: message.modelSelection,
+        autoCompactTokens: 300_000,
         project: {
           environmentId: message.environmentId,
           projectId: message.creation!.projectId,

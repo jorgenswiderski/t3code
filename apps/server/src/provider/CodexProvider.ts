@@ -39,6 +39,7 @@ import {
 
 import { codexModelFamily, createModelCapabilities } from "@t3tools/shared/model";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
+import type { ThreadAutoCompactRange } from "@t3tools/shared/threadAutoCompact";
 import {
   codexAppServerArgs,
   codexUsesStrictConfig,
@@ -152,10 +153,21 @@ const CODEX_DISCOVERY_MARGIN_MS = 250;
 // Keep a prerelease suffix so compatibility stays unknown for it, as it does for `initialize`.
 const CODEX_CLI_VERSION_PATTERN = /(?:^|\s)v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)(?=\s|$)/u;
 
+/**
+ * Range of the per-thread auto-compact value ("compacts at about N tokens") the Codex
+ * adapter accepts. The app-server publishes no minimum, so this is the contract fallback;
+ * the capability and the adapter's clamp both read it.
+ */
+export const CODEX_THREAD_AUTO_COMPACT_RANGE: ThreadAutoCompactRange = {
+  minTokens: 100_000,
+  maxTokens: 1_000_000,
+};
+
 const CODEX_PRESENTATION = {
   displayName: "Codex",
   showInteractionModeToggle: true,
   reportsContextWindow: true,
+  threadAutoCompact: CODEX_THREAD_AUTO_COMPACT_RANGE,
 } as const;
 
 export interface CodexAppServerProviderSnapshot {

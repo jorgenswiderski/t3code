@@ -183,6 +183,7 @@ export const layerFromProjectStore: Layer.Layer<
             ),
           ));
         const policy = {
+          autoCompactTokens: input.thread.autoCompactTokens ?? null,
           runtimeMode: providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
           interactionMode: input.thread.interactionMode,
           cwd,

@@ -15,6 +15,7 @@ import {
   ProviderInteractionMode as ProviderInteractionModeSchema,
   ProviderOptionSelection as ProviderOptionSelectionSchema,
   RuntimeMode as RuntimeModeSchema,
+  ThreadAutoCompactTokens as ThreadAutoCompactTokensSchema,
   type EnvironmentId,
   type ModelSelection,
   type ProjectId,
@@ -513,6 +514,8 @@ export interface ComposerDraft {
   /** `/clear` armed this draft: its next message starts a fresh provider session. */
   readonly freshContext?: boolean;
   readonly workspaceSelection?: ComposerDraftWorkspaceSelection;
+  /** New-task drafts only: per-thread auto-compact cap; absent = provider default. */
+  readonly autoCompactTokens?: number;
   readonly project?: ComposerDraftProject;
 }
 
@@ -555,6 +558,7 @@ export type ComposerDraftSettingsUpdate = Pick<
   | "interactionMode"
   | "freshContext"
   | "workspaceSelection"
+  | "autoCompactTokens"
   | "project"
 >;
 
@@ -590,6 +594,7 @@ const ComposerDraftSchema = Schema.Struct({
   interactionMode: Schema.optional(ProviderInteractionModeSchema),
   freshContext: Schema.optional(Schema.Boolean),
   workspaceSelection: Schema.optional(ComposerDraftWorkspaceSelectionSchema),
+  autoCompactTokens: Schema.optional(ThreadAutoCompactTokensSchema),
   project: Schema.optional(ComposerDraftProjectSchema),
 });
 
@@ -777,7 +782,8 @@ function isEmptyDraft(draft: ComposerDraft): boolean {
     draft.runtimeMode === undefined &&
     draft.interactionMode === undefined &&
     draft.freshContext !== true &&
-    draft.workspaceSelection === undefined
+    draft.workspaceSelection === undefined &&
+    draft.autoCompactTokens === undefined
   );
 }
 
@@ -843,7 +849,8 @@ export function decodePersistedComposerState(value: unknown): {
               draft.attachments.length === 0 &&
               draft.runtimeMode === undefined &&
               draft.interactionMode === undefined &&
-              draft.workspaceSelection === undefined
+              draft.workspaceSelection === undefined &&
+              draft.autoCompactTokens === undefined
               ? { ...draft, modelSelection: undefined }
               : draft,
             now,
@@ -1360,6 +1367,8 @@ export async function removeDeliveredCloudQueuedMessage(
         (editor.modelSelection !== undefined &&
           JSON.stringify(editor.modelSelection) !== JSON.stringify(message.modelSelection)) ||
         (editor.runtimeMode !== undefined && editor.runtimeMode !== message.runtimeMode) ||
+        (editor.autoCompactTokens !== undefined &&
+          editor.autoCompactTokens !== message.creation?.autoCompactTokens) ||
         (editor.interactionMode !== undefined &&
           editor.interactionMode !== message.interactionMode) ||
         (editor.workspaceSelection !== undefined &&
@@ -1824,6 +1833,8 @@ export function clearComposerDraftContentState(
   }
   const {
     importedShareIds: _importedShareIds,
+    // A per-thread value never carries over to the next task.
+    autoCompactTokens: _autoCompactTokens,
     context: _context,
     modelSelection,
     workspaceSelection,
@@ -1993,7 +2004,8 @@ export function sameComposerDraftState(a: ComposerDraft, b: ComposerDraft): bool
     a.runtimeMode === b.runtimeMode &&
     a.interactionMode === b.interactionMode &&
     a.freshContext === b.freshContext &&
-    a.workspaceSelection === b.workspaceSelection
+    a.workspaceSelection === b.workspaceSelection &&
+    a.autoCompactTokens === b.autoCompactTokens
   );
 }
 
@@ -2023,7 +2035,8 @@ export function undoComposerDraftMergeState(
       | "runtimeMode"
       | "interactionMode"
       | "freshContext"
-      | "workspaceSelection",
+      | "workspaceSelection"
+      | "autoCompactTokens",
   >(
     key: K,
   ): ComposerDraft[K] => (existing[key] === merged[key] ? snapshot[key] : existing[key]);
@@ -2045,6 +2058,7 @@ export function undoComposerDraftMergeState(
     interactionMode: undoSetting("interactionMode"),
     freshContext: undoSetting("freshContext"),
     workspaceSelection: undoSetting("workspaceSelection"),
+    autoCompactTokens: undoSetting("autoCompactTokens"),
   };
   return withComposerDraft(current, draftKey, draft);
 }

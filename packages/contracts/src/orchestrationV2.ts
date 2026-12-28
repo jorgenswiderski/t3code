@@ -321,6 +321,15 @@ export const OrchestrationV2ContextTransferResolution = Schema.Union([
 export type OrchestrationV2ContextTransferResolution =
   typeof OrchestrationV2ContextTransferResolution.Type;
 
+/** What a request targeted, for prompt-cache identity checks. Absent fields are unknown, not mismatches. */
+export const OrchestrationV2ProviderTurnRequestIdentity = Schema.Struct({
+  model: Schema.optional(TrimmedNonEmptyString),
+  effort: Schema.optional(TrimmedNonEmptyString),
+  fastMode: Schema.optional(Schema.Boolean),
+});
+export type OrchestrationV2ProviderTurnRequestIdentity =
+  typeof OrchestrationV2ProviderTurnRequestIdentity.Type;
+
 export const OrchestrationV2ProviderTurnTokenUsage = Schema.Struct({
   usedTokens: NonNegativeInt,
   maxTokens: Schema.optional(Schema.NullOr(NonNegativeInt)),
@@ -331,6 +340,8 @@ export const OrchestrationV2ProviderTurnTokenUsage = Schema.Struct({
   promptCacheTtlMs: Schema.optional(PositiveInt),
   autoCompactThreshold: Schema.optional(PositiveInt),
   promptCacheExpiresAt: Schema.optional(Schema.String),
+  /** Claude's top-level reports only: model, effort and fast mode the request ran with. */
+  requestIdentity: Schema.optional(OrchestrationV2ProviderTurnRequestIdentity),
   updatedAt: Schema.String,
 });
 export type OrchestrationV2ProviderTurnTokenUsage =
@@ -537,6 +548,13 @@ export const OrchestrationV2LimitRecoveryUpdate = Schema.Struct({
 );
 export type OrchestrationV2LimitRecoveryUpdate = typeof OrchestrationV2LimitRecoveryUpdate.Type;
 
+/** Per-thread auto-compact threshold in user-facing tokens. A schema sanity bound only;
+    each provider's real range is ServerProvider.threadAutoCompact. */
+export const ThreadAutoCompactTokens = Schema.Int.check(
+  Schema.isBetween({ minimum: 10_000, maximum: 10_000_000 }),
+);
+export type ThreadAutoCompactTokens = typeof ThreadAutoCompactTokens.Type;
+
 /**
  * `openedAt` is the latest open time for recency sorting.
  * `score` is an open count that halves every two weeks, as of `scoredAt ?? openedAt`.
@@ -662,6 +680,9 @@ export const OrchestrationV2AppThread = Schema.Struct({
   guestShare: Schema.optional(Schema.NullOr(ThreadGuestShare)),
   pinnedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   autoSettleDisabledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
+  /** Per-thread auto-compact threshold; null/absent = the provider instance default.
+      Kept across model and provider switches; adapters clamp what they apply. */
+  autoCompactTokens: Schema.optional(Schema.NullOr(ThreadAutoCompactTokens)),
   pinOrderKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   activeOrderKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   activeOrderAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
@@ -1431,6 +1452,15 @@ export const OrchestrationV2ProviderGoal = Schema.Struct({
 });
 export type OrchestrationV2ProviderGoal = typeof OrchestrationV2ProviderGoal.Type;
 
+/** What the live provider process for a provider thread compacts at. */
+export const OrchestrationV2AppliedAutoCompact = Schema.Struct({
+  /** User-facing tokens the process actually runs with, including an instance default;
+      null = the provider's built-in behaviour (no per-thread or instance value below the
+      model's window). Clients read a value at or above the window they know as null too. */
+  tokens: Schema.NullOr(PositiveInt),
+});
+export type OrchestrationV2AppliedAutoCompact = typeof OrchestrationV2AppliedAutoCompact.Type;
+
 export const OrchestrationV2ProviderThread = Schema.Struct({
   id: ProviderThreadId,
   driver: ProviderDriverKind,
@@ -1461,6 +1491,12 @@ export const OrchestrationV2ProviderThread = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
   goal: Schema.optional(Schema.NullOr(OrchestrationV2ProviderGoal)).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  /** Set by adapters that support per-thread auto-compact whenever they start, resume, or
+      live-apply a process for this provider thread. null/absent = no report (no pending
+      state is shown). Rows written before this field decode to null. */
+  appliedAutoCompact: Schema.optional(Schema.NullOr(OrchestrationV2AppliedAutoCompact)).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
   createdAt: Schema.DateTimeUtc,
@@ -2537,6 +2573,7 @@ export const OrchestrationV2DomainEvent = Schema.Union([
       "thread.issue-synced",
       "thread.runtime-mode-updated",
       "thread.interaction-mode-updated",
+      "thread.auto-compact-updated",
       "thread.model-selection-updated",
       "thread.provider-switched",
       "thread.guest-share-updated",
@@ -2795,6 +2832,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
   goal: Schema.optional(Schema.NullOr(OrchestrationV2ProviderGoal)),
+  /** Newest top-level token usage on the active provider thread; omitted by servers that predate it. */
+  latestTokenUsage: Schema.optional(Schema.NullOr(OrchestrationV2ProviderTurnTokenUsage)),
   itemCount: NonNegativeInt,
   visibleItemCount: NonNegativeInt,
   createdAt: Schema.DateTimeUtc,
@@ -2808,6 +2847,9 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   limitRecovery: Schema.optional(Schema.NullOr(OrchestrationV2LimitRecovery)),
   pinnedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   autoSettleDisabledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
+  /** Per-thread auto-compact threshold; null/absent = the provider instance default.
+      Kept across model and provider switches; adapters clamp what they apply. */
+  autoCompactTokens: Schema.optional(Schema.NullOr(ThreadAutoCompactTokens)),
   pinOrderKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   activeOrderKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   activeOrderAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
@@ -2888,6 +2930,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   runningSubagentCount: OrchestrationV2ThreadShell.fields.runningSubagentCount,
   providerInstanceHistory: Schema.optionalKey(Schema.Array(ProviderInstanceId)),
   goal: OrchestrationV2ThreadShell.fields.goal,
+  latestTokenUsage: OrchestrationV2ThreadShell.fields.latestTokenUsage,
   itemCount: Schema.optionalKey(OrchestrationV2ThreadShell.fields.itemCount),
   visibleItemCount: Schema.optionalKey(OrchestrationV2ThreadShell.fields.visibleItemCount),
   createdAt: Schema.optionalKey(OrchestrationV2ThreadShell.fields.createdAt),
@@ -2901,6 +2944,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   limitRecovery: OrchestrationV2ThreadShell.fields.limitRecovery,
   pinnedAt: OrchestrationV2ThreadShell.fields.pinnedAt,
   autoSettleDisabledAt: OrchestrationV2ThreadShell.fields.autoSettleDisabledAt,
+  autoCompactTokens: OrchestrationV2ThreadShell.fields.autoCompactTokens,
   pinOrderKey: OrchestrationV2ThreadShell.fields.pinOrderKey,
   activeOrderKey: OrchestrationV2ThreadShell.fields.activeOrderKey,
   activeOrderAt: OrchestrationV2ThreadShell.fields.activeOrderAt,
@@ -3425,6 +3469,7 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
       "thread.metadata-updated",
       "thread.runtime-mode-updated",
       "thread.interaction-mode-updated",
+      "thread.auto-compact-updated",
       "thread.model-selection-updated",
       "thread.provider-switched",
       "thread.guest-share-updated",
@@ -3579,6 +3624,9 @@ export const OrchestrationV2Command = Schema.Union([
     modelSelection: ModelSelection,
     runtimeMode: RuntimeMode,
     interactionMode: ProviderInteractionMode,
+    /** Per-thread auto-compact threshold; null/absent = the provider instance default.
+        Kept across model and provider switches; adapters clamp what they apply. */
+    autoCompactTokens: Schema.optional(Schema.NullOr(ThreadAutoCompactTokens)),
     branch: Schema.NullOr(GitRefName),
     worktreePath: Schema.NullOr(TrimmedNonEmptyString),
     toolOverrides: Schema.optional(ThreadToolOverrides),
@@ -3886,6 +3934,13 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     interactionMode: ProviderInteractionMode,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("thread.auto-compact.set"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    /** null = Default (clears the per-thread value). */
+    autoCompactTokens: Schema.NullOr(ThreadAutoCompactTokens),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.model-selection.set"),
@@ -4586,6 +4641,9 @@ export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
   modelSelection: ModelSelection,
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
+  /** Per-thread auto-compact threshold; null/absent = the provider instance default.
+      Kept across model and provider switches; adapters clamp what they apply. */
+  autoCompactTokens: Schema.optional(Schema.NullOr(ThreadAutoCompactTokens)),
   workspaceStrategy: Schema.Union([
     ...ExistingWorkspaceLaunchStrategies,
     WorktreeLaunchStrategy.mapFields((fields) => ({

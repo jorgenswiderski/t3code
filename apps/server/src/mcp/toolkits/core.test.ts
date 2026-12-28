@@ -697,6 +697,48 @@ it.effect("a read-only client reads threads and is refused every write before it
   );
 });
 
+it.effect(
+  "rejects an unsupported compact limit before changing models, but allows restoring the default",
+  () =>
+    Effect.gen(function* () {
+      const server = yield* McpServer.McpServer;
+      const configure = (
+        args: Record<string, unknown>,
+        access: "read-only" | "full-access" = "full-access",
+      ) =>
+        server
+          .callTool({ name: "t3_thread_configure", arguments: { threadId, ...args } })
+          .pipe(
+            Effect.provideService(McpInvocationContext.McpInvocationContext, clientScope(access)),
+            Effect.provideService(McpSchema.McpServerClient, client),
+          );
+      const rejected = yield* configure({
+        autoCompactTokens: "300000",
+        modelSelection: { instanceId: "codex", model: "gpt-6" },
+      });
+      expect(declaredFailure(rejected)).toMatchObject({ code: "invalid_request" });
+      const refused = yield* configure({ autoCompactTokens: null }, "read-only");
+      expect(declaredFailure(refused)).toMatchObject({ code: "capability_denied" });
+      expect((yield* configure({}, "read-only")).structuredContent).toMatchObject({
+        autoCompactTokens: 200_000,
+        modelSelection: { model: "gpt-5" },
+      });
+      expect((yield* configure({ autoCompactTokens: "null" })).isError).toBe(false);
+      expect((yield* configure({})).structuredContent).toMatchObject({ autoCompactTokens: null });
+    }).pipe(
+      Effect.provide(
+        layerThreadServer({
+          seedThreads: [
+            {
+              ...McpToolAccessTestkit.liveThreadShell(threadId, { activeRunId: null }),
+              autoCompactTokens: 200_000,
+            },
+          ],
+        }),
+      ),
+    ),
+);
+
 it.effect("only a full-access client may change a thread's own agent mode", () => {
   const agentThreadId = ThreadId.make("agent-thread");
   const picks: Array<unknown> = [];
