@@ -1688,6 +1688,7 @@ type ShellThreadRow = {
   readonly latest_run_background_wake: number;
   readonly latest_run_quiet_tools_json: string | null;
   readonly active_run_id: string | null;
+  readonly active_run_started_at: string | null;
   readonly active_run_status: string | null;
   readonly handoff_blocked: number;
   readonly activity_run_status: string | null;
@@ -2408,7 +2409,7 @@ export function threadShellFromProjection(
     runs,
     pullRequests: projection.thread.pullRequests,
     needsUserReplySince: projection.thread.needsUserReplySince,
-    activeRunStartedAt: activeRun === null ? null : orchestrationV2RunWorkStartedAt(activeRun),
+    activeRunStartedAt: activeRun?.startedAt,
   });
   const runningSubagentCount = deriveRunningSubagentCount({
     latestRun,
@@ -11899,6 +11900,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ${quietShellRunTools("presented")} AS latest_run_quiet_tools_json,
               active.run_id AS active_run_id,
               active.status AS active_run_status,
+              json_extract(active.payload_json, '$.startedAt') AS active_run_started_at,
               -- Mirrors ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES over every run, held ones too.
               EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_runs r
@@ -12847,9 +12849,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             pullRequests: thread.pullRequests,
             needsUserReplySince: thread.needsUserReplySince,
             activeRunStartedAt:
-              row.active_run_id === null || row.activity_run_started_at === null
+              row.active_run_started_at === null
                 ? null
-                : DateTime.makeUnsafe(row.activity_run_started_at),
+                : DateTime.makeUnsafe(row.active_run_started_at),
           }),
         ];
         // A row this build cannot decode reads as "no usage" rather than

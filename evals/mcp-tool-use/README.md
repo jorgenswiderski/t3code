@@ -49,7 +49,7 @@ Passes per case on 2026-12-28, text without `NEEDS_USER_WHILE_WAITING_INSTRUCTIO
 | open-question-survives-pr-wake       | 3/3 → 3/3 | 3/3 → 4/4  |
 | question-answered-by-reviewer-clears | 0/3 → 3/3 | 0/3 → 4/4  |
 
-"Related to the wait or not" matters: without it, Sonnet passed `needs-user-beside-pr-watch` in 2 of 7 samples, because it treated a question the PR does not depend on as separate from the wait.
+"Related to the wait or not" matters: without it, Sonnet passed `needs-user-beside-pr-watch` in 2 of 8 samples, because it treated a question the PR does not depend on as separate from the wait.
 
 ## Device manager cases
 

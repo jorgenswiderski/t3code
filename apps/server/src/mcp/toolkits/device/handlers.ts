@@ -11,7 +11,10 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
-import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import {
+  backgroundWorkHoldsCompletion,
+  USER_REPLY_TASK_ID,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -266,9 +269,14 @@ const settleClaims = Effect.fn("handlers.settleClaims")(function* (opened: {
         return (
           Option.isSome(shell) &&
           (!thread ||
-            // Work the thread resumes after keeps the device; a dev server left running does not.
+            // Work the thread resumes after keeps the device; a dev server left running does not,
+            // and a question can stay open for days.
             (thread.activeRunId === null &&
-              !backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [])))
+              !backgroundWorkHoldsCompletion(
+                (thread.pendingBackgroundTasks ?? []).filter(
+                  (task) => task.taskId !== USER_REPLY_TASK_ID,
+                ),
+              )))
         );
       }),
     );

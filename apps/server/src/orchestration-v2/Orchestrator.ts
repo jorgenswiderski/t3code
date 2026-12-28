@@ -16715,9 +16715,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const projection = { ...records, turnItems };
     if (projection.thread.deletedAt !== null) return undefined;
     // With no turn to stop, Stop dismisses what the thread waits on, the user's reply included.
-    if (projection.thread.needsUserReplySince != null && !hasLiveRun(projection)) {
+    // Last, because the steps before it can write the whole thread.
+    const dismissAsk = Effect.gen(function* () {
+      if (projection.thread.needsUserReplySince == null || hasLiveRun(projection)) return;
       const now = yield* DateTime.now;
-      const thread = { ...projection.thread, needsUserReplySince: null, updatedAt: now };
+      const { thread } = (yield* Ref.get(events))
+        .filter((event) => event.threadId === command.threadId)
+        .reduce(
+          applyToProjection,
+          emptyProjection({
+            payload: projection.thread,
+            occurredAt: projection.thread.updatedAt,
+          }),
+        );
       yield* emit(
         events,
         command,
@@ -16726,9 +16736,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         threadId: command.threadId,
         providerInstanceId: thread.providerInstanceId,
         occurredAt: now,
-        payload: thread,
+        payload: { ...thread, needsUserReplySince: null, updatedAt: now },
       });
-    }
+    });
     // Queued after the interrupt, since a thread's effects run in order.
     const stopDelegatedTasks =
       command.stopDelegatedTasks === false ||
@@ -16779,6 +16789,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* Ref.update(effects, (existing) => [...existing, ...enqueued]);
         yield* cancelIdleOrphans({ command, events, projection });
         yield* stopDelegatedTasks;
+        yield* dismissAsk;
         return interrupted.value;
       }
       yield* Effect.logWarning("thread.stop could not interrupt the running turn", {
@@ -16844,6 +16855,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     yield* holdStoppedThread({ command, events, projection, cohortRunIds: [], now });
     yield* cancelIdleOrphans({ command, events, projection });
     yield* stopDelegatedTasks;
+    yield* dismissAsk;
     return undefined;
   });
 

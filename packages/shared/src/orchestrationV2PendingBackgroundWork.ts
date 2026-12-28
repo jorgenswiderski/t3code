@@ -302,7 +302,7 @@ export function derivePendingBackgroundWork(input: {
   readonly runs?: ReadonlyArray<PendingBackgroundWorkRun>;
   readonly pullRequests?: ReadonlyArray<PendingBackgroundWorkPullRequest> | undefined;
   readonly needsUserReplySince?: DateTime.Utc | null | undefined;
-  /** When the active run's work began, so the turn that asks does not show its own ask early. */
+  /** The active run's own `startedAt`: a wake's `workStartedAt` is the asking turn's, which hides its ask. */
   readonly activeRunStartedAt?: DateTime.Utc | null | undefined;
 }): ReadonlyArray<PendingBackgroundWorkTask> {
   const hasActiveRun =
@@ -382,9 +382,11 @@ export function derivePendingBackgroundWork(input: {
   return [...tasks, ...openAsk(true)];
 }
 
+export const USER_REPLY_TASK_ID = "user-reply";
+
 /** The user's answer, as work the agent waits on. A command, so that unawaited it never parks a live run. */
 const userReplyTask = (since: DateTime.Utc, awaited: boolean): PendingBackgroundWorkTask => ({
-  taskId: "user-reply",
+  taskId: USER_REPLY_TASK_ID,
   description: "Your reply",
   kind: "command",
   ...(awaited ? { awaited } : {}),

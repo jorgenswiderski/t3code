@@ -329,7 +329,16 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
 
       Story.advance("1 minute"),
       Story.when(
-        Thread.send(t1, "checks failed", { createdBy: "agent", creationSource: "server" }),
+        // A wake's run inherits the asking run's work start.
+        Thread.queue(t1, "checks failed", {
+          createdBy: "agent",
+          creationSource: "server",
+          notification: {
+            source: { kind: "background_task" },
+            outcome: "updated",
+            summary: "Checks failed",
+          },
+        }),
       ),
       Story.turnStarts(t1, "checks failed"),
       showsPhase("waiting_for_input"),

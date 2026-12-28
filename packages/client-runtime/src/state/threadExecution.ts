@@ -954,7 +954,7 @@ export function deriveThreadPendingBackgroundTasks(
     runs: projection.runs,
     pullRequests: projection.thread.pullRequests,
     needsUserReplySince: projection.thread.needsUserReplySince,
-    activeRunStartedAt: activeRun === undefined ? null : orchestrationV2RunWorkStartedAt(activeRun),
+    activeRunStartedAt: activeRun?.startedAt,
   });
 }
 
