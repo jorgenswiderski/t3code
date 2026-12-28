@@ -1026,7 +1026,12 @@ export function PullRequestDetailPanel({
           : actionFailureHints(changeRequestTermKind(terminology), resolve)[action];
       toastManager.add({
         type: "error",
-        title: actionFailureLabels(changeRequestTermKind(terminology), resolve)[action],
+        title:
+          action === "merge" && detail?.mergeQueueRequired
+            ? resolve(msg("Could not add this to the merge queue"))
+            : action === "disable-auto-merge" && detail?.mergeQueue
+              ? resolve(msg("Could not remove this from the merge queue"))
+              : actionFailureLabels(changeRequestTermKind(terminology), resolve)[action],
         description: readableFailure(failure, hint),
       });
       // A refused merge usually means new commits, so show what the host has now.
@@ -1617,8 +1622,11 @@ export function PullRequestDetailPanel({
   const autoMergeArmed = detail?.state === "open" && detail.autoMergeEnabled === true;
   const armedMergeMethod = detail?.autoMergeMethod;
   const queue = detail?.mergeQueue;
+  const mergeQueueRequired = detail?.mergeQueueRequired === true;
   const armedAutoMergeLabel = queue
-    ? gt`Queued (#${{ position: queue.position }}, ${select({ state: queue.state }, { queued: "waiting", mergeable: "ready to merge", unmergeable: "cannot merge", locked: "locked", other: "awaiting checks" })})`
+    ? queue.position === 0
+      ? gt`In merge queue`
+      : gt`Queued (#${{ position: queue.position }}, ${select({ state: queue.state }, { queued: "waiting", mergeable: "ready to merge", unmergeable: "cannot merge", locked: "locked", other: "awaiting checks" })})`
     : armedMergeMethod
       ? resolve(AUTO_MERGE_LABELS[armedMergeMethod])
       : gt`Auto-merge`;
@@ -1649,10 +1657,12 @@ export function PullRequestDetailPanel({
         mergeability: detail.mergeability,
         checksState,
         autoMergeEnabled: detail.autoMergeEnabled,
+        inMergeQueue: queue !== undefined,
         hasMergeMethod: allowedMergeMethods.length > 0,
         canMerge: !stackOwnsMerge && can("merge"),
         canMarkReady: can("ready"),
         canEnableAutoMerge: !stackOwnsMerge && can("enable-auto-merge"),
+        canDisableAutoMerge: can("disable-auto-merge"),
       })
     : null;
   const showsDraftToggle =
@@ -1662,7 +1672,7 @@ export function PullRequestDetailPanel({
   const showsAutoMerge =
     canMergeSinglePullRequest &&
     detail?.state === "open" &&
-    ((autoMergeArmed && can("disable-auto-merge")) ||
+    ((autoMergeArmed && primaryAction !== "leave-merge-queue" && can("disable-auto-merge")) ||
       (!autoMergeArmed &&
         primaryAction !== "enable-auto-merge" &&
         !detail.isDraft &&
@@ -1905,6 +1915,7 @@ export function PullRequestDetailPanel({
                 pendingAutoMergeLabel={pendingAutoMergeLabel}
                 selectedMergeMethod={selectedMergeMethod}
                 selectedMergeMethodLabel={selectedMergeMethodLabel}
+                mergeQueueRequired={mergeQueueRequired}
                 statePresentation={statePresentation}
                 pendingAction={pendingAction}
                 perform={perform}
@@ -1941,7 +1952,7 @@ export function PullRequestDetailPanel({
                 actingEnvironmentId={actingEnvironmentId}
                 onActingEnvironmentChange={selectActingEnvironment}
                 can={can}
-                autoMergeArmed={autoMergeArmed}
+                autoMergeArmed={autoMergeArmed && primaryAction !== "leave-merge-queue"}
                 showsDraftToggle={showsDraftToggle}
                 showsMergeNow={showsMergeNow}
                 showsAutoMerge={showsAutoMerge}

@@ -127,6 +127,8 @@ describe("pull request primary control", () => {
     canMerge: true,
     canMarkReady: true,
     canEnableAutoMerge: true,
+    inMergeQueue: false,
+    canDisableAutoMerge: true,
   };
 
   // regression: #9188 pending/failing checks offered Merge instead of auto-merge

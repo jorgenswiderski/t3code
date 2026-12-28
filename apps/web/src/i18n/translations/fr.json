@@ -24163,5 +24163,27 @@
   "1b50c1f121dd19e0": "Equal",
   "ecd603436a90fadb": "Down",
   "1f03b4092775be48": "Double down",
-  "b4cf7ae5118e3322": "No glyph"
+  "b4cf7ae5118e3322": "No glyph",
+  "ca7beefc67c1d98b": "Ajouter à la file d’attente",
+  "fa54db572ca2cffb": "Ajout à la file d’attente...",
+  "e89678b669dfcfed": "Ajouter à la file de fusion",
+  "c868b348e6b2f4b0": "Retirer de la file d’attente",
+  "a71c84e5d59dd383": "Retirer de la file de fusion",
+  "77208cc9c5960ded": "Ajouter à la file de fusion ?",
+  "0c0cba5f9678c260": [
+    "#",
+    ["number"],
+    " sera ajouté à la file de fusion de ",
+    ["branch"],
+    ". La fusion aura lieu une fois les vérifications de la file réussies."
+  ],
+  "2151df6aaeed56e9": "Ajouter à la file d’attente",
+  "615a24792963391c": ["Ajouter à la file de fusion (", ["method"], ")"],
+  "d603be1e3fdd7ecf": "Impossible de l’ajouter à la file de fusion",
+  "548d6a951b5ccd47": "Impossible de le retirer de la file de fusion",
+  "0f5c1ca5849caee7": "Dans la file de fusion",
+  "dc45b6793a1116c9": "Confirmer l’ajout à la file ?",
+  "de3f1ddaa50a9b8c": "Retiré de la file de fusion",
+  "1aa05ba2c24a64f4": "Retrait de la file de fusion demandé",
+  "a0a6f2cb100f5d52": "Ajouté à la file de fusion"
 }

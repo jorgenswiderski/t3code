@@ -4,7 +4,11 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import { rollupCheckStatuses } from "@t3tools/source-control-core/server/pullRequestChecks";
-import type { PullRequestCapabilities, PullRequestViewerPermissions } from "@t3tools/contracts";
+import type {
+  PullRequestCapabilities,
+  PullRequestMergeQueueEntry,
+  PullRequestViewerPermissions,
+} from "@t3tools/contracts";
 
 import * as BitbucketApi from "./BitbucketApi.ts";
 import * as BitbucketPullRequestApi from "./BitbucketPullRequestApi.ts";
@@ -50,6 +54,11 @@ const COMMIT_READ_CAPACITY = 256;
 /** A moved commit already changes the key; this only bounds how long a wrong answer can last. */
 const COMMIT_READ_TTL = Duration.minutes(15);
 
+/** Queues change only when a repository admin edits them. */
+const MERGE_QUEUE_READ_TTL = Duration.minutes(5);
+const MERGE_QUEUE_READ_CAPACITY = 256;
+const UNPLACED_QUEUE_ENTRY: PullRequestMergeQueueEntry = { state: "queued", position: 0 };
+
 interface PullRequestTarget {
   readonly repository: string;
   readonly number: number;
@@ -70,7 +79,7 @@ export function bitbucketViewerPermissions(input: {
   readonly canWrite: boolean;
 }): PullRequestViewerPermissions {
   return {
-    actions: CAPABILITIES.actions.filter((action) => action !== "merge" || input.canWrite),
+    actions: CAPABILITIES.actions.filter((action) => action === "close" || input.canWrite),
     comment: true,
     resolve: true,
     verdicts: CAPABILITIES.review.verdicts,
@@ -204,6 +213,48 @@ export const make = Effect.gen(function* () {
   const diffStats = yield* commitPairCache(api.getDiffStat);
   const conflicts = yield* commitPairCache(api.getMergeability);
 
+  const mergeQueues = yield* Cache.makeWith(
+    (branch: { readonly repository: string; readonly branch: string }) =>
+      api.getMergeQueue(branch).pipe(
+        // Credentials or a workspace without merge queues keep answering this way, so it is kept too.
+        Effect.catchIf(
+          (error) => "status" in error && (error.status === 403 || error.status === 404),
+          () => Effect.succeed(null),
+        ),
+      ),
+    {
+      capacity: MERGE_QUEUE_READ_CAPACITY,
+      timeToLive: (exit) => (Exit.isSuccess(exit) ? MERGE_QUEUE_READ_TTL : Duration.zero),
+    },
+  );
+
+  const baseMergeQueue = (target: PullRequestTarget, pullRequest: BitbucketPullRequest) =>
+    recoverRead(
+      Cache.get(mergeQueues, { repository: target.repository, branch: pullRequest.baseBranch }),
+      null,
+    );
+
+  const requiresMergeQueue = (target: PullRequestTarget, pullRequest: BitbucketPullRequest) =>
+    pullRequest.state === "open"
+      ? baseMergeQueue(target, pullRequest).pipe(Effect.map((queue) => queue?.required ?? false))
+      : Effect.succeed(false);
+
+  const mergeQueueState = Effect.fn("BitbucketPullRequestProvider.mergeQueueState")(function* (
+    target: PullRequestTarget,
+    pullRequest: BitbucketPullRequest,
+  ) {
+    if (pullRequest.state !== "open" || !pullRequest.queued) return { autoMergeEnabled: false };
+    const queue = yield* baseMergeQueue(target, pullRequest);
+    const mergeQueue =
+      queue === null
+        ? UNPLACED_QUEUE_ENTRY
+        : yield* recoverRead(
+            api.getMergeQueueEntry({ ...target, queueId: queue.id }),
+            UNPLACED_QUEUE_ENTRY,
+          );
+    return { autoMergeEnabled: true, mergeQueue };
+  });
+
   const pullRequestWithCommitReads = (target: PullRequestTarget) =>
     api.getPullRequest(target).pipe(
       Effect.flatMap((pullRequest) => {
@@ -216,10 +267,14 @@ export const make = Effect.gen(function* () {
               pair === null ? api.getMergeability(target) : Cache.get(conflicts, pair),
               "unknown" as const,
             ),
+            mergeQueueState(target, pullRequest),
           ],
-          { concurrency: 2 },
+          { concurrency: 3 },
         ).pipe(
-          Effect.map(([diffStat, mergeability]) => [pullRequest, diffStat, mergeability] as const),
+          Effect.map(
+            ([diffStat, mergeability, queueState]) =>
+              [pullRequest, diffStat, mergeability, queueState] as const,
+          ),
         );
       }),
     );
@@ -284,7 +339,13 @@ export const make = Effect.gen(function* () {
       const target = { repository: input.repository, number: input.number };
       return Effect.all(
         [
-          pullRequestWithCommitReads(target),
+          pullRequestWithCommitReads(target).pipe(
+            Effect.flatMap((reads) =>
+              requiresMergeQueue(target, reads[0]).pipe(
+                Effect.map((mergeQueueRequired) => [...reads, mergeQueueRequired] as const),
+              ),
+            ),
+          ),
           // Null keeps the last known checks state; an empty list would claim no checks exist.
           recoverRead(api.listChecks(target), null),
           recoverRead(api.getRepositoryPermission(target), true),
@@ -294,11 +355,13 @@ export const make = Effect.gen(function* () {
         Effect.mapError(fail("getChangeRequest")),
         Effect.map(
           ([
-            [pullRequest, diffStat, mergeability],
+            [pullRequest, diffStat, mergeability, queueState, mergeQueueRequired],
             checks,
             canWrite,
           ]): ProviderChangeRequestDetail => ({
             ...toChangeRequest(pullRequest),
+            ...queueState,
+            mergeQueueRequired,
             mergeability,
             additions: diffStat.additions,
             deletions: diffStat.deletions,
@@ -312,7 +375,8 @@ export const make = Effect.gen(function* () {
               ? {}
               : { checksState: rollupCheckStatuses(checks.map((check) => check.status)) }),
             // Bitbucket exposes no strategy permissions; unsupported strategies fail at merge.
-            mergeCapabilities: { merge: true, squash: true, rebase: true },
+            // Merge queues take no fast-forward strategy, which is what a rebase merge is here.
+            mergeCapabilities: { merge: true, squash: true, rebase: !mergeQueueRequired },
             viewerPermissions: bitbucketViewerPermissions({ canWrite }),
           }),
         ),
@@ -328,8 +392,12 @@ export const make = Effect.gen(function* () {
       ).pipe(
         Effect.mapError(fail("getChangeRequestSummary")),
         Effect.map(
-          ([[pullRequest, diffStat, mergeability], checks]): ProviderChangeRequestSummary => ({
+          ([
+            [pullRequest, diffStat, mergeability, queueState],
+            checks,
+          ]): ProviderChangeRequestSummary => ({
             ...toActionSummary(pullRequest),
+            ...queueState,
             mergedAt: pullRequest.state === "merged" ? pullRequest.closedAt : null,
             closedAt: pullRequest.state === "closed" ? pullRequest.closedAt : null,
             additions: diffStat.additions,
@@ -424,8 +492,16 @@ export const make = Effect.gen(function* () {
           ...(input.mergeMethod === undefined ? {} : { mergeMethod: input.mergeMethod }),
         })
         .pipe(
+          Effect.flatMap((pullRequest) => {
+            if (!pullRequest) return Effect.void;
+            const target = { repository: input.repository, number: input.number };
+            return mergeQueueState(target, pullRequest).pipe(
+              Effect.map((queueState) => ({ ...toActionSummary(pullRequest), ...queueState })),
+              // The action went through, so a rate-limited follow-up read must not fail it.
+              Effect.orElseSucceed(() => undefined),
+            );
+          }),
           Effect.mapError(fail("runAction")),
-          Effect.map((pullRequest) => pullRequest && toActionSummary(pullRequest)),
         ),
 
     updateChangeRequest: (input) =>

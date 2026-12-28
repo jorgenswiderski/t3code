@@ -1807,8 +1807,8 @@ export function PullRequestsPage() {
                     revertOverride(key, detailOverrideTokens.current.get(key) ?? null);
                   }
                   if (phase !== "sent") detailOverrideTokens.current.delete(key);
+                  // Without a reply the merge may still be queued, so the next read says what happened.
                   if (phase === "done" && action === "merge") {
-                    overrideEntry(acted, action);
                     refreshListAndStats(undefined, panelEnvironmentId);
                   }
                   return;

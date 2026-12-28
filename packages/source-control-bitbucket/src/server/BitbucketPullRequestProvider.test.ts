@@ -34,6 +34,7 @@ it.effect.each([
       Effect.provide(
         Layer.mock(BitbucketPullRequestApi.BitbucketPullRequestApi)({
           getPullRequest: () => Effect.succeed(pullRequest),
+          getMergeQueue: () => Effect.succeed(null),
           getDiffStat: () => Effect.succeed({ additions: 0, deletions: 0, changedFiles: 0 }),
           getMergeability: () => Effect.succeed("unknown"),
           listChecks: () => Effect.succeed([]),
@@ -81,6 +82,7 @@ for (const operation of [
             Effect.provide(
               Layer.mock(BitbucketPullRequestApi.BitbucketPullRequestApi)({
                 getPullRequest: () => Effect.succeed(pullRequest),
+                getMergeQueue: () => Effect.succeed(null),
                 getDiffStat: () => Effect.succeed({ additions: 0, deletions: 0, changedFiles: 0 }),
                 getMergeability: () => Effect.succeed("unknown" as const),
                 listChecks: () => Effect.succeed([]),
@@ -211,6 +213,7 @@ it.effect("reads diffstat and conflicts once per commit pair and retries a faile
                 ),
               );
             }),
+          getMergeQueue: () => Effect.succeed(null),
           getDiffStat: () =>
             Effect.sync(() => {
               calls.push("diffstat");
@@ -284,6 +287,7 @@ it.effect.each([
       Effect.provide(
         Layer.mock(BitbucketPullRequestApi.BitbucketPullRequestApi)({
           getPullRequest: () => Effect.succeed(pullRequest),
+          getMergeQueue: () => Effect.succeed(null),
           getDiffStat: () => Effect.succeed({ additions: 0, deletions: 0, changedFiles: 0 }),
           getMergeability: () => Effect.succeed("unknown" as const),
           listChecks: () =>
@@ -300,6 +304,65 @@ it.effect.each([
     });
 
     expect(detail.checksState).toBe(checksState);
+  }),
+);
+
+it.effect.each([
+  { queue: null, queued: false, expected: { mergeQueueRequired: false, autoMergeEnabled: false } },
+  {
+    queue: { id: "{queue}", required: true },
+    queued: false,
+    expected: { mergeQueueRequired: true, autoMergeEnabled: false },
+  },
+  {
+    queue: { id: "{queue}", required: true },
+    queued: true,
+    expected: {
+      mergeQueueRequired: true,
+      autoMergeEnabled: true,
+      mergeQueue: { state: "awaiting-checks", position: 2 },
+    },
+  },
+])("tells a merge from a merge queue entry: $expected", ({ queue, queued, expected }) =>
+  Effect.gen(function* () {
+    const pullRequest = Result.getOrThrow(
+      decodePullRequestJson(
+        JSON.stringify({
+          id: 1,
+          title: "Queue",
+          state: "OPEN",
+          queued,
+          source: { branch: { name: "feature" } },
+          destination: { branch: { name: "main" } },
+          created_on: "2026-09-16T00:00:00Z",
+          updated_on: "2026-09-16T00:00:00Z",
+          links: { html: { href: "https://bitbucket.org/acme/web/pull-requests/1" } },
+        }),
+      ),
+    );
+    const provider = yield* make.pipe(
+      Effect.provide(
+        Layer.mock(BitbucketPullRequestApi.BitbucketPullRequestApi)({
+          getPullRequest: () => Effect.succeed(pullRequest),
+          getMergeQueue: () => Effect.succeed(queue),
+          getMergeQueueEntry: () => Effect.succeed({ state: "awaiting-checks", position: 2 }),
+          getDiffStat: () => Effect.succeed({ additions: 0, deletions: 0, changedFiles: 0 }),
+          getMergeability: () => Effect.succeed("mergeable" as const),
+          listChecks: () => Effect.succeed([]),
+          getRepositoryPermission: () => Effect.succeed(true),
+        }),
+      ),
+    );
+    const detail = yield* provider.getChangeRequest({
+      cwd: "/repo",
+      repository: "acme/web",
+      host: "bitbucket.org",
+      number: 1,
+    });
+
+    expect(detail).toMatchObject(expected);
+    expect(detail.mergeQueue).toEqual(expected.mergeQueue);
+    expect(detail.mergeCapabilities.rebase).toBe(!expected.mergeQueueRequired);
   }),
 );
 

@@ -149,8 +149,9 @@ export const definition = defineSourceControl({
     isBitbucketHost(url.hostname) ? repositoryUrlFromPagePath(url, REPOSITORY_PAGE_PATH) : null,
   changeRequestUrlFromReferenceAutolink: () => null,
   // No endpoint reopens a declined pull request, and nothing documented moves one in or out of
-  // draft, so neither is offered rather than failing when pressed.
-  changeRequestActions: new Set(["merge", "close"] as const),
+  // draft, so neither is offered rather than failing when pressed. Bitbucket has no auto-merge,
+  // but a merge queue entry counts as one, and `disable-auto-merge` removes it.
+  changeRequestActions: new Set(["merge", "close", "disable-auto-merge"] as const),
   // Bitbucket has no checkout CLI.
   checkoutCommand: ({ number, headBranch, headRepositoryNameWithOwner }) =>
     headRepositoryNameWithOwner &&

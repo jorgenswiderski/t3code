@@ -14,6 +14,7 @@ import type {
   PullRequestComment,
   PullRequestCommit,
   PullRequestMergeability,
+  PullRequestMergeQueueEntry,
   PullRequestReviewThread,
   PullRequestReviewerCandidate,
   PullRequestState,
@@ -58,6 +59,7 @@ const RawPullRequestSchema = Schema.Struct({
   description: Schema.optional(Schema.NullOr(Schema.String)),
   state: Schema.optional(Schema.NullOr(Schema.String)),
   draft: Schema.optional(Schema.Boolean),
+  queued: Schema.optional(Schema.NullOr(Schema.Boolean)),
   author: Schema.optional(Schema.NullOr(RawUserSchema)),
   source: RawBranchSchema,
   destination: RawBranchSchema,
@@ -195,6 +197,16 @@ const RawMemberSchema = Schema.Struct({
   user: Schema.optional(Schema.NullOr(RawUserSchema)),
 });
 
+const RawMergeQueueSchema = Schema.Struct({
+  uuid: TrimmedNonEmptyString,
+  state: Schema.optional(Schema.NullOr(Schema.String)),
+});
+
+const RawMergeQueueEntrySchema = Schema.Struct({
+  status: Schema.optional(Schema.NullOr(Schema.String)),
+  rank: Schema.optional(Schema.NullOr(Schema.Int)),
+});
+
 const RawViewerSchema = Schema.Struct({
   nickname: Schema.optional(Schema.NullOr(Schema.String)),
   display_name: Schema.optional(Schema.NullOr(Schema.String)),
@@ -222,6 +234,8 @@ export interface BitbucketPullRequest {
   readonly baseSha: string | null;
   readonly state: PullRequestState;
   readonly isDraft: boolean;
+  /** Waiting in its destination branch's merge queue. */
+  readonly queued: boolean;
   /** Listings omit conflict state; detail reads use the conflicts endpoint. */
   readonly mergeability: PullRequestMergeability;
   readonly createdAt: string;
@@ -312,6 +326,7 @@ function toPullRequest(raw: typeof RawPullRequestSchema.Type): BitbucketPullRequ
     baseSha: trimmed(raw.destination.commit?.hash),
     state: toState(raw),
     isDraft: raw.draft ?? false,
+    queued: raw.queued ?? false,
     mergeability: "unknown",
     createdAt: toIsoUtc(raw.created_on),
     updatedAt: toIsoUtc(raw.updated_on),
@@ -327,6 +342,10 @@ function toPullRequest(raw: typeof RawPullRequestSchema.Type): BitbucketPullRequ
 const decodePage = decodeJsonResult(RawPageSchema);
 const decodePullRequestEntry = Schema.decodeUnknownExit(RawPullRequestSchema);
 const decodePullRequest = decodeJsonResult(RawPullRequestSchema);
+const decodeMergeQueues = decodeJsonResult(
+  Schema.Struct({ values: Schema.Array(RawMergeQueueSchema) }),
+);
+const decodeMergeQueueEntry = decodeJsonResult(RawMergeQueueEntrySchema);
 const decodeCommentEntry = Schema.decodeUnknownExit(RawCommentSchema);
 const decodeCommitEntry = Schema.decodeUnknownExit(RawCommitSchema);
 const decodeStatusEntry = Schema.decodeUnknownExit(RawStatusSchema);
@@ -744,5 +763,51 @@ export function decodeConflictsJson(
   const decoded = decodeConflicts(raw);
   return Result.isSuccess(decoded)
     ? Result.succeed(decoded.success.values.length === 0 ? "mergeable" : "conflicting")
+    : Result.fail(decoded.failure);
+}
+
+export interface BitbucketMergeQueue {
+  readonly id: string;
+  /** Whether merging into the branch goes through the queue. */
+  readonly required: boolean;
+}
+
+/** Expects the queues of one branch, which has at most one. */
+export function decodeMergeQueuesJson(
+  raw: string,
+): Result.Result<BitbucketMergeQueue | null, DecodeFailure> {
+  const decoded = decodeMergeQueues(raw);
+  if (!Result.isSuccess(decoded)) return Result.fail(decoded.failure);
+  const queues = decoded.success.values.map((queue) => ({
+    id: queue.uuid,
+    // A draining queue refuses new entries but still blocks a direct merge.
+    required: queue.state?.trim().toUpperCase() !== "INACTIVE",
+  }));
+  return Result.succeed(queues.find((queue) => queue.required) ?? queues[0] ?? null);
+}
+
+function toMergeQueueState(status: string | null | undefined): PullRequestMergeQueueEntry["state"] {
+  switch (status?.trim().toUpperCase()) {
+    case "PROCESSING":
+      return "awaiting-checks";
+    case "AWAITING_MERGE":
+    case "MERGE_IN_PROGRESS":
+      return "mergeable";
+    case "REMOVING":
+      return "unmergeable";
+    default:
+      return "queued";
+  }
+}
+
+export function decodeMergeQueueEntryJson(
+  raw: string,
+): Result.Result<PullRequestMergeQueueEntry, DecodeFailure> {
+  const decoded = decodeMergeQueueEntry(raw);
+  return Result.isSuccess(decoded)
+    ? Result.succeed({
+        state: toMergeQueueState(decoded.success.status),
+        position: Math.max(0, decoded.success.rank ?? 0),
+      })
     : Result.fail(decoded.failure);
 }

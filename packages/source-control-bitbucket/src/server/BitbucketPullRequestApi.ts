@@ -8,6 +8,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import type {
   PullRequestAction,
@@ -16,6 +17,7 @@ import type {
   PullRequestListState,
   PullRequestMergeMethod,
   PullRequestMergeability,
+  PullRequestMergeQueueEntry,
   PullRequestReviewCommentDraft,
   PullRequestReviewPosition,
   PullRequestReviewThread,
@@ -32,6 +34,8 @@ import {
   decodeCommitsJson,
   decodeConflictsJson,
   decodeDiffstatJson,
+  decodeMergeQueueEntryJson,
+  decodeMergeQueuesJson,
   decodePipelineJson,
   decodePipelineStepsJson,
   decodePullRequestJson,
@@ -42,6 +46,7 @@ import {
   decodeViewerJson,
   decodeWorkspaceMembersJson,
   type BitbucketDiffStat,
+  type BitbucketMergeQueue,
   type BitbucketPipeline,
   type BitbucketPullRequest,
   type BitbucketRawComment,
@@ -218,6 +223,18 @@ export class BitbucketPullRequestApi extends Context.Service<
       readonly number: number;
     }) => Effect.Effect<PullRequestMergeability, BitbucketPullRequestApiError>;
 
+    /** Null when the branch has no merge queue. */
+    readonly getMergeQueue: (input: {
+      readonly repository: string;
+      readonly branch: string;
+    }) => Effect.Effect<BitbucketMergeQueue | null, BitbucketPullRequestApiError>;
+
+    readonly getMergeQueueEntry: (input: {
+      readonly repository: string;
+      readonly queueId: string;
+      readonly number: number;
+    }) => Effect.Effect<PullRequestMergeQueueEntry, BitbucketPullRequestApiError>;
+
     readonly listComments: (input: {
       readonly repository: string;
       readonly number: number;
@@ -380,6 +397,10 @@ function updatedBeforeFilter(updatedBefore: string): string {
   });
 }
 
+// Bitbucket accepts a queued merge, and a removal from the queue, before the pull request shows it.
+const ACCEPTED_WRITE_POLL_INTERVAL = Duration.seconds(1);
+const ACCEPTED_WRITE_POLLS = 10;
+
 function mergeStrategy(method: PullRequestMergeMethod | undefined): string {
   switch (method) {
     case "squash":
@@ -513,6 +534,82 @@ export const make = Effect.gen(function* () {
             );
       }),
     );
+
+  const readPullRequest = (url: string) =>
+    readPage({
+      operation: "getPullRequest",
+      // Settlement needs `closed_on`, omitted by default.
+      url: `${url}?fields=%2Bclosed_on`,
+      decode: decodePullRequestJson,
+    });
+
+  /**
+   * The pull request once an accepted write shows on it. Undefined when that takes too long or
+   * cannot be read: the write itself went through, so neither is a failure.
+   */
+  const settledPullRequest = (
+    url: string,
+    settled: (pullRequest: BitbucketPullRequest) => boolean,
+  ) =>
+    readPullRequest(url).pipe(
+      Effect.repeat({
+        until: settled,
+        schedule: Schedule.spaced(ACCEPTED_WRITE_POLL_INTERVAL),
+        times: ACCEPTED_WRITE_POLLS,
+      }),
+      Effect.map((pullRequest) => (settled(pullRequest) ? pullRequest : undefined)),
+      Effect.orElseSucceed(() => undefined),
+    );
+
+  const mergeQueueOf = (input: { readonly repository: string; readonly branch: string }) =>
+    withRepository(input.repository, (path) =>
+      readPage({
+        operation: "getMergeQueue",
+        url: `${path}/merge-queues?target_branch=${encodeURIComponent(input.branch)}`,
+        decode: decodeMergeQueuesJson,
+      }),
+    );
+
+  const mergeQueueEntryUrl = (
+    path: string,
+    entry: { readonly queueId: string; readonly number: number },
+  ) => `${path}/merge-queues/${encodeURIComponent(entry.queueId)}/queue/${entry.number}`;
+
+  const leaveMergeQueue = Effect.fn("BitbucketPullRequestApi.leaveMergeQueue")(function* (input: {
+    readonly repository: string;
+    readonly number: number;
+    readonly path: string;
+    readonly pullRequest: string;
+  }) {
+    const current = yield* readPullRequest(input.pullRequest);
+    if (!current.queued) return current;
+    const queue = yield* mergeQueueOf({
+      repository: input.repository,
+      branch: current.baseBranch,
+    });
+    if (queue === null) {
+      return yield* new BitbucketPullRequestReadError({
+        operation: "getMergeQueue",
+        cause: "the pull request is queued but its branch has no merge queue",
+      });
+    }
+    yield* bitbucket
+      .request({
+        method: "DELETE",
+        url: mergeQueueEntryUrl(input.path, { queueId: queue.id, number: input.number }),
+      })
+      .pipe(
+        // It left the queue since it was read, which is what was asked for.
+        Effect.catchIf(
+          (error) => error._tag === "BitbucketResponseError" && error.status === 404,
+          () => Effect.void,
+        ),
+      );
+    return yield* settledPullRequest(
+      input.pullRequest,
+      ({ queued, state }) => !queued || state !== "open",
+    );
+  });
 
   /** Replies and parents can span pages; assemble threads after pagination. */
   const commentsPage = (input: {
@@ -827,12 +924,7 @@ export const make = Effect.gen(function* () {
 
     getPullRequest: Effect.fn("BitbucketPullRequestApi.getPullRequest")(function (input) {
       return withRepository(input.repository, (path) =>
-        readPage({
-          operation: "getPullRequest",
-          // Settlement needs `closed_on`, omitted by default.
-          url: `${path}/pullrequests/${input.number}?fields=%2Bclosed_on`,
-          decode: decodePullRequestJson,
-        }),
+        readPullRequest(`${path}/pullrequests/${input.number}`),
       );
     }),
 
@@ -888,6 +980,18 @@ export const make = Effect.gen(function* () {
           operation: "getMergeability",
           url: `${path}/pullrequests/${input.number}/conflicts`,
           decode: decodeConflictsJson,
+        }),
+      );
+    }),
+
+    getMergeQueue: Effect.fn("BitbucketPullRequestApi.getMergeQueue")(mergeQueueOf),
+
+    getMergeQueueEntry: Effect.fn("BitbucketPullRequestApi.getMergeQueueEntry")(function (input) {
+      return withRepository(input.repository, (path) =>
+        readPage({
+          operation: "getMergeQueueEntry",
+          url: mergeQueueEntryUrl(path, input),
+          decode: decodeMergeQueueEntryJson,
         }),
       );
     }),
@@ -1052,7 +1156,8 @@ export const make = Effect.gen(function* () {
     runAction: Effect.fn("BitbucketPullRequestApi.runAction")(function (input) {
       return withRepository(input.repository, (path) => {
         const pullRequest = `${path}/pullrequests/${input.number}`;
-        // Both reply with the pull request; a merge that runs long replies with a task instead.
+        // Merging and declining reply with the pull request. A merge that runs long or joins a
+        // merge queue replies before it takes effect, without one.
         const reply = Effect.map((response: { readonly body: string }) => {
           const decoded = decodePullRequestJson(response.body);
           return Result.isSuccess(decoded) ? decoded.success : undefined;
@@ -1064,7 +1169,20 @@ export const make = Effect.gen(function* () {
               url: `${pullRequest}/merge`,
               body: JSON.stringify({ merge_strategy: mergeStrategy(input.mergeMethod) }),
             })
-            .pipe(reply);
+            .pipe(
+              reply,
+              Effect.filterOrElse(
+                (merged) => merged !== undefined,
+                () =>
+                  settledPullRequest(
+                    pullRequest,
+                    ({ queued, state }) => queued || state !== "open",
+                  ),
+              ),
+            );
+        }
+        if (input.action === "disable-auto-merge") {
+          return leaveMergeQueue({ ...input, path, pullRequest });
         }
         return bitbucket.request({ method: "POST", url: `${pullRequest}/decline` }).pipe(reply);
       });

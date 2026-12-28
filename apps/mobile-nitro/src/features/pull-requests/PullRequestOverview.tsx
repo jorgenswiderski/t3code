@@ -579,13 +579,16 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
           ? m(msg("Couldn't check stack membership. Refresh before merging."))
           : m(msg("Checking stack membership…"))
         : null);
+  const joinsMergeQueue = pr.mergeQueueRequired === true && stack.stack === null;
   const canMerge = !pr.mergeQueue && !busy && method !== undefined && reason === null;
   const label = method
     ? scope && scope.layers.length > 1
       ? m(
           msg`${select({ kind: mergeMethodKind(method) }, { squash: part`Squash and merge stack (${{ count: scope.layers.length }})`, merge: part`Create a merge commit stack (${{ count: scope.layers.length }})`, rebase: part`Rebase and merge stack (${{ count: scope.layers.length }})`, other: part`Fast-forward merge stack (${{ count: scope.layers.length }})` })}`,
         )
-      : m(MERGE_METHOD_LABELS[method])
+      : joinsMergeQueue
+        ? m(msg("Add to merge queue"))
+        : m(MERGE_METHOD_LABELS[method])
     : m(msg("Merge unavailable"));
   const nextAction =
     pr.state === "closed" ? "reopen" : pr.state === "open" && pr.isDraft ? "ready" : null;
@@ -622,9 +625,12 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
               }
             : pr.mergeQueue
               ? {
-                  label: m(
-                    msg`Queued (#${{ position: pr.mergeQueue.position }}, ${select({ state: pr.mergeQueue.state }, { queued: "waiting", mergeable: "ready to merge", unmergeable: "cannot merge", locked: "locked", other: "awaiting checks" })})`,
-                  ),
+                  label:
+                    pr.mergeQueue.position === 0
+                      ? m(msg("In merge queue"))
+                      : m(
+                          msg`Queued (#${{ position: pr.mergeQueue.position }}, ${select({ state: pr.mergeQueue.state }, { queued: "waiting", mergeable: "ready to merge", unmergeable: "cannot merge", locked: "locked", other: "awaiting checks" })})`,
+                        ),
                   icon: "clock",
                 }
               : pr.mergeability === "conflicting"
@@ -740,9 +746,11 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
           ? m(
               msg`${plural({ count: scope.layers.length }, { one: part`Merge ${{ count: scope.layers.length }} stack layers?`, other: part`Merge ${{ count: scope.layers.length }} stack layers?` })}`,
             )
-          : m(
-              msg`Merge ${select({ term: termKind }, { mr: "merge request", cr: "change request", other: "pull request" })}?`,
-            )
+          : joinsMergeQueue
+            ? m(msg("Add to merge queue?"))
+            : m(
+                msg`Merge ${select({ term: termKind }, { mr: "merge request", cr: "change request", other: "pull request" })}?`,
+              )
         : action === "enable-auto-merge"
           ? m(msg("Enable auto-merge?"))
           : pr.mergeQueue
@@ -765,9 +773,13 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
               ? m(
                   msg`Stop the provider from automatically merging this ${select({ term: termKind }, { mr: "merge request", cr: "change request", other: "pull request" })}.`,
                 )
-              : m(
-                  msg`Merge #${{ number: pr.number }} into ${{ branch: pr.baseBranch }} using ${select({ kind }, { squash: "squash", merge: "merge", rebase: "rebase", fastForward: "fast-forward", other: part`${{ method: method ?? "" }}` })}.`,
-                );
+              : joinsMergeQueue
+                ? m(
+                    msg`Add #${{ number: pr.number }} to the merge queue for ${{ branch: pr.baseBranch }}. It merges once the queue's checks pass.`,
+                  )
+                : m(
+                    msg`Merge #${{ number: pr.number }} into ${{ branch: pr.baseBranch }} using ${select({ kind }, { squash: "squash", merge: "merge", rebase: "rebase", fastForward: "fast-forward", other: part`${{ method: method ?? "" }}` })}.`,
+                  );
     void confirmAction({
       title,
       message,

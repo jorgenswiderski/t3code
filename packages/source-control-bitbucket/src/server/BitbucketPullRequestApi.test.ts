@@ -1,6 +1,9 @@
 import { afterEach, assert, expect, it, vi } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as BitbucketApi from "./BitbucketApi.ts";
 import * as BitbucketPullRequestApi from "./BitbucketPullRequestApi.ts";
@@ -265,6 +268,39 @@ layer("BitbucketPullRequestApi.layer", (it) => {
         method: "POST",
         url: "/repositories/acme/web/pullrequests/7/comments",
         body: '{"content":{"raw":"true"}}',
+      });
+    }),
+  );
+
+  it.effect("waits for the pull request to show that it joined or left the merge queue", () =>
+    Effect.gen(function* () {
+      const firstRead = yield* Deferred.make<void>();
+      const queuedPerRead = [false, true, true, false];
+      mockedRequest.mockImplementation(({ method, url }) =>
+        Effect.gen(function* () {
+          if (method !== "GET") return response("");
+          if (url.includes("/merge-queues")) {
+            return response(valuePage([{ uuid: "{queue}", state: "ACTIVE" }]));
+          }
+          yield* Deferred.succeed(firstRead, undefined);
+          return response(pullRequestJson({ queued: queuedPerRead.shift() }));
+        }),
+      );
+      const api = yield* BitbucketPullRequestApi.BitbucketPullRequestApi;
+      const target = { repository: "acme/web", number: 7 };
+
+      const merge = yield* Effect.forkChild(api.runAction({ ...target, action: "merge" }));
+      yield* Deferred.await(firstRead);
+      yield* TestClock.adjust("1 second");
+      expect(yield* Fiber.join(merge)).toMatchObject({ state: "open", queued: true });
+
+      expect(yield* api.runAction({ ...target, action: "disable-auto-merge" })).toMatchObject({
+        state: "open",
+        queued: false,
+      });
+      expect(mockedRequest.mock.calls.map(([request]) => request)).toContainEqual({
+        method: "DELETE",
+        url: "/repositories/acme/web/merge-queues/%7Bqueue%7D/queue/7",
       });
     }),
   );

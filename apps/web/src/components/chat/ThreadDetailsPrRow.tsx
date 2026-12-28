@@ -184,6 +184,7 @@ export function ThreadDetailsPrRow({
     // The row shows no diff, so a merge lands the head it had when the confirmation opened.
     headSha: armedMergeHead ?? detail?.headSha,
     terminology,
+    inMergeQueue: detail?.mergeQueue !== undefined,
     onSuccess: () => {
       checksQuery.refresh();
       onActed?.();
@@ -206,6 +207,7 @@ export function ThreadDetailsPrRow({
   if (confirmingMerge && rowAction !== "merge") {
     setConfirmingMerge(false);
   }
+  const mergeQueueRequired = detail?.mergeQueueRequired === true;
   const conflicting = isPullRequestConflicting(detail);
   const checksState = detail === null ? "none" : classifyPullRequestChecks(detail.checks);
   const checksRollup = detail === null ? null : pullRequestChecksState(detail.checks);
@@ -491,34 +493,48 @@ export function ThreadDetailsPrRow({
             }
           : rowAction === "merge"
             ? {
-                label: gt({ context: "verb, merges a pull request" })`Merge`,
-                pendingLabel: gt`Merging...`,
-                pending: actionPending,
+                label: mergeQueueRequired
+                  ? gt`Add to queue`
+                  : gt({ context: "verb, merges a pull request" })`Merge`,
+                pendingLabel: mergeQueueRequired ? gt`Adding to queue...` : gt`Merging...`,
+                pending: pendingAction === "merge",
                 destructive: false,
                 suffix: null,
-                tooltip: gt`Merge this ${select(
-                  { term },
-                  {
-                    mr: "merge request",
-                    cr: "change request",
-                    other: "pull request",
-                  },
-                )} (${select(
-                  { method: mergeMethodKey },
-                  {
-                    merge: "merge",
-                    squash: "squash",
-                    rebase: "rebase",
-                    fastForward: "fast-forward",
-                    other: "merge",
-                  },
-                )})`,
+                tooltip: mergeQueueRequired
+                  ? gt`Add to merge queue`
+                  : gt`Merge this ${select(
+                      { term },
+                      {
+                        mr: "merge request",
+                        cr: "change request",
+                        other: "pull request",
+                      },
+                    )} (${select(
+                      { method: mergeMethodKey },
+                      {
+                        merge: "merge",
+                        squash: "squash",
+                        rebase: "rebase",
+                        fastForward: "fast-forward",
+                        other: "merge",
+                      },
+                    )})`,
                 onClick: () => {
                   setArmedMergeHead(detail?.headSha);
                   setConfirmingMerge(true);
                 },
               }
-            : null;
+            : rowAction === "leave-merge-queue"
+              ? {
+                  label: gt`Remove from queue`,
+                  pendingLabel: gt`Remove from queue`,
+                  pending: false,
+                  destructive: false,
+                  suffix: null,
+                  tooltip: gt`Remove from merge queue`,
+                  onClick: () => void perform("disable-auto-merge"),
+                }
+              : null;
 
   const watching =
     onStopWatching !== undefined && (detail?.state ?? pr?.state ?? "open") === "open";
@@ -658,26 +674,30 @@ export function ThreadDetailsPrRow({
           <AlertDialogPopup>
             <AlertDialogHeader>
               <AlertDialogTitle>
-                {gt`Merge ${select(
-                  { term },
-                  {
-                    mr: "merge request",
-                    cr: "change request",
-                    other: "pull request",
-                  },
-                )}?`}
+                {mergeQueueRequired
+                  ? gt`Add to merge queue?`
+                  : gt`Merge ${select(
+                      { term },
+                      {
+                        mr: "merge request",
+                        cr: "change request",
+                        other: "pull request",
+                      },
+                    )}?`}
               </AlertDialogTitle>
               <AlertDialogDescription>
-                {gt`This merges #${{ number }} using ${select(
-                  { method: mergeMethodKey },
-                  {
-                    merge: "merge",
-                    squash: "squash",
-                    rebase: "rebase",
-                    fastForward: "fast-forward",
-                    other: "merge",
-                  },
-                )}.`}
+                {mergeQueueRequired
+                  ? gt`This adds #${{ number }} to the merge queue for ${{ branch: detail?.baseBranch ?? "" }}. It merges once the queue's checks pass.`
+                  : gt`This merges #${{ number }} using ${select(
+                      { method: mergeMethodKey },
+                      {
+                        merge: "merge",
+                        squash: "squash",
+                        rebase: "rebase",
+                        fastForward: "fast-forward",
+                        other: "merge",
+                      },
+                    )}.`}
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
@@ -692,7 +712,11 @@ export function ThreadDetailsPrRow({
                   void perform("merge", selectedMergeMethod);
                 }}
               >
-                <T context="verb, merges a pull request">Merge</T>
+                {mergeQueueRequired ? (
+                  <T>Add to queue</T>
+                ) : (
+                  <T context="verb, merges a pull request">Merge</T>
+                )}
               </Button>
             </AlertDialogFooter>
           </AlertDialogPopup>

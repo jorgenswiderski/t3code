@@ -24118,5 +24118,27 @@
   "1b50c1f121dd19e0": "Equal",
   "ecd603436a90fadb": "Down",
   "1f03b4092775be48": "Double down",
-  "b4cf7ae5118e3322": "No glyph"
+  "b4cf7ae5118e3322": "No glyph",
+  "ca7beefc67c1d98b": "Zur Warteschlange hinzufügen",
+  "fa54db572ca2cffb": "Wird zur Warteschlange hinzugefügt...",
+  "e89678b669dfcfed": "Zur Merge-Warteschlange hinzufügen",
+  "c868b348e6b2f4b0": "Aus der Warteschlange entfernen",
+  "a71c84e5d59dd383": "Aus der Merge-Warteschlange entfernen",
+  "77208cc9c5960ded": "Zur Merge-Warteschlange hinzufügen?",
+  "0c0cba5f9678c260": [
+    "#",
+    ["number"],
+    " wird zur Merge-Warteschlange für ",
+    ["branch"],
+    " hinzugefügt. Der Merge erfolgt, sobald die Prüfungen der Warteschlange bestanden sind."
+  ],
+  "2151df6aaeed56e9": "Zur Warteschlange hinzufügen",
+  "615a24792963391c": ["Zur Merge-Warteschlange hinzufügen (", ["method"], ")"],
+  "d603be1e3fdd7ecf": "Konnte nicht zur Merge-Warteschlange hinzugefügt werden",
+  "548d6a951b5ccd47": "Konnte nicht aus der Merge-Warteschlange entfernt werden",
+  "0f5c1ca5849caee7": "In der Merge-Warteschlange",
+  "dc45b6793a1116c9": "Hinzufügen bestätigen?",
+  "de3f1ddaa50a9b8c": "Aus der Merge-Warteschlange entfernt",
+  "1aa05ba2c24a64f4": "Entfernen aus der Merge-Warteschlange angefordert",
+  "a0a6f2cb100f5d52": "Zur Merge-Warteschlange hinzugefügt"
 }

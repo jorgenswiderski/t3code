@@ -240,9 +240,12 @@ export function usePullRequestActionRunner({
   onSuccess,
   onFailure,
   resolveMergeMethod,
+  inMergeQueue = false,
 }: {
   environmentId: EnvironmentId;
   reference: PullRequestRef | null;
+  /** Turning off auto-merge then means leaving the queue. */
+  inMergeQueue?: boolean;
   /** The head on screen, which a merge is pinned to. */
   headSha?: string | undefined;
   onFailure?: (action: PullRequestAction) => void;
@@ -287,10 +290,13 @@ export function usePullRequestActionRunner({
     });
     pendingRef.current.delete(actionKey);
     setPendingActions(new Map(pendingRef.current));
+    const leavesMergeQueue = action === "disable-auto-merge" && inMergeQueue;
     if (result._tag === "Failure") {
       toastManager.add({
         type: "error",
-        title: actionFailureLabels(changeRequestTermKind(terminology), m)[action],
+        title: leavesMergeQueue
+          ? m(msg("Could not remove this from the merge queue"))
+          : actionFailureLabels(changeRequestTermKind(terminology), m)[action],
         description: readableFailure(
           squashAtomCommandFailure(result),
           actionFailureHints(changeRequestTermKind(terminology), m)[action],
@@ -301,7 +307,13 @@ export function usePullRequestActionRunner({
     }
     toastManager.add({
       type: "success",
-      title: actionSuccessLabels(changeRequestTermKind(terminology), m)[action],
+      title: leavesMergeQueue
+        ? result.value?.state === "open" && !result.value.mergeQueue
+          ? m(msg("Removed from merge queue"))
+          : m(msg("Merge queue removal requested"))
+        : action === "merge" && result.value?.mergeQueue
+          ? m(msg("Added to merge queue"))
+          : actionSuccessLabels(changeRequestTermKind(terminology), m)[action],
     });
     onSuccess?.(action, result.value);
   };

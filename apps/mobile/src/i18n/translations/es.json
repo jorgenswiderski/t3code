@@ -14636,5 +14636,15 @@
   "11b6c61ba60385b8": "Tool calls from these servers show as plain tool rows instead of apps.",
   "7d4f366a226f8c18": "Show",
   "9af94b1622e7b8a0": ["Show apps from ", ["server"]],
-  "00db847480faf765": "Apps from all MCP servers show inline. Hide a server from its app card."
+  "00db847480faf765": "Apps from all MCP servers show inline. Hide a server from its app card.",
+  "e89678b669dfcfed": "Añadir a la cola de fusión",
+  "0f5c1ca5849caee7": "En la cola de fusión",
+  "77208cc9c5960ded": "¿Añadir a la cola de fusión?",
+  "8cf64180f3d08088": [
+    "Se añadirá #",
+    ["number"],
+    " a la cola de fusión de ",
+    ["branch"],
+    ". Se fusionará cuando pasen las comprobaciones de la cola."
+  ]
 }
