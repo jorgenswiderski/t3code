@@ -306,6 +306,40 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
     );
   });
 
+  it.effect("asks for the user beside a PR watch until they write, across wake turns", () => {
+    const story = Story.make({ name: "lifecycle-needs-user-reply" });
+    const t1 = Thread.ref("needs-user-reply");
+    const environmentId = EnvironmentId.make("environment:needs-user-reply");
+    const showsPhase = (phase: "waiting_for_input" | "running") =>
+      Story.shell(t1, (shell) => {
+        assert.equal(
+          projectThreadAwarenessV2({ environmentId, project: { title: "Project" }, thread: shell })
+            ?.phase,
+          phase,
+        );
+      });
+    return story(
+      Story.runningTurn(t1, "ship the PR"),
+      Story.when(Thread.watchPr(t1, 7)),
+      Story.when(Thread.updateMetadata(t1, { needsUserReply: true })),
+      Story.emit(Provider.assistantMessage(t1, "A or B?")),
+      Story.emit(Provider.turnCompleted(t1)),
+      showsPhase("waiting_for_input"),
+
+      Story.when(
+        Thread.send(t1, "checks failed", { createdBy: "agent", creationSource: "server" }),
+      ),
+      Story.turnStarts(t1, "checks failed"),
+      Story.emit(Provider.turnCompleted(t1)),
+      showsPhase("waiting_for_input"),
+
+      Story.when(Thread.send(t1, "B")),
+      Story.turnStarts(t1, "B"),
+      Story.emit(Provider.turnCompleted(t1)),
+      showsPhase("running"),
+    );
+  });
+
   it.effect(
     "dates completion at background-work release rather than the earlier root turn end",
     () => {

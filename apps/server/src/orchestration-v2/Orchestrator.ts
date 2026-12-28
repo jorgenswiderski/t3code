@@ -6055,6 +6055,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return {
             ...thread,
             ...(command.title === undefined ? {} : { title: command.title, titleRenamed: true }),
+            // A repeated mark keeps its time, so it neither alerts again nor ends a snooze.
+            ...(command.needsUserReply === undefined
+              ? {}
+              : {
+                  needsUserReplySince: command.needsUserReply
+                    ? (thread.needsUserReplySince ?? now)
+                    : null,
+                }),
             ...(command.limitRecovery === undefined ? {} : { limitRecovery }),
             ...(command.limitRecovery !== undefined &&
             limitRecovery?.snooze === true &&
@@ -8687,6 +8695,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerInstanceId: thread.providerInstanceId,
         occurredAt: now,
         payload: thread,
+      });
+      projection = applyToProjection(projection, event);
+    }
+    if (
+      projection.thread.needsUserReplySince != null &&
+      command.createdBy === "user" &&
+      !automaticWake &&
+      !isNativeMaintenanceCommand(command)
+    ) {
+      const now = yield* DateTime.now;
+      const event = yield* emit(
+        events,
+        command,
+      )({
+        type: "thread.metadata-updated",
+        threadId: command.threadId,
+        providerInstanceId: projection.thread.providerInstanceId,
+        occurredAt: now,
+        payload: { ...projection.thread, needsUserReplySince: null, updatedAt: now },
       });
       projection = applyToProjection(projection, event);
     }

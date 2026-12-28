@@ -8,6 +8,7 @@ import type {
   ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import { isOrchestrationV2WorkActive, RunId } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Predicate from "effect/Predicate";
 
 import { resolveT3McpToolId } from "./t3McpToolPresentation.ts";
@@ -300,6 +301,7 @@ export function derivePendingBackgroundWork(input: {
   /** Excludes rolled-back runs; optional only when the caller already filtered them, as SQL shell reads do. */
   readonly runs?: ReadonlyArray<PendingBackgroundWorkRun>;
   readonly pullRequests?: ReadonlyArray<PendingBackgroundWorkPullRequest> | undefined;
+  readonly needsUserReplySince?: DateTime.Utc | null | undefined;
 }): ReadonlyArray<PendingBackgroundWorkTask> {
   const hasActiveRun =
     input.hasActiveRun ??
@@ -360,7 +362,7 @@ export function derivePendingBackgroundWork(input: {
 
   // Follow-up tasks can share a child thread; the pending list counts agents, not messages.
   const childKeys = new Set<string>();
-  return Array.from(byTaskId.values()).filter((task) => {
+  const tasks = Array.from(byTaskId.values()).filter((task) => {
     if (task.kind !== "subagent") return true;
     const childKey = task.childThreadId ?? remoteChildKeyByTaskId.get(task.taskId);
     if (childKey === undefined) return true;
@@ -368,7 +370,21 @@ export function derivePendingBackgroundWork(input: {
     childKeys.add(childKey);
     return true;
   });
+  // With nothing else to wait on, the finished turn already leaves Working.
+  return input.needsUserReplySince == null || !backgroundWorkHoldsCompletion(tasks)
+    ? tasks
+    : [...tasks, userReplyTask(input.needsUserReplySince)];
 }
+
+/** The user's answer, as work the agent waits on, so a wait beside it cannot hide the thread. */
+const userReplyTask = (since: DateTime.Utc): PendingBackgroundWorkTask => ({
+  taskId: "user-reply",
+  description: "Your reply",
+  kind: "background_task",
+  awaited: true,
+  needsUserAction: true,
+  needsUserActionAt: DateTime.formatIso(since),
+});
 
 /** Active subagents currently running on a thread, whether or not the parent run is still active. */
 export function deriveRunningSubagentCount(input: {

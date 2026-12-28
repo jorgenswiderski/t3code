@@ -2407,6 +2407,7 @@ export function threadShellFromProjection(
     activeProviderThreadId: projection.thread.activeProviderThreadId,
     runs,
     pullRequests: projection.thread.pullRequests,
+    needsUserReplySince: projection.thread.needsUserReplySince,
   });
   const runningSubagentCount = deriveRunningSubagentCount({
     latestRun,
@@ -12533,6 +12534,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     activeProviderThreadId: thread.activeProviderThreadId,
                     hasActiveRun: false,
                     pullRequests: thread.pullRequests,
+                    needsUserReplySince: thread.needsUserReplySince,
                   }),
                 } satisfies ProjectionSettlementCandidate;
               }),
@@ -12842,6 +12844,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             activeProviderThreadId: thread.activeProviderThreadId,
             hasActiveRun: row.active_run_id !== null,
             pullRequests: thread.pullRequests,
+            needsUserReplySince: thread.needsUserReplySince,
           }),
         ];
         // A row this build cannot decode reads as "no usage" rather than
