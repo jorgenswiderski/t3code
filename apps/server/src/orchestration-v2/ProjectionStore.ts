@@ -13151,6 +13151,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           WHERE json_type(link.value, '$.watch') IS NOT NULL
         )
         ELSE 0 END
+      -- Settling clears an open ask and children cannot have one, so only the other threads
+      -- read their payload.
+      OR CASE WHEN ${indexedField("$.settledAt")} IS NULL
+          AND ${indexedField("$.lineage.relationshipToParent")} IS NOT 'subagent'
+        THEN ${indexedField("$.needsUserReplySince")} IS NOT NULL
+        ELSE 0 END
     `;
 
     // Match the active shell index, whose lineage omits workflowStep.
