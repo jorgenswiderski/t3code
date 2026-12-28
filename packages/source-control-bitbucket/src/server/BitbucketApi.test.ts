@@ -1,5 +1,6 @@
 import { SecretProviderId, SourceControlProviderKind } from "@t3tools/contracts";
 import { assert, it, vi } from "@effect/vitest";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as DateTime from "effect/DateTime";
@@ -151,7 +152,7 @@ function makeLayer(input: {
       ),
     ),
     Layer.provideMerge(TestSourceControlHost.layer({ git: { ...git, remotes: resolve } })),
-    Layer.provideMerge(NodeServices.layer),
+    Layer.provideMerge(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
   );
 
   return { execute, git: gitMock, resolve, listRemotes, layer };
@@ -705,6 +706,33 @@ it.effect("prefers credentials saved in settings over the environment, without a
     );
     assert.strictEqual(error._tag, "SettingsSecretUnresolvedError");
     assert.strictEqual(execute.mock.calls.length, requests);
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("keeps a verified operation on its credential when the saved token changes", () => {
+  const { execute, layer } = makeLayer({ response: () => Response.json({}) });
+  const authorizations = () =>
+    execute.mock.calls.map(([request]) => request.headers.authorization ?? null);
+
+  return Effect.gen(function* () {
+    const bitbucket = yield* BitbucketApi.BitbucketApi;
+    const settings = yield* TestSourceControlHost.TestSourceControlHostSettings;
+    const save = (accessToken: string) =>
+      settings.update({ sourceControlHosts: { bitbucket: { accessToken } } });
+    const read = bitbucket.request({ method: "GET", url: "/user" });
+    const merge = bitbucket.request({ method: "POST", url: "/merge" });
+
+    yield* save("first");
+    const pinned = yield* bitbucket.withPinnedCredential((fingerprint) =>
+      read.pipe(Effect.andThen(save("second")), Effect.andThen(merge), Effect.as(fingerprint)),
+    );
+    const next = yield* bitbucket.withPinnedCredential((fingerprint) =>
+      merge.pipe(Effect.as(fingerprint)),
+    );
+
+    assert.deepStrictEqual(authorizations(), ["Bearer first", "Bearer first", "Bearer second"]);
+    assert.notStrictEqual(pinned, next);
+    assert.notInclude(pinned, "first");
   }).pipe(Effect.provide(layer));
 });
 

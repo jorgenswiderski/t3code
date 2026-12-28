@@ -43,6 +43,7 @@ import {
   decodeRepositoryPermissionJson,
   decodeStatusesJson,
   decodeViewerAccountJson,
+  decodeViewerIdentityJson,
   decodeViewerJson,
   decodeWorkspaceMembersJson,
   type BitbucketDiffStat,
@@ -50,6 +51,8 @@ import {
   type BitbucketPipeline,
   type BitbucketPullRequest,
   type BitbucketRawComment,
+  type BitbucketViewerIdentity,
+  type DecodeFailure,
 } from "./bitbucketPullRequestJson.ts";
 import {
   tailLogLines,
@@ -137,6 +140,8 @@ const MAX_LIST_PAGES = 10;
 const CONVERSATION_PAGE_SIZE = 50;
 const CONVERSATION_PAGES = 10;
 const DIFF_MAX_BYTES = 8 * 1024 * 1024;
+const VERIFIED_IDENTITY_CAPACITY = 16;
+const VERIFIED_IDENTITY_TTL = Duration.minutes(10);
 /** Must expire before the caller's version cache so refreshes reach Bitbucket. */
 const REVISION_PATCH_TTL = Duration.seconds(5);
 const REVISION_PATCH_CAPACITY = 16;
@@ -173,6 +178,13 @@ export class BitbucketPullRequestApi extends Context.Service<
   BitbucketPullRequestApi,
   {
     readonly getViewer: () => Effect.Effect<string, BitbucketPullRequestApiError>;
+
+    /** Every request inside `use` is sent with the credential whose account was verified. */
+    readonly withVerifiedCredential: <A, E, R>(
+      use: (
+        identity: BitbucketViewerIdentity & { readonly credentialFingerprint: string },
+      ) => Effect.Effect<A, E, R>,
+    ) => Effect.Effect<A, E | BitbucketPullRequestApiError, R>;
 
     readonly listPullRequests: (input: {
       readonly repository: string;
@@ -723,9 +735,9 @@ export const make = Effect.gen(function* () {
   const membersUrl = (workspace: string) =>
     `/workspaces/${encodeURIComponent(workspace)}/members?pagelen=${MAX_PAGE_SIZE}`;
 
-  const readViewer = (decode: typeof decodeViewerJson) =>
+  const readViewer = <A>(decode: (raw: string) => Result.Result<A | null, DecodeFailure>) =>
     Effect.suspend(() => bitbucket.request({ method: "GET", url: "/user" })).pipe(
-      Effect.flatMap((response): Effect.Effect<string, BitbucketPullRequestApiError> => {
+      Effect.flatMap((response): Effect.Effect<A, BitbucketPullRequestApiError> => {
         const decoded = decode(response.body);
         if (!Result.isSuccess(decoded)) {
           return Effect.fail(
@@ -739,6 +751,15 @@ export const make = Effect.gen(function* () {
     );
   const viewer = readViewer(decodeViewerJson);
   const viewerAccount = readViewer(decodeViewerAccountJson);
+
+  // Keyed by credential, and read under the pin, so a settings change cannot mislabel an account.
+  const verifiedIdentities = yield* Cache.makeWith(
+    (_credentialFingerprint: string) => readViewer(decodeViewerIdentityJson),
+    {
+      capacity: VERIFIED_IDENTITY_CAPACITY,
+      timeToLive: (exit) => (Exit.isSuccess(exit) ? VERIFIED_IDENTITY_TTL : Duration.zero),
+    },
+  );
 
   const allMembers = (workspace: string) =>
     itemPages({
@@ -896,6 +917,16 @@ export const make = Effect.gen(function* () {
     getViewer: Effect.fn("BitbucketPullRequestApi.getViewer")(function () {
       return viewer;
     }),
+
+    withVerifiedCredential: Effect.fn("BitbucketPullRequestApi.withVerifiedCredential")(
+      function (use) {
+        return bitbucket.withPinnedCredential((credentialFingerprint) =>
+          Cache.get(verifiedIdentities, credentialFingerprint).pipe(
+            Effect.flatMap((identity) => use({ ...identity, credentialFingerprint })),
+          ),
+        );
+      },
+    ),
 
     listPullRequests: Effect.fn("BitbucketPullRequestApi.listPullRequests")(function (input) {
       return withRepository(input.repository, (path) => {

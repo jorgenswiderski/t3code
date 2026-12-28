@@ -357,7 +357,7 @@ const decodeViewer = decodeJsonResult(RawViewerSchema);
 const decodeConflicts = decodeJsonResult(RawPageSchema);
 const decodeRepositoryPermissions = decodeJsonResult(RawRepositoryPermissionsSchema);
 
-type DecodeFailure = Cause.Cause<Schema.SchemaError>;
+export type DecodeFailure = Cause.Cause<Schema.SchemaError>;
 
 export interface BitbucketPage<A> {
   readonly items: ReadonlyArray<A>;
@@ -395,6 +395,21 @@ export function decodeViewerJson(raw: string): Result.Result<string | null, Deco
   return Result.isSuccess(decoded)
     ? Result.succeed(trimmed(decoded.success.nickname) ?? trimmed(decoded.success.display_name))
     : Result.fail(decoded.failure);
+}
+
+export interface BitbucketViewerIdentity {
+  readonly accountId: string;
+  readonly viewer: string;
+}
+
+export function decodeViewerIdentityJson(
+  raw: string,
+): Result.Result<BitbucketViewerIdentity | null, DecodeFailure> {
+  return Result.all([decodeViewerAccountJson(raw), decodeViewerJson(raw)]).pipe(
+    Result.map(([accountId, viewer]) =>
+      accountId === null || viewer === null ? null : { accountId, viewer },
+    ),
+  );
 }
 
 /** Nicknames are not unique, so anything keyed by account uses this. */
