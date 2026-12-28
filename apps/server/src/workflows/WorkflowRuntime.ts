@@ -3,10 +3,6 @@
 // not keeps its last good version running. With no definitions there is no engine, unless runs
 // from before are kept: then one with nothing registered serves their history.
 import * as NodeAsyncHooks from "node:async_hooks";
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- the CommonJS cache is cleared in the same tick as the import.
-import * as NodeFS from "node:fs";
-import * as NodeModule from "node:module";
-import * as NodeURL from "node:url";
 
 import type {
   WorkflowDefinitionChangeResult,
@@ -34,6 +30,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { watchDirectoryPath } from "../watchDirectoryReplacements.ts";
+import { importFresh } from "./definitionModules.ts";
 import { engineTag, text, type WorkflowDefinition } from "./workflow.ts";
 import type * as WorkflowEngine from "./WorkflowEngine.ts";
 import * as WorkflowAgentThreads from "./WorkflowAgentThreads.ts";
@@ -106,55 +103,6 @@ interface Evaluation {
   open: boolean;
 }
 const evaluating = new NodeAsyncHooks.AsyncLocalStorage<Evaluation>();
-// Counts loads across runtimes: one started again would otherwise get back the modules of the last.
-let loads = 0;
-const required = NodeModule.createRequire(import.meta.url);
-
-// A load's `?n` reaches only the file itself, so a file it imports would keep its first version.
-// Packages keep theirs: they do not change while the server runs.
-let reloadingImports: NodeModule.ModuleHooks | undefined;
-/** The local files each load imported or failed to find, by its `?n`, so a rescan sees a helper change. */
-const importsOf = new Map<string, Set<string>>();
-const reloadImports = () => {
-  reloadingImports ??= NodeModule.registerHooks({
-    resolve(specifier, context, next) {
-      const load = context.parentURL?.startsWith("file:")
-        ? /\?\d+$/.exec(context.parentURL)?.[0]
-        : undefined;
-      let resolved: ReturnType<typeof next>;
-      try {
-        resolved = next(specifier, context);
-      } catch (error) {
-        // A local file not created yet: kept with the rest, so creating it reaches the rescan.
-        if (load !== undefined && /^\.{0,2}\//.test(specifier)) {
-          importsOf.get(load)?.add(NodeURL.fileURLToPath(new URL(specifier, context.parentURL)));
-        }
-        throw error;
-      }
-      if (
-        load === undefined ||
-        !resolved.url.startsWith("file:") ||
-        resolved.url.includes("?") ||
-        resolved.url.includes("/node_modules/")
-      ) {
-        return resolved;
-      }
-      importsOf.get(load)?.add(NodeURL.fileURLToPath(resolved.url));
-      return { ...resolved, url: resolved.url + load };
-    },
-  });
-};
-
-/** A file with no `import` or `export` loads as CommonJS, which Node keeps by path, not address. */
-const forget = (file: string) => {
-  delete required.cache[file];
-  try {
-    delete required.cache[NodeFS.realpathSync(file)];
-  } catch {
-    // Gone already, so nothing can be kept under its real path either.
-  }
-};
-
 const within = <A>(work: Promise<A>, ms: number): Promise<A | undefined> => {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<undefined>((resolve) => {
@@ -164,7 +112,11 @@ const within = <A>(work: Promise<A>, ms: number): Promise<A | undefined> => {
   return Promise.race([work, late]).finally(() => clearTimeout(timer));
 };
 
-const evaluate = async (url: string, evaluation: Evaluation): Promise<ReadonlyArray<unknown>> => {
+const evaluate = async (
+  file: string,
+  evaluation: Evaluation,
+  imports: Set<string>,
+): Promise<ReadonlyArray<unknown>> => {
   const api = await import("./api.ts");
   const { Duration, Effect: effect, Option: option, Schedule, Schema: schema, ...t3 } = api;
   const workflow = ((...input: Parameters<typeof api.workflow>) => {
@@ -186,7 +138,7 @@ const evaluate = async (url: string, evaluation: Evaluation): Promise<ReadonlyAr
     Duration,
     Schedule,
   });
-  const loaded = (await evaluating.run(evaluation, () => import(url))) as {
+  const loaded = (await evaluating.run(evaluation, () => importFresh(file, imports))) as {
     readonly default?: unknown;
     "module.exports"?: unknown;
   };
@@ -219,30 +171,22 @@ const evaluate = async (url: string, evaluation: Evaluation): Promise<ReadonlyAr
 };
 
 /**
- * The workflows a file defines: every `T3.workflow(…)` it calls, and any list it exports.
- * `load` tells one loading of a file from the next: Node keeps a module by its address, so the
- * same address would give back the file as it was the first time. `imports` collects the local
- * files it imported, including ones it could not find.
+ * The workflows a file defines, as it and its helpers are on disk now: every `T3.workflow(…)` it
+ * calls, and any list it exports. `imports` collects the local files it imported, including ones
+ * it could not find.
  */
 export const loadDefinitions = Effect.fn("WorkflowRuntime.loadDefinitions")(function* (
   module: string,
-  load = 0,
   imports = new Set<string>(),
   deadlineMs = LOAD_DEADLINE_MS,
 ) {
   const path = yield* Path.Path;
   const file = path.resolve(module);
-  const url = NodeURL.pathToFileURL(file).href + (load === 0 ? "" : `?${load}`);
   const definitions = yield* Effect.tryPromise({
     try: () => {
       const evaluation: Evaluation = { registered: [], open: true };
-      forget(file);
-      reloadImports();
-      importsOf.set(`?${load}`, imports);
-      return within(evaluate(url, evaluation), deadlineMs).finally(() => {
+      return within(evaluate(file, evaluation, imports), deadlineMs).finally(() => {
         evaluation.open = false;
-        importsOf.delete(`?${load}`);
-        forget(file);
       });
     },
     catch: (cause) => new WorkflowDefinitionsLoadError({ module, cause }),
@@ -272,8 +216,8 @@ const loadProblem = (
   const stack = cause instanceof Error ? (cause.stack ?? "") : "";
   const name = loadedFrom.split(/[\\/]/).at(-1) ?? loadedFrom;
   const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  // Node names the place as `file:///…/name.ts:12` or `…/name.ts:12:5`, with a `?n` when reloaded.
-  const match = new RegExp(`(?:^|[\\\\/])${escaped}(?:\\?\\d+)?:(\\d+)`).exec(stack);
+  // The place is named as `file:///…/name.ts:12` or `…/name.ts:12:5`.
+  const match = new RegExp(`(?:^|[\\\\/])${escaped}:(\\d+)`).exec(stack);
   const line = match === null ? undefined : Number(match[1]);
   return { message: text(cause), file, ...(line === undefined ? {} : { line }) };
 };
@@ -480,9 +424,8 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   );
   /** The workflows the file at `from` defines, or what is wrong with it as the file `name`. */
   const load = Effect.fn("WorkflowRuntime.load")(function* (from: string, name: string) {
-    const load = ++loads;
     const imports = new Set<string>();
-    const definitions = yield* loadDefinitions(from, load, imports).pipe(
+    const definitions = yield* loadDefinitions(from, imports).pipe(
       Effect.provideContext(services),
       Effect.result,
     );
@@ -803,12 +746,13 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     };
   });
 
+  let checks = 0;
   const save = Effect.fn("WorkflowRuntime.save")(function* (name: string, source: string) {
     const no = refused(name);
     if (no !== undefined) return refusal([no]);
     const file = path.join(directory, name);
     // Beside the real file, so what it imports resolves the same way. The dot keeps it out.
-    const draft = path.join(directory, `.${name}.check-${loads + 1}${path.extname(name)}`);
+    const draft = path.join(directory, `.${name}.check-${++checks}${path.extname(name)}`);
     const checked = yield* fileSystem.writeFileString(draft, source).pipe(
       Effect.andThen(load(draft, name)),
       Effect.ensuring(Effect.ignore(fileSystem.remove(draft))),

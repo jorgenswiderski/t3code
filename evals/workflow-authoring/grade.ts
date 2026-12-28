@@ -72,9 +72,6 @@ export interface Case {
   }>;
 }
 
-// Across every grade in the process: a load under an address used before would get that module.
-let lifetimes = 0;
-
 const world = Effect.fn("gradeWorkflow.world")(function* (
   file: string,
   definitions: ReadonlyArray<WorkflowDefinition>,
@@ -136,7 +133,7 @@ const world = Effect.fn("gradeWorkflow.world")(function* (
     definitions,
     turns,
     server: (use) =>
-      loadDefinitions(file, ++lifetimes).pipe(
+      loadDefinitions(file).pipe(
         Effect.orDie,
         Effect.provideService(Path.Path, path),
         Effect.flatMap((loaded) =>
