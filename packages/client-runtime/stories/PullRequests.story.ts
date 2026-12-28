@@ -211,6 +211,44 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
       ),
     );
 
+    it.effect("sends writes past an environment whose credential is read-only", () =>
+      Story.make({
+        name: "pr-routing-read-only-credential",
+        hosts: [LOCAL_ORIGIN_HOST, ORIGIN_HOST],
+      })(
+        PullRequests.setupHost(LOCAL_ORIGIN_HOST, {
+          traceLabel: "source",
+          role: "origin",
+          routingResult: { readOnly: true, viewedFiles: "environment" },
+        }),
+        PullRequests.setupHost(ORIGIN_HOST, { traceLabel: "other", role: "alternate" }),
+        Story.Client.registerBearer(LOCAL_ORIGIN_HOST),
+        Story.Client.registerBearer(ORIGIN_HOST),
+        Story.Client.awaitConnected(LOCAL_ORIGIN_HOST),
+        Story.Client.awaitConnected(ORIGIN_HOST),
+        PullRequests.setPermission(LOCAL_ORIGIN_HOST, "read-write"),
+        PullRequests.setPermission(ORIGIN_HOST, "read-write"),
+        PullRequests.openClient(),
+
+        PullRequests.route(LOCAL_ORIGIN_HOST, "runAction", ROUTING_MERGE),
+        PullRequests.expectTrace({ mutationCalls: ["other:mutation"] }),
+
+        // Viewed marks that live on the source stay there, whatever its credential can do.
+        PullRequests.resetTraces(),
+        PullRequests.route(LOCAL_ORIGIN_HOST, "setFilesViewed", {
+          ...ROUTING_REF,
+          files: [{ path: "a.ts", viewed: true }],
+        }),
+        PullRequests.expectTrace({ mutationCalls: ["source:mutation"] }),
+
+        // With no environment able to write, the source reports the host's own refusal.
+        PullRequests.resetTraces(),
+        PullRequests.configureHost(ORIGIN_HOST, { routingIdentity: { readOnly: true } }),
+        PullRequests.route(LOCAL_ORIGIN_HOST, "runAction", ROUTING_MERGE),
+        PullRequests.expectTrace({ mutationCalls: ["source:mutation"] }),
+      ),
+    );
+
     it.effect(
       "keeps local origin reads and writes local and preserves routeIdentity rejections",
       () => {

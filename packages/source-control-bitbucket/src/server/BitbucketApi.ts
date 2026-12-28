@@ -392,7 +392,15 @@ export class BitbucketApi extends Context.Service<
       readonly url: string;
       readonly body?: string;
       readonly maxBytes?: number;
-    }) => Effect.Effect<{ readonly body: string; readonly truncated: boolean }, BitbucketApiError>;
+    }) => Effect.Effect<
+      {
+        readonly body: string;
+        readonly truncated: boolean;
+        /** The comma-separated scopes Bitbucket says the token has. */
+        readonly oauthScopes?: string | undefined;
+      },
+      BitbucketApiError
+    >;
     readonly listPullRequests: (input: {
       readonly cwd: string;
       readonly context?: SourceControlProvider.SourceControlProviderContext;
@@ -1145,6 +1153,9 @@ export const make = Effect.gen(function* () {
                 Effect.map((collected) => ({
                   body: collected.text,
                   truncated: collected.truncated,
+                  ...(success.headers["x-oauth-scopes"] === undefined
+                    ? {}
+                    : { oauthScopes: success.headers["x-oauth-scopes"] }),
                 })),
               ),
             orElse: (failed) => responseError("request", failed),

@@ -2245,6 +2245,9 @@ const make = Effect.gen(function* () {
       host: project.host,
       provider: project.api.kind,
       ...identity,
+      ...(api.capabilities.viewedFiles === undefined
+        ? {}
+        : { viewedFiles: api.capabilities.viewedFiles }),
       projectTitle: project.project.title,
       workspaceRoot: project.project.workspaceRoot,
     };

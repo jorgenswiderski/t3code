@@ -522,6 +522,8 @@ export const PullRequestRoutingIdentityResult = Schema.Struct({
   host: TrimmedNonEmptyString,
   provider: SourceControlProviderKind,
   viewer: TrimmedNonEmptyString,
+  /** The host says this credential cannot write pull requests. Absent means unknown. */
+  readOnly: Schema.optional(Schema.Boolean),
 });
 export type PullRequestRoutingIdentityResult = typeof PullRequestRoutingIdentityResult.Type;
 
@@ -530,6 +532,8 @@ export const PullRequestRoutingResult = Schema.Struct({
   host: TrimmedNonEmptyString,
   provider: SourceControlProviderKind,
   viewer: TrimmedNonEmptyString,
+  readOnly: Schema.optional(Schema.Boolean),
+  viewedFiles: Schema.optional(PullRequestViewedFilesStore),
   projectTitle: TrimmedNonEmptyString,
   workspaceRoot: TrimmedNonEmptyString,
 });

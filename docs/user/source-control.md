@@ -80,7 +80,7 @@ Turn on **Settings → Source control & issues → Review guides** to add a **Gu
 
 Disabled by default. In **Settings → Environments → Pull request sharing** (**Pull request routing** on mobile), opt in trusted environments to **Read PRs** or **Read and act** so review reads/actions can route through another connected environment signed into the same account on the same host (credentials never leave their machines). Enable on both source and target environments; only grant **Read and act** to environments you control.
 
-Sharing works for GitHub and Bitbucket. Both machines must be signed in to the same account; on Bitbucket each API token needs `read:user:bitbucket` so T3 Code can check that. To keep write access off a machine that runs agents, give it a read-only token and share with one that can write. If you reach that machine through a tunnel on `localhost` or `127.0.0.1`, T3 Code tries its own token first and actions fail, so connect to it by another address, such as its Tailscale name.
+Sharing works for GitHub and Bitbucket. Both machines must be signed in to the same account; on Bitbucket each API token needs `read:user:bitbucket` so T3 Code can check that. To keep write access off a machine that runs agents, give it a read-only Bitbucket token and share with a machine that can write: actions then go through that machine whenever it is connected. Files you mark as viewed on Bitbucket stay on the environment the pull request belongs to.
 
 ## Linked pull requests and watching
 

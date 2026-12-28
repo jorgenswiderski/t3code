@@ -3,6 +3,7 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 
 import * as BitbucketApi from "./BitbucketApi.ts";
 import * as BitbucketPullRequestApi from "./BitbucketPullRequestApi.ts";
@@ -55,6 +56,62 @@ it.effect.each([
     });
   }),
 );
+
+it.effect("verifies each credential once and returns the operation's own failure", () => {
+  let credential = { fingerprint: "first", accountId: "1", scopes: "read:pullrequest:bitbucket" };
+  const lookups: Array<{ readonly url: string; readonly interactive: boolean }> = [];
+  return Effect.gen(function* () {
+    const provider = yield* make;
+    const { getRoutingIdentity, withVerifiedCredential } = provider;
+    if (getRoutingIdentity === undefined || withVerifiedCredential === undefined) {
+      return expect.unreachable("Bitbucket must support pull request sharing");
+    }
+    const input = { cwd: "/repo", host: "bitbucket.org" };
+
+    expect(yield* getRoutingIdentity(input)).toEqual({
+      accountId: "1",
+      viewer: "maria",
+      readOnly: true,
+    });
+    yield* getRoutingIdentity(input);
+    expect(lookups).toEqual([{ url: "/user", interactive: true }]);
+
+    credential = { fingerprint: "second", accountId: "2", scopes: "write:pullrequest:bitbucket" };
+    expect(yield* getRoutingIdentity(input)).toMatchObject({ accountId: "2", readOnly: false });
+
+    credential = { fingerprint: "third", accountId: "3", scopes: "something-new" };
+    expect(yield* getRoutingIdentity(input)).toEqual({ accountId: "3", viewer: "maria" });
+
+    let runs = 0;
+    const failure = yield* withVerifiedCredential(
+      { ...input, repository: "acme/web" },
+      (identity) => {
+        runs += 1;
+        return Effect.fail(`refused for ${identity.accountId}`);
+      },
+    ).pipe(Effect.flip);
+    expect({ failure, runs }).toEqual({ failure: "refused for 3", runs: 1 });
+  }).pipe(
+    Effect.provide(
+      BitbucketPullRequestApi.layer.pipe(
+        Layer.provide(
+          Layer.mock(BitbucketApi.BitbucketApi)({
+            withPinnedCredential: (use) => Effect.suspend(() => use(credential.fingerprint)),
+            request: ({ url }) =>
+              Effect.map(SourceControlRateLimit.Interactive, (interactive) => {
+                lookups.push({ url, interactive });
+                return {
+                  body: JSON.stringify({ uuid: credential.accountId, nickname: "maria" }),
+                  truncated: false,
+                  oauthScopes: `read:user:bitbucket, ${credential.scopes}`,
+                };
+              }),
+          }),
+        ),
+      ),
+    ),
+  );
+});
 
 for (const operation of [
   "getMergeability",

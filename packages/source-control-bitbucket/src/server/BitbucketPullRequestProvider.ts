@@ -288,7 +288,9 @@ export const make = Effect.gen(function* () {
 
     getRoutingIdentity: () =>
       api
-        .withVerifiedCredential(({ accountId, viewer }) => Effect.succeed({ accountId, viewer }))
+        .withVerifiedCredential(({ credentialFingerprint: _, ...identity }) =>
+          Effect.succeed(identity),
+        )
         .pipe(Effect.mapError(fail("routeIdentity"))),
 
     withVerifiedCredential: (_input, use) =>

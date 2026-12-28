@@ -26,6 +26,7 @@ import type {
 } from "@t3tools/contracts";
 
 import * as BitbucketApi from "./BitbucketApi.ts";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import { parseDiffFileRevisions } from "@t3tools/source-control-core/server/diffFileRevisions";
 import { sortChecks } from "@t3tools/source-control-core/server/pullRequestChecks";
 import {
@@ -735,10 +736,15 @@ export const make = Effect.gen(function* () {
   const membersUrl = (workspace: string) =>
     `/workspaces/${encodeURIComponent(workspace)}/members?pagelen=${MAX_PAGE_SIZE}`;
 
-  const readViewer = <A>(decode: (raw: string) => Result.Result<A | null, DecodeFailure>) =>
+  const readViewer = <A>(
+    decode: (
+      raw: string,
+      oauthScopes: string | undefined,
+    ) => Result.Result<A | null, DecodeFailure>,
+  ) =>
     Effect.suspend(() => bitbucket.request({ method: "GET", url: "/user" })).pipe(
       Effect.flatMap((response): Effect.Effect<A, BitbucketPullRequestApiError> => {
-        const decoded = decode(response.body);
+        const decoded = decode(response.body, response.oauthScopes);
         if (!Result.isSuccess(decoded)) {
           return Effect.fail(
             new BitbucketPullRequestReadError({ operation: "getViewer", cause: decoded.failure }),
@@ -754,7 +760,11 @@ export const make = Effect.gen(function* () {
 
   // Keyed by credential, and read under the pin, so a settings change cannot mislabel an account.
   const verifiedIdentities = yield* Cache.makeWith(
-    (_credentialFingerprint: string) => readViewer(decodeViewerIdentityJson),
+    (_credentialFingerprint: string) =>
+      // Someone is waiting on the operation this verifies, which itself goes out during a pause.
+      readViewer(decodeViewerIdentityJson).pipe(
+        Effect.provideService(SourceControlRateLimit.Interactive, true),
+      ),
     {
       capacity: VERIFIED_IDENTITY_CAPACITY,
       timeToLive: (exit) => (Exit.isSuccess(exit) ? VERIFIED_IDENTITY_TTL : Duration.zero),
