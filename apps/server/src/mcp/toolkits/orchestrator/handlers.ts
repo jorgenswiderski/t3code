@@ -7,7 +7,7 @@ import * as PeerLinkRequests from "../../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../../peer/PeerLinks.ts";
 import * as RemoteDelegation from "../../../peer/RemoteDelegation.ts";
 import * as ThreadHandoff from "../../../peer/handoff/ThreadHandoff.ts";
-import { readCaller } from "../../threadAccess.ts";
+import { dispatchFailure, newCommandId, readCaller } from "../../threadAccess.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as ToolFailures from "../../ToolFailures.ts";
@@ -80,6 +80,23 @@ const handlers = {
     Effect.gen(function* () {
       const { scope, threads } = yield* readCaller();
       const caller = yield* McpInvocationContext.requireThreadScope(scope, "t3_background_wait");
+      if (input.taskIds === undefined) {
+        if (input.needsUserAction === undefined) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "Pass `taskIds`, or `needsUserAction` to say whether you need the user.",
+          });
+        }
+        yield* threads
+          .dispatch({
+            type: "thread.metadata.update",
+            commandId: yield* newCommandId(),
+            threadId: caller.thread.threadId,
+            needsUserReply: input.needsUserAction && input.waiting !== false,
+          })
+          .pipe(Effect.mapError(dispatchFailure));
+        return { matched: [], unmatched: [] };
+      }
       return yield* threads
         .awaitBackgroundTasks({
           threadId: caller.thread.threadId,

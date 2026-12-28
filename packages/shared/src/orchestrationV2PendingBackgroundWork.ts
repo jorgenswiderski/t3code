@@ -8,6 +8,7 @@ import type {
   ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import { isOrchestrationV2WorkActive, RunId } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Predicate from "effect/Predicate";
 
 import { resolveT3McpToolId } from "./t3McpToolPresentation.ts";
@@ -300,6 +301,9 @@ export function derivePendingBackgroundWork(input: {
   /** Excludes rolled-back runs; optional only when the caller already filtered them, as SQL shell reads do. */
   readonly runs?: ReadonlyArray<PendingBackgroundWorkRun>;
   readonly pullRequests?: ReadonlyArray<PendingBackgroundWorkPullRequest> | undefined;
+  readonly needsUserReplySince?: DateTime.Utc | null | undefined;
+  /** The active run's own `startedAt`: a wake's `workStartedAt` is the asking turn's, which hides its ask. */
+  readonly activeRunStartedAt?: DateTime.Utc | null | undefined;
 }): ReadonlyArray<PendingBackgroundWorkTask> {
   const hasActiveRun =
     input.hasActiveRun ??
@@ -307,15 +311,22 @@ export function derivePendingBackgroundWork(input: {
       (run) => run.status === "preparing" || run.status === "starting" || run.status === "running",
     ) ??
     false;
+  // Like an open question card, an ask stays up once its turn ends, whatever runs or waits then.
+  const askedAt = input.needsUserReplySince;
+  const openAsk = (awaited: boolean) =>
+    askedAt != null &&
+    (input.activeRunStartedAt == null || DateTime.isGreaterThan(input.activeRunStartedAt, askedAt))
+      ? [userReplyTask(askedAt, awaited)]
+      : [];
   if (hasActiveRun) {
-    return [];
+    return openAsk(false);
   }
   // A rewind leaves the thread's pull request watches in place.
   if (input.latestRun == null || input.latestRun.status === "rolled_back") {
     return pullRequestWatchTasks(input.pullRequests);
   }
   if (!isLatestRunSettledForBackgroundWait(input.latestRun)) {
-    return [];
+    return openAsk(false);
   }
 
   const byTaskId = new Map<string, PendingBackgroundWorkTask>();
@@ -360,7 +371,7 @@ export function derivePendingBackgroundWork(input: {
 
   // Follow-up tasks can share a child thread; the pending list counts agents, not messages.
   const childKeys = new Set<string>();
-  return Array.from(byTaskId.values()).filter((task) => {
+  const tasks = Array.from(byTaskId.values()).filter((task) => {
     if (task.kind !== "subagent") return true;
     const childKey = task.childThreadId ?? remoteChildKeyByTaskId.get(task.taskId);
     if (childKey === undefined) return true;
@@ -368,7 +379,20 @@ export function derivePendingBackgroundWork(input: {
     childKeys.add(childKey);
     return true;
   });
+  return [...tasks, ...openAsk(true)];
 }
+
+export const USER_REPLY_TASK_ID = "user-reply";
+
+/** The user's answer, as work the agent waits on. A command, so that unawaited it never parks a live run. */
+const userReplyTask = (since: DateTime.Utc, awaited: boolean): PendingBackgroundWorkTask => ({
+  taskId: USER_REPLY_TASK_ID,
+  description: "Your reply",
+  kind: "command",
+  ...(awaited ? { awaited } : {}),
+  needsUserAction: true,
+  needsUserActionAt: DateTime.formatIso(since),
+});
 
 /** Active subagents currently running on a thread, whether or not the parent run is still active. */
 export function deriveRunningSubagentCount(input: {

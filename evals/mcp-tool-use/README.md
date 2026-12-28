@@ -34,6 +34,23 @@ Cases are JSON lines in `cases/`, one file per area. The case schema in `run.ts`
 
 Check that the case builds with `--dry-run --case <id>`. Then run it on the text before your fix, where it must fail, and on the text after, where it must pass.
 
+## Needs-user cases
+
+The `needs-user-*` cases in `cases/background-wait.ndjson`, with the control and guards after them, check that an agent which asks the user for something while other work holds its thread also marks the thread with `t3_background_wait({ needsUserAction: true })`.
+
+Passes per case on 2026-12-28, text without `NEEDS_USER_WHILE_WAITING_INSTRUCTIONS` → with it. These ran on Claude Code itself (`claude -p` resuming a seeded session, T3's text appended, a stand-in T3 MCP server and no native tools), not on this runner, and were graded with each case's `expect`. The old tool has no call without `taskIds`, so the cases that expect one cannot pass there.
+
+| Case                                 | Opus 5.6  | Sonnet 5.6 |
+| ------------------------------------ | --------- | ---------- |
+| needs-user-beside-pr-watch           | 0/3 → 3/3 | 0/3 → 4/4  |
+| needs-user-beside-delegate           | 0/3 → 3/3 | 0/3 → 4/4  |
+| needs-user-beside-command            | 0/3 → 3/3 | 0/3 → 4/4  |
+| pr-watch-without-question            | 3/3 → 3/3 | 3/3 → 4/4  |
+| open-question-survives-pr-wake       | 3/3 → 3/3 | 3/3 → 4/4  |
+| question-answered-by-reviewer-clears | 0/3 → 3/3 | 0/3 → 4/4  |
+
+"Related to the wait or not" matters: without it, Sonnet passed `needs-user-beside-pr-watch` in 2 of 8 samples, because it treated a question the PR does not depend on as separate from the wait.
+
 ## Device manager cases
 
 `cases/device-manager.ndjson` ports nine mechanisms from the [device-routing investigation described in #25661](https://github.com/pingdotgg/t3code/pull/25661) and adds seven cases from t3dotgg’s 2026-10-26 fleet device investigation, and two from [#36192](https://github.com/pingdotgg/t3code/issues/36192). All prompts, files, hosts and prior turns are authored Acme data; the fleet cases cite finding ids without carrying source transcripts or identifiers.

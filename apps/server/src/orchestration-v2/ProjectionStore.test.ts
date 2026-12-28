@@ -13669,6 +13669,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         const afterCutoff = DateTime.makeUnsafe("2026-09-29T14:00:01.000Z");
 
         const idleOldId = ThreadId.make("thread:awareness-catchup:idle-old");
+        const askingId = ThreadId.make("thread:awareness-catchup:asking");
         const exactCutoffId = ThreadId.make("thread:awareness-catchup:exact-cutoff");
         const recentCompletedId = ThreadId.make("thread:awareness-catchup:recent-completed");
         const runningParentId = ThreadId.make("thread:awareness-catchup:running-parent");
@@ -13686,6 +13687,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             readonly relationshipToParent: "subagent" | null;
             readonly rootThreadId: ThreadId;
           },
+          needsUserReplySince: DateTime.Utc | null = null,
         ) =>
           store.apply({
             id: EventId.make(`event:awareness-catchup:thread:${id}`),
@@ -13714,6 +13716,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
               settledAt: null,
               lastVisitedAt: null,
               deletedAt: null,
+              needsUserReplySince,
             },
           });
 
@@ -13756,6 +13759,14 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           rootThreadId: idleOldId,
         });
         yield* createRun(idleOldId, "completed", beforeCutoff);
+
+        const askingLineage = {
+          parentThreadId: null,
+          relationshipToParent: null,
+          rootThreadId: askingId,
+        };
+        yield* createThread(askingId, beforeCutoff, askingLineage, beforeCutoff);
+        yield* createRun(askingId, "completed", beforeCutoff);
 
         yield* createThread(exactCutoffId, cutoff, {
           parentThreadId: null,
@@ -13919,7 +13930,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         const matched = filtered.threads.filter((thread) => thread.projectId === projectId);
         assert.deepEqual(
           matched.map((thread) => thread.id),
-          [delegatedDeliveryParentId, recentCompletedId, runningParentId, liveChildId],
+          [askingId, delegatedDeliveryParentId, recentCompletedId, runningParentId, liveChildId],
         );
         const delegatedParent = matched.find((thread) => thread.id === delegatedDeliveryParentId);
         assert.isNotEmpty(delegatedParent?.pendingBackgroundTasks ?? []);

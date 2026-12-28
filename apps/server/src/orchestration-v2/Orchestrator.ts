@@ -5853,6 +5853,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             archivedAt: now,
             titleRegeneration: null,
             guestShare: null,
+            needsUserReplySince: null,
             pullRequests: thread.pullRequests?.map((link) => withPullRequestWatch(link, undefined)),
             updatedAt: now,
           };
@@ -5866,6 +5867,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...thread,
             settledOverride: "settled",
             settledAt: alreadySettled ? thread.settledAt : (command.settledAt ?? now),
+            needsUserReplySince: null,
             // Settled threads refuse recovery, so an armed resume would stay hidden until un-settled.
             limitRecovery: thread.limitRecovery
               ? { ...thread.limitRecovery, autoResume: false, snooze: false }
@@ -6055,6 +6057,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return {
             ...thread,
             ...(command.title === undefined ? {} : { title: command.title, titleRenamed: true }),
+            // A repeated mark keeps its time, so it neither alerts again nor ends a snooze.
+            // A delegated thread's asks reach the user through the thread that reads its result.
+            ...(command.needsUserReply === undefined || isDelegatedAppThread(thread)
+              ? {}
+              : {
+                  needsUserReplySince: command.needsUserReply
+                    ? (thread.needsUserReplySince ?? now)
+                    : null,
+                }),
             ...(command.limitRecovery === undefined ? {} : { limitRecovery }),
             ...(command.limitRecovery !== undefined &&
             limitRecovery?.snooze === true &&
@@ -8687,6 +8698,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerInstanceId: thread.providerInstanceId,
         occurredAt: now,
         payload: thread,
+      });
+      projection = applyToProjection(projection, event);
+    }
+    if (
+      projection.thread.needsUserReplySince != null &&
+      command.createdBy === "user" &&
+      !automaticWake &&
+      !isNativeMaintenanceCommand(command)
+    ) {
+      const now = yield* DateTime.now;
+      const event = yield* emit(
+        events,
+        command,
+      )({
+        type: "thread.metadata-updated",
+        threadId: command.threadId,
+        providerInstanceId: projection.thread.providerInstanceId,
+        occurredAt: now,
+        payload: { ...projection.thread, needsUserReplySince: null, updatedAt: now },
       });
       projection = applyToProjection(projection, event);
     }
@@ -13655,13 +13685,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const thread = yield* projectionStore
           .getThread(command.threadId)
           .pipe(mapDispatchError(command));
-        if (thread.snoozedUntil != null) {
+        if (thread.snoozedUntil != null || thread.needsUserReplySince != null) {
           yield* emitEvent({
-            type: "thread.unsnoozed",
+            type: thread.snoozedUntil == null ? "thread.metadata-updated" : "thread.unsnoozed",
             threadId: command.threadId,
             providerInstanceId: thread.providerInstanceId,
             occurredAt: now,
-            payload: { ...thread, snoozedUntil: null, snoozedAt: null, updatedAt: now },
+            payload: {
+              ...thread,
+              snoozedUntil: null,
+              snoozedAt: null,
+              needsUserReplySince: null,
+              updatedAt: now,
+            },
           });
         }
       }
@@ -16678,6 +16714,31 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
     const projection = { ...records, turnItems };
     if (projection.thread.deletedAt !== null) return undefined;
+    // With no turn to stop, Stop dismisses what the thread waits on, the user's reply included.
+    // Last, because the steps before it can write the whole thread.
+    const dismissAsk = Effect.gen(function* () {
+      if (projection.thread.needsUserReplySince == null || hasLiveRun(projection)) return;
+      const now = yield* DateTime.now;
+      const { thread } = (yield* Ref.get(events))
+        .filter((event) => event.threadId === command.threadId)
+        .reduce(
+          applyToProjection,
+          emptyProjection({
+            payload: projection.thread,
+            occurredAt: projection.thread.updatedAt,
+          }),
+        );
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "thread.metadata-updated",
+        threadId: command.threadId,
+        providerInstanceId: thread.providerInstanceId,
+        occurredAt: now,
+        payload: { ...thread, needsUserReplySince: null, updatedAt: now },
+      });
+    });
     // Queued after the interrupt, since a thread's effects run in order.
     const stopDelegatedTasks =
       command.stopDelegatedTasks === false ||
@@ -16728,6 +16789,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* Ref.update(effects, (existing) => [...existing, ...enqueued]);
         yield* cancelIdleOrphans({ command, events, projection });
         yield* stopDelegatedTasks;
+        yield* dismissAsk;
         return interrupted.value;
       }
       yield* Effect.logWarning("thread.stop could not interrupt the running turn", {
@@ -16793,6 +16855,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     yield* holdStoppedThread({ command, events, projection, cohortRunIds: [], now });
     yield* cancelIdleOrphans({ command, events, projection });
     yield* stopDelegatedTasks;
+    yield* dismissAsk;
     return undefined;
   });
 

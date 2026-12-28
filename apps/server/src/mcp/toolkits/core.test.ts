@@ -983,11 +983,12 @@ it.effect.each([
 
 it.effect(
   "t3_background_wait marks work from a turn Claude started before T3 started its run and reports unmatched tasks as task_not_found",
-  () =>
-    Effect.gen(function* () {
+  () => {
+    const marks: Array<boolean | undefined> = [];
+    return Effect.gen(function* () {
       const server = yield* McpServer.McpServer;
-      const callWait = (taskIds: ReadonlyArray<string>) =>
-        server.callTool({ name: "t3_background_wait", arguments: { taskIds } }).pipe(
+      const callTool = (args: Record<string, unknown>) =>
+        server.callTool({ name: "t3_background_wait", arguments: args }).pipe(
           Effect.provideService(McpInvocationContext.McpInvocationContext, {
             ...scope,
             capabilities: new Set<McpInvocationContext.McpCapability>([
@@ -997,6 +998,7 @@ it.effect(
           }),
           Effect.provideService(McpSchema.McpServerClient, client),
         );
+      const callWait = (taskIds: ReadonlyArray<string>) => callTool({ taskIds });
       const result = yield* callWait(["checks"]);
       expect(result.structuredContent).toEqual({ matched: ["checks"], unmatched: [] });
       const analytics: { code?: string } = {};
@@ -1011,11 +1013,22 @@ it.effect(
       // The agent reads the same failure either way; only analytics tells the two apart.
       expect(declaredFailure(finished)).toEqual(declaredFailure(missing));
       expect(analytics.code).toBe("task_not_found_finished");
+
+      // Without task ids the mark is the thread's own.
+      yield* callTool({ needsUserAction: true });
+      yield* callTool({ needsUserAction: false });
+      expect(marks).toEqual([true, false]);
+      expect(declaredFailure(yield* callTool({}))).toMatchObject({ code: "invalid_request" });
     }).pipe(
       Effect.provide(
         layerOrchestratorServer({
           seedThreads: [McpToolAccessTestkit.liveThreadShell(threadId, { activeRunId: null })],
           wrapThreads: () => ({
+            dispatch: (command) =>
+              Effect.sync(() => {
+                if (command.type === "thread.metadata.update") marks.push(command.needsUserReply);
+                return { sequence: 1, storedEvents: [] };
+              }),
             awaitBackgroundTasks: ({ threadId, taskIds }) =>
               taskIds.includes("checks")
                 ? Effect.succeed({ matched: taskIds, unmatched: [] })
@@ -1031,7 +1044,8 @@ it.effect(
           }),
         }),
       ),
-    ),
+    );
+  },
 );
 
 it.effect("discovers workflow stop targets and requires orchestration capability", () => {

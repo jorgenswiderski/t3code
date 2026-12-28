@@ -15,6 +15,10 @@ Link each PR you create, take over, or push to: link_pull_request, or link_pull_
 If available, call link_issue for each issue you take on or file, even via CLI; skip issues you only read.
 </pull_request_linking>`;
 
+/** For providers with `t3_background_wait`. A wait the agent does not mark itself hides the thread too. */
+export const NEEDS_USER_WHILE_WAITING_INSTRUCTIONS =
+  "A watched PR, delegated task or other open wait keeps the thread under Working, where the user doesn't look. So before a reply that asks them for anything (an answer, choice, approval or action), related to the wait or not, call `t3_background_wait` with only `needsUserAction: true`. It holds through later turns until they write. If you stop needing them first, send `needsUserAction: false`.";
+
 /** Appended only while Jira is connected, so users without it pay no prompt text. */
 const TICKET_LINKING_INSTRUCTIONS = `<ticket_linking>
 Link each Jira ticket the work is for with link_issue (its key, or its URL) as soon as the prompt, branch, PR or commit shows it; alreadyLinked is success. Skip tickets named only as background. With a ticket linked, set no provisional priority: Jira's applies. Otherwise, plain questions included, call set_thread_priority once with a provisional priority for the request's urgency and importance, and again only if that changes. Set userRequested only if the user asked for that exact priority; urgent wording is not that. Unlink with unlink_issue only on request or for a clearly wrong link. If linking fails, say so.
