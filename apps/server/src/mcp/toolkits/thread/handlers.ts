@@ -1,17 +1,17 @@
-import { graphemePrefixByCodePoints } from "@t3tools/shared/graphemes";
+import { graphemeSegmenter } from "../../../utils/graphemePrefix.ts";
 
 import {
   type CommandId,
+  type ProviderUserInputAnswers,
   type RuntimeRequestId,
-  type RunId,
   ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2ThreadProjection,
-  OrchestrationV2Command,
-} from "@t3tools/contracts/orchestrationV2";
-import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
-import type { ProviderUserInputAnswers } from "@t3tools/contracts/providerPolicy";
+  type OrchestrationV2ThreadProjection,
+  type RunId,
+  OrchestratorMcpFailure,
+  type OrchestrationV2Command,
+  type ServerProvider,
+  ThreadAutoCompactTokens,
+} from "@t3tools/contracts";
 import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -22,6 +22,7 @@ import { topOfPinnedRunOrderKey } from "@t3tools/shared/pinOrderKey";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import {
+  assertTargetWithinLimits,
   dispatchFailure,
   newCommandId,
   readCaller,
@@ -39,9 +40,23 @@ import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOr
 import { rejectionText } from "../../../orchestration-v2/runOutput.ts";
 import { ThreadToolkit } from "./tools.ts";
 
+const MARK = /^\p{M}/u;
+
+// Keep whole grapheme clusters within the code point limit so a flag or joined emoji is never cut.
 function cutQueuedText(text: string, limit: number) {
-  const kept = graphemePrefixByCodePoints(text, limit);
-  return { text: kept, truncated: kept.length < text.length };
+  const starts: number[] = [];
+  let count = 0;
+  for (const { index, segment } of graphemeSegmenter().segment(text)) {
+    count += Array.from(segment).length;
+    if (count > limit) {
+      // Segmenter splits some dependent vowel signs (Myanmar ါ) off their letter; drop the letter too.
+      let end = index;
+      while (end > 0 && MARK.test(text.slice(end, end + 2))) end = starts.pop() ?? 0;
+      return { text: text.slice(0, end), truncated: true };
+    }
+    starts.push(index);
+  }
+  return { text, truncated: false };
 }
 
 export function queueEntry(
@@ -132,9 +147,7 @@ const readQuestion = Effect.fn("mcp.readQuestion")(function* (input: {
   threadId?: ThreadId | undefined;
   requestId: RuntimeRequestId;
 }) {
-  const context = yield* readThread(input.threadId, ["runtimeRequests", "turnItems"], {
-    turnItemRequestIds: [input.requestId],
-  });
+  const context = yield* readThread(input.threadId, ["runtimeRequests", "turnItems"]);
   const request = context.projection.runtimeRequests.find(
     (request) => request.id === input.requestId && request.kind === "user_input",
   );
@@ -156,6 +169,21 @@ const readQuestion = Effect.fn("mcp.readQuestion")(function* (input: {
     });
   return { ...context, request, item };
 });
+const isThreadAutoCompactTokens = Schema.is(ThreadAutoCompactTokens);
+
+/** Why a provider instance cannot run a thread at `tokens`, or null when it can. */
+function autoCompactRejection(provider: ServerProvider | undefined, tokens: number): string | null {
+  const range = provider?.threadAutoCompact;
+  if (range === undefined) {
+    return "This thread's provider does not support a per-thread auto-compact value.";
+  }
+  // The contract's sanity bound also applies, in case a provider range ever exceeds it.
+  if (tokens < range.minTokens || tokens > range.maxTokens || !isThreadAutoCompactTokens(tokens)) {
+    return `autoCompactTokens must be between ${range.minTokens} and ${range.maxTokens}.`;
+  }
+  return null;
+}
+
 /** A field the chosen action needs. `null` counts as given, as in `beforeRunId: null`. */
 const required = <A>(value: A | undefined, name: string) =>
   value === undefined
@@ -299,7 +327,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     ),
   ),
   t3_thread_configure: McpToolAccess.either(
-    (input) => input.modelSelection === undefined,
+    (input) => input.modelSelection === undefined && input.autoCompactTokens === undefined,
     McpToolAccess.reads((input) =>
       Effect.gen(function* () {
         const {
@@ -310,33 +338,71 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           modelSelection: thread.modelSelection,
           runtimeMode: thread.runtimeMode,
           interactionMode: thread.interactionMode,
+          autoCompactTokens: thread.autoCompactTokens ?? null,
         };
       }),
     ),
     writesThread((input) =>
       Effect.gen(function* () {
-        const modelSelection = yield* required(input.modelSelection, "modelSelection");
         const {
           threads,
           projection: { thread },
         } = yield* readThread(input.threadId);
+        const { modelSelection } = input;
+        const autoCompactTokens =
+          input.autoCompactTokens === "null" ? null : input.autoCompactTokens;
         const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
-        yield* refuseAgentModePick({
-          callerRuntimeMode: (yield* readCaller()).limits.runtimeMode,
-          picked: modelSelection.options,
-          descriptors: providerOptionDescriptors(
-            providers.find((provider) => provider.instanceId === modelSelection.instanceId),
-          ),
-          held:
-            thread.modelSelection.instanceId === modelSelection.instanceId
-              ? thread.modelSelection.options
-              : undefined,
-        });
-        const type = modelSelectionCommandType(thread.providerInstanceId, modelSelection);
-        const result = yield* threads
-          .dispatch({ type, threadId: thread.id, commandId: yield* newCommandId(), modelSelection })
-          .pipe(Effect.mapError(dispatchFailure));
-        return { sequence: result.sequence };
+        // Validate before any dispatch so a rejected value never leaves a
+        // half-applied model change.
+        if (autoCompactTokens != null) {
+          const instanceId = modelSelection?.instanceId ?? thread.providerInstanceId;
+          const rejection = autoCompactRejection(
+            providers.find((provider) => provider.instanceId === instanceId),
+            autoCompactTokens,
+          );
+          if (rejection !== null) {
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: rejection,
+            });
+          }
+        }
+        let sequence = 0;
+        if (modelSelection !== undefined) {
+          yield* refuseAgentModePick({
+            callerRuntimeMode: (yield* readCaller()).limits.runtimeMode,
+            picked: modelSelection.options,
+            descriptors: providerOptionDescriptors(
+              providers.find((provider) => provider.instanceId === modelSelection.instanceId),
+            ),
+            held:
+              thread.modelSelection.instanceId === modelSelection.instanceId
+                ? thread.modelSelection.options
+                : undefined,
+          });
+          const type = modelSelectionCommandType(thread.providerInstanceId, modelSelection);
+          const result = yield* threads
+            .dispatch({
+              type,
+              threadId: thread.id,
+              commandId: yield* newCommandId(),
+              modelSelection,
+            })
+            .pipe(Effect.mapError(dispatchFailure));
+          sequence = result.sequence;
+        }
+        if (autoCompactTokens !== undefined) {
+          const result = yield* threads
+            .dispatch({
+              type: "thread.auto-compact.set",
+              threadId: thread.id,
+              commandId: yield* newCommandId(),
+              autoCompactTokens,
+            })
+            .pipe(Effect.mapError(dispatchFailure));
+          sequence = result.sequence;
+        }
+        return { sequence };
       }),
     ),
   ),
@@ -345,9 +411,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     McpToolAccess.reads((input) =>
       Effect.gen(function* () {
         if (input.action === "list") {
-          const { projection } = yield* readThread(input.threadId, ["runtimeRequests"], {
-            runtimeRequestStatuses: ["pending"],
-          });
+          const { projection } = yield* readThread(input.threadId, ["runtimeRequests"]);
           return {
             requestIds: projection.runtimeRequests
               .filter((request) => request.kind === "user_input" && request.status === "pending")
@@ -363,9 +427,6 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       Effect.gen(function* () {
         const requestId = yield* required(input.requestId, "requestId");
         const answers = yield* required(input.answers, "answers");
-        const answeredBy = McpInvocationContext.callerThread(
-          yield* McpInvocationContext.McpInvocationContext,
-        );
         const { threads, projection, item } = yield* readQuestion({
           threadId: input.threadId,
           requestId,
@@ -380,7 +441,6 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             answers: normalizeAnswerKeys(answers, questionIds),
             createdBy: "agent",
             creationSource: "mcp",
-            ...(answeredBy === undefined ? {} : { answeredBy }),
           })
           .pipe(Effect.mapError(dispatchFailure));
         return { sequence: result.sequence };
@@ -501,46 +561,89 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       }),
     ),
   ),
-  t3_thread_organize: writesThread((input) =>
-    Effect.gen(function* () {
-      const { threads, projection, caller } = yield* readThread(input.threadId);
-      const common = { commandId: yield* newCommandId(), threadId: projection.thread.id };
-      const byOwnAgent = caller?.id === projection.thread.id;
-      if (input.action === "settle" || (input.action === "archive" && byOwnAgent)) {
-        return yield* threads
-          .closeThread({ ...common, action: input.action, byOwnAgent })
-          .pipe(Effect.mapError(dispatchFailure));
-      }
-      let command: OrchestrationV2Command;
-      switch (input.action) {
-        case "snooze":
-          command = {
-            ...common,
-            type: "thread.snooze",
-            snoozedUntil: input.snoozedUntil ?? INDEFINITE_SNOOZE_UNTIL,
-          };
-          break;
-        case "unsnooze":
-        case "unsettle":
-          command = { ...common, type: `thread.${input.action}`, reason: "user" };
-          break;
-        case "mark_unread":
-          command = { ...common, type: "thread.mark-unread" };
-          break;
-        case "pin": {
-          // Always send a key, as the client does: the reducer ignores it for a
-          // thread that is already pinned, and a projection read before this
-          // command can be stale if an unpin commits in between.
-          const orderKey = yield* topOfPinnedRunKey(threads);
-          command = { ...common, type: "thread.pin", ...(orderKey ? { orderKey } : {}) };
-          break;
+  t3_thread_organize: McpToolAccess.either(
+    (input) =>
+      input.action === "pin" ||
+      input.action === "unpin" ||
+      input.action === "snooze" ||
+      input.action === "unsnooze" ||
+      input.action === "mark_unread",
+    McpToolAccess.writesThreads(
+      (input) => [input.threadId],
+      (input) =>
+        Effect.gen(function* () {
+          const context = yield* readThread(input.threadId);
+          const { threads, projection } = context;
+          const common = { commandId: yield* newCommandId(), threadId: projection.thread.id };
+          let command: OrchestrationV2Command;
+          switch (input.action) {
+            case "snooze":
+              command = {
+                ...common,
+                type: "thread.snooze",
+                snoozedUntil: input.snoozedUntil ?? INDEFINITE_SNOOZE_UNTIL,
+              };
+              break;
+            case "unsnooze":
+              command = { ...common, type: "thread.unsnooze", reason: "user" };
+              break;
+            case "mark_unread":
+              command = { ...common, type: "thread.mark-unread" };
+              break;
+            case "pin": {
+              if (
+                projection.thread.id !== context.scope.thread?.threadId &&
+                projection.thread.settledOverride === "settled"
+              ) {
+                yield* assertTargetWithinLimits(
+                  context.limits,
+                  projection.thread,
+                  context.scope.client,
+                );
+              }
+              // Always send a key, as the client does: the reducer ignores it for a
+              // thread that is already pinned, and a projection read before this
+              // command can be stale if an unpin commits in between.
+              const orderKey = yield* topOfPinnedRunKey(threads);
+              command = { ...common, type: "thread.pin", ...(orderKey ? { orderKey } : {}) };
+              break;
+            }
+            case "unpin":
+              command = { ...common, type: "thread.unpin" };
+              break;
+            default:
+              return yield* new OrchestratorMcpFailure({
+                code: "invalid_request",
+                message: `Unsupported organize action: ${input.action}.`,
+              });
+          }
+          const result = yield* threads.dispatch(command).pipe(Effect.mapError(dispatchFailure));
+          return { sequence: result.sequence };
+        }),
+      { skipRuntimeModeCheck: true },
+    ),
+    writesThread((input) =>
+      Effect.gen(function* () {
+        const { threads, projection, caller } = yield* readThread(input.threadId);
+        const common = { commandId: yield* newCommandId(), threadId: projection.thread.id };
+        if (input.action === "settle") {
+          return yield* threads
+            .settleThread({ ...common, byOwnAgent: caller?.id === projection.thread.id })
+            .pipe(Effect.mapError(dispatchFailure));
         }
-        default:
-          command = { ...common, type: `thread.${input.action}` };
-      }
-      const result = yield* threads.dispatch(command).pipe(Effect.mapError(dispatchFailure));
-      return { sequence: result.sequence };
-    }),
+        const command: OrchestrationV2Command =
+          input.action === "unsettle"
+            ? { ...common, type: "thread.unsettle", reason: "user" }
+            : input.action === "archive" || input.action === "unarchive"
+              ? { ...common, type: `thread.${input.action}` }
+              : yield* new OrchestratorMcpFailure({
+                  code: "invalid_request",
+                  message: `Unsupported organize action: ${input.action}.`,
+                });
+        const result = yield* threads.dispatch(command).pipe(Effect.mapError(dispatchFailure));
+        return { sequence: result.sequence };
+      }),
+    ),
   ),
   t3_thread_group: writesThread((input) =>
     Effect.gen(function* () {

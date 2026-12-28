@@ -200,6 +200,56 @@ describe("ClientSettings quit confirmation", () => {
   });
 });
 
+describe("ClientSettings composer context ring", () => {
+  it("defaults on and decodes an explicit opt-out", () => {
+    expect(decodeClientSettings({}).composerContextRingEnabled).toBe(true);
+    expect(
+      decodeClientSettings({ composerContextRingEnabled: false }).composerContextRingEnabled,
+    ).toBe(false);
+  });
+
+  it("stays on for installs that stored the retired contextWindowMeterEnabled: false", () => {
+    const decoded = decodeClientSettings({ contextWindowMeterEnabled: false });
+    expect(decoded.composerContextRingEnabled).toBe(true);
+    expect(decoded).not.toHaveProperty("contextWindowMeterEnabled");
+  });
+});
+
+describe("ClientSettings usage pacing", () => {
+  const defaults = {
+    usagePacingShowSession: true,
+    usagePacingShowWeekly: true,
+    usagePacingShowModelScoped: true,
+    usagePacingWorkHours: "09:00-17:00",
+    usagePacingWorkDays: [1, 2, 3, 4, 5],
+    usagePacingOffHoursWeight: 0.2,
+  };
+
+  it("decodes defaults, including for older stored objects", () => {
+    expect(decodeClientSettings({})).toMatchObject(defaults);
+    expect(decodeClientSettings({ chatWidth: "comfortable" })).toMatchObject(defaults);
+  });
+
+  it("keeps explicit values", () => {
+    const explicit = {
+      usagePacingShowSession: false,
+      usagePacingWorkHours: "20:00-02:00",
+      usagePacingWorkDays: [0, 6],
+      usagePacingOffHoursWeight: 0.5,
+    };
+    expect(decodeClientSettings(explicit)).toMatchObject(explicit);
+  });
+
+  it.each([
+    { usagePacingWorkDays: [7] },
+    { usagePacingWorkDays: [1.5] },
+    { usagePacingOffHoursWeight: 1.01 },
+    { usagePacingOffHoursWeight: -0.01 },
+  ])("rejects invalid pacing settings %j", (patch) => {
+    expect(() => decodeClientSettings(patch)).toThrow();
+  });
+});
+
 describe("provider enabled defaults", () => {
   it("resolves instance enabled state with explicit false winning", () => {
     const cursor = ProviderDriverKind.make("cursor");

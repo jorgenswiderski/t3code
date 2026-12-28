@@ -26,6 +26,16 @@ describe("thread creation bootstrap", () => {
     worktreePath: null,
     startFromOrigin: false,
   };
+
+  it("forwards the auto-compact cap into createThread only when provided", () => {
+    expect(
+      buildProjectThreadStartTurnInput({ ...spec, autoCompactTokens: 300_000 }).bootstrap
+        .createThread.autoCompactTokens,
+    ).toBe(300_000);
+    expect(buildProjectThreadStartTurnInput(spec).bootstrap.createThread).not.toHaveProperty(
+      "autoCompactTokens",
+    );
+  });
 });
 
 describe("project thread title", () => {

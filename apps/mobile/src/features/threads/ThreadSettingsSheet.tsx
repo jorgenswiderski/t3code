@@ -127,6 +127,10 @@ import {
   providerSectionIsCollapsed,
 } from "./thread-settings-sheet-state";
 import { formatProviderUpdateRequiredNotice } from "@t3tools/client-runtime/providerUpdateRequiredModels";
+import {
+  ThreadSettingsAutoCompactSection,
+  type ThreadSettingsAutoCompactSource,
+} from "./ThreadSettingsAutoCompactSection";
 import type { MessageResolver } from "../../i18n/messages";
 
 /** Keep measured size changes stable; let catalog mutations return underflowing filtered lists to the top. */
@@ -307,6 +311,8 @@ type ThreadSettingsSessionProps = {
   readonly onUpdateOptionSelections: (selections: ReadonlyArray<ProviderOptionSelection>) => void;
   readonly runtimeMode: RuntimeMode;
   readonly onUpdateRuntimeMode: (mode: RuntimeMode) => void;
+  /** Undefined where a per-thread auto-compact cap does not apply (scheduled tasks). */
+  readonly autoCompact: ThreadSettingsAutoCompactSource | undefined;
 };
 
 /** The composer draft the sheet edits: the thread's own, or a queued message being edited. */
@@ -326,6 +332,7 @@ type ThreadSettingsSessionValue = {
   readonly runtimeMode: RuntimeMode;
   readonly runtimeModeChoices: ReadonlyArray<RuntimeModeChoice>;
   readonly onUpdateRuntimeMode: (mode: RuntimeMode) => void;
+  readonly autoCompact: ThreadSettingsAutoCompactSource | undefined;
   readonly displayedDescriptors: ReadonlyArray<ProviderOptionDescriptor>;
   readonly promptTraits: ReturnType<typeof getPromptControlledTraits>;
   readonly displayedModelSelection: ModelSelection | null;
@@ -589,6 +596,10 @@ function ThreadSettingsSessionProvider(
     runtimeMode: compatibleRuntimeMode,
     runtimeModeChoices,
     onUpdateRuntimeMode: props.onUpdateRuntimeMode,
+    autoCompact: config?.providers.find((provider) => provider.instanceId === providerInstanceId)
+      ?.threadAutoCompact
+      ? props.autoCompact
+      : undefined,
     displayedDescriptors,
     promptTraits,
     displayedModelSelection: props.selectedModel,
@@ -830,6 +841,10 @@ function ThreadSettingsOptionsItem(props: {
         .get(session.environmentId)
         ?.providers.find((provider) => provider.instanceId === session.providerInstanceId) ?? null)
     : null;
+  // The same instance name the model picker shows for the staged model's provider.
+  const autoCompactProviderLabel = session.providerGroups.find(
+    (group) => group.providerKey === session.displayedModelSelection?.instanceId,
+  )?.providerLabel;
 
   return (
     <View className="px-[10px] pt-[10px] pb-[12px]">
@@ -935,6 +950,13 @@ function ThreadSettingsOptionsItem(props: {
           />
         </Animated.View>
       </Animated.View>
+
+      <ThreadSettingsAutoCompactSection
+        environmentId={session.environmentId}
+        modelSelection={session.displayedModelSelection}
+        providerLabel={autoCompactProviderLabel}
+        source={session.autoCompact}
+      />
     </View>
   );
 }
@@ -1091,8 +1113,11 @@ function ThreadSettingsMainContent(props: {
   const catalogItems = buildThreadSettingsCatalogItems(session, m, locale);
   const [height, setHeight] = useState(0);
   const searching = session.searchQuery.trim().length > 0;
+  // Leave room for the custom threshold input and status when pinning below the model list.
+  const autoCompactHeight = session.autoCompact ? 200 : 0;
   const pinsOptions =
-    !searching && height >= Math.max(400, 200 + session.displayedDescriptors.length * 50);
+    !searching &&
+    height >= Math.max(400, 200 + session.displayedDescriptors.length * 50 + autoCompactHeight);
   const showModel = !catalogItems.some(
     (item) => item.kind === "model" && session.isApplied(item.option),
   );
@@ -1349,6 +1374,7 @@ export function ExistingThreadSettingsRouteScreen({
       }}
       runtimeMode={threadDraftSettings.runtimeMode ?? selectedThread.runtimeMode}
       onUpdateRuntimeMode={(runtimeMode) => updateComposerDraftSettings(threadKey, { runtimeMode })}
+      autoCompact={{ kind: "thread", threadId: route.params.threadId }}
       onClose={() => navigation.goBack()}
     />
   );
@@ -1372,6 +1398,11 @@ export function NewTaskThreadSettingsRouteScreen() {
       onUpdateOptionSelections={flow.setSelectedModelOptions}
       runtimeMode={flow.runtimeMode}
       onUpdateRuntimeMode={flow.setRuntimeMode}
+      autoCompact={{
+        kind: "draft",
+        value: flow.autoCompactTokens,
+        onChange: flow.setAutoCompactTokens,
+      }}
       onClose={() => navigation.goBack()}
     />
   );

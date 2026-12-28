@@ -1,7 +1,12 @@
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import { createModelSelection, normalizeSelectionOptions } from "@t3tools/shared/model";
+import type {
+  ModelSelection,
+  OrchestrationV2ProviderTurnTokenUsage,
+  ProviderInstanceId,
+  RuntimeMode,
+  TimestampFormat,
+} from "@t3tools/contracts";
+import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
+import { createModelSelection } from "@t3tools/shared/model";
 import { T, useGT, useMessages } from "gt-react";
 import { type ComponentProps, memo, use, useId, useRef, useState } from "react";
 
@@ -11,9 +16,10 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ComposerControl, ComposerControlIcon } from "./ComposerControl";
 import { focusRequestedPermission, useComposerMenuProps } from "./composerEventScope";
 import { ComposerPrimaryActions, type ComposerStopHandle } from "./ComposerPrimaryActions";
+import { ContextWindowMeter, ContextWindowMeterPlaceholder } from "./ContextWindowMeter";
+import type { ContextWindowAutoCompact } from "./ContextWindowMeter.logic";
 import { resolveModelPickerSelectedModel } from "./ModelPickerContent";
 import { ProviderModelPicker } from "./ProviderModelPicker";
-import { rememberedModelOptions } from "./useComposerSelection";
 import { resolveRuntimeModeOption } from "./runtimeModeConfig";
 import { useComposerMenuState } from "./useComposerMenuState";
 import {
@@ -200,6 +206,13 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
   children?: React.ReactNode;
   compact: boolean;
   canOperateThread: boolean;
+  activeContextWindow: ContextWindowSnapshot | null;
+  activeThreadLiveTokenUsage: OrchestrationV2ProviderTurnTokenUsage | null;
+  nextModelSelection: ModelSelection;
+  timestampFormat: TimestampFormat;
+  reserveContextWindowMeter: boolean;
+  showEmptyContextWindowMeter: boolean;
+  autoCompact: ContextWindowAutoCompact | null;
   isPreparingWorktree: boolean;
   pendingAction: {
     questionIndex: number;
@@ -228,6 +241,10 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
   onResume: () => void;
   onPreviousPendingQuestion: () => void;
   onInterrupt: () => void;
+  onCompactContext?: (() => void) | undefined;
+  compactQueues: boolean;
+  compactDisabled: boolean;
+  compactDisabledReason: string | null;
   stopRef: React.Ref<ComposerStopHandle | null>;
   compactBeforeSendTokens: number | null;
   hideCompactToggle: boolean;
@@ -236,6 +253,29 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
 }) {
   return (
     <>
+      {props.activeContextWindow ? (
+        <ContextWindowMeter
+          usage={props.activeContextWindow}
+          autoCompact={props.autoCompact ?? undefined}
+          liveUsage={props.activeThreadLiveTokenUsage}
+          nextModelSelection={props.nextModelSelection}
+          timestampFormat={props.timestampFormat}
+          onCompact={props.onCompactContext}
+          compactQueues={props.compactQueues}
+          compactDisabled={props.compactDisabled}
+          compactDisabledReason={props.compactDisabledReason}
+        />
+      ) : props.reserveContextWindowMeter ? (
+        <ContextWindowMeterPlaceholder />
+      ) : props.showEmptyContextWindowMeter && props.autoCompact ? (
+        <ContextWindowMeter
+          usage={null}
+          autoCompact={props.autoCompact}
+          liveUsage={null}
+          nextModelSelection={props.nextModelSelection}
+          timestampFormat={props.timestampFormat}
+        />
+      ) : null}
       <ComposerPrimaryActions
         compact={props.compact}
         canOperateThread={props.canOperateThread}
@@ -304,9 +344,9 @@ export function ComposerModelPicker({
   const { instanceEntries, modelOptionsByInstance } = pickerProps;
   const toggleModel = (instanceId: ProviderInstanceId, model: string) => {
     const current = multipleModelSelections ?? [selectedModelSelection];
-    const entry = instanceEntries.find((entry) => entry.instanceId === instanceId);
     const matchesModel = (selection: ModelSelection) => {
       if (selection.instanceId !== instanceId) return false;
+      const entry = instanceEntries.find((entry) => entry.instanceId === selection.instanceId);
       const resolvedModel = resolveModelPickerSelectedModel({
         driverKind: entry?.driverKind,
         model: selection.model,
@@ -317,14 +357,7 @@ export function ComposerModelPicker({
     const exists = current.some(matchesModel);
     const next = exists
       ? current.filter((selection) => !matchesModel(selection))
-      : [
-          ...current,
-          normalizeSelectionOptions(
-            createModelSelection(instanceId, model, rememberedModelOptions(instanceId, model)),
-            entry?.driverKind,
-            entry?.models.find((candidate) => candidate.slug === model)?.capabilities,
-          ),
-        ];
+      : [...current, createModelSelection(instanceId, model)];
     if (next.length > 1) {
       onMultipleModelSelectionsChange(next);
     } else {

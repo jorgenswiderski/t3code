@@ -6,7 +6,7 @@ import {
   Minimize2Icon,
 } from "lucide-react";
 import { useGT } from "gt-react";
-import { memo, type ReactNode, useLayoutEffect, useRef } from "react";
+import { memo, type ReactNode, type Ref, useLayoutEffect, useRef } from "react";
 
 import { cn } from "~/lib/utils";
 import { useOwnerWindow } from "~/lib/ownerWindow";
@@ -207,8 +207,14 @@ export const RightPanelMaximizeControl = memo(function RightPanelMaximizeControl
   );
 });
 
-/** The thread panel toggle on a header whose right side the inline right panel covers. */
-export function ThreadPanelHeaderControl(props: PanelLayoutControlsProps) {
+/**
+ * The thread panel toggle on a header whose right side the inline right panel covers. `leading`
+ * renders in flow before the toggle (the usage pacing widget).
+ */
+export function ThreadPanelHeaderControl({
+  leading,
+  ...props
+}: PanelLayoutControlsProps & { readonly leading?: ReactNode }) {
   const mobileSidebarSheetMounted = useMobileSidebarSheetMounted();
   return (
     <div
@@ -218,13 +224,21 @@ export function ThreadPanelHeaderControl(props: PanelLayoutControlsProps) {
       )}
       data-workspace-titlebar-controls
     >
+      {leading}
       <PanelLayoutControls {...props} showTerminalControl={false} showRightPanelControl={false} />
     </div>
   );
 }
 
-/** The window's top-right panel controls, with the maximize toggle while the panel is open. */
-export function WorkspaceTitlebarControls(props: {
+/**
+ * The window's top-right panel controls, with the maximize toggle while the panel is open.
+ * `controlsRef` lets the header's pacing widget measure the toggles so it never reaches them.
+ */
+export function WorkspaceTitlebarControls({
+  controlsRef,
+  ...props
+}: {
+  readonly controlsRef?: Ref<HTMLDivElement>;
   readonly showMaximizeControl: boolean;
   readonly rightPanelOpen: boolean;
   readonly animationsActive: boolean;
@@ -234,14 +248,14 @@ export function WorkspaceTitlebarControls(props: {
   readonly children: ReactNode;
 }) {
   const { rightPanelOpen, maximized } = props;
-  const controlsRef = useRef<HTMLDivElement | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const previous = useRef({ rightPanelOpen, maximized });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the toggle's slide before the commit that swapped it in paints; the animation is cancelled on change or unmount.
   useLayoutEffect(() => {
     const { rightPanelOpen: wasOpen, maximized: wasMaximized } = previous.current;
     previous.current = { rightPanelOpen, maximized };
     if (!wasOpen || rightPanelOpen || wasMaximized) return;
-    const toggle = controlsRef.current?.querySelector("[data-thread-panel-toggle]");
+    const toggle = rootRef.current?.querySelector("[data-thread-panel-toggle]");
     const panel = toggle?.ownerDocument.querySelector("[data-preview-panel-mode='inline']");
     const timing = panel?.getAnimations()[0]?.effect?.getTiming();
     if (!toggle || !panel || !timing) return;
@@ -258,7 +272,7 @@ export function WorkspaceTitlebarControls(props: {
   const mobileSidebarSheetMounted = useMobileSidebarSheetMounted();
   return (
     <div
-      ref={controlsRef}
+      ref={rootRef}
       className={cn(
         "pointer-events-none fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] z-50 mr-px flex h-[var(--workspace-topbar-height)] items-center gap-1 [-webkit-app-region:no-drag]",
         mobileSidebarSheetMounted && "hidden",
@@ -287,7 +301,9 @@ export function WorkspaceTitlebarControls(props: {
           />
         </span>
       ) : null}
-      <div className="pointer-events-auto flex h-full items-center">{props.children}</div>
+      <div ref={controlsRef} className="pointer-events-auto flex h-full items-center">
+        {props.children}
+      </div>
     </div>
   );
 }

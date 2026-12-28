@@ -2,12 +2,13 @@ import {
   EnvironmentId,
   MessageId,
   NodeId,
+  OrchestrationV2ProviderTurnTokenUsage,
+  ProviderDriverKind,
   ProviderThreadId,
   RunId,
   RuntimeRequestId,
   TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -25,6 +26,25 @@ import { derivePendingThreadRequests } from "./threadRequests.ts";
 const environmentId = EnvironmentId.make("environment-v2");
 
 describe("V2 client presentation", () => {
+  it("presents the active provider thread's latest token usage", () => {
+    const usage = {
+      usedTokens: 380000,
+      maxTokens: 1000000,
+      promptCacheTtlMs: 3600000,
+      updatedAt: "2026-10-11T10:00:00.000Z",
+    } satisfies OrchestrationV2ProviderTurnTokenUsage;
+
+    expect(presentThreadShell(environmentId, v2ThreadShell).latestTokenUsage).toBeNull();
+    expect(
+      presentThreadShell(environmentId, { ...v2ThreadShell, latestTokenUsage: null })
+        .latestTokenUsage,
+    ).toBeNull();
+    expect(
+      presentThreadShell(environmentId, { ...v2ThreadShell, latestTokenUsage: usage })
+        .latestTokenUsage,
+    ).toBe(usage);
+  });
+
   it("changes the shown working duration exactly when its label changes", () => {
     let changes = 0;
     for (let ms = -1_000; ms <= 2 * 60 * 60 * 1_000; ms += 250) {

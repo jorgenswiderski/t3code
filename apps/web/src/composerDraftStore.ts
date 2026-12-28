@@ -34,6 +34,7 @@ import {
   PastedTextAttachmentSource,
   type PreviewAnnotationPayload,
   RuntimeMode,
+  ThreadAutoCompactTokens,
   ThreadContextRecord,
   ThreadGroup,
   sameThreadGroup,
@@ -417,8 +418,11 @@ const PersistedComposerThreadDraftState = Schema.Struct({
   modelSelectionExplicit: Schema.optionalKey(Schema.Boolean),
   runtimeMode: Schema.optionalKey(RuntimeMode),
   interactionMode: Schema.optionalKey(ProviderInteractionMode),
+  // Pre-creation auto-compact cap; only non-null values are persisted.
+  autoCompactTokens: Schema.optionalKey(ThreadAutoCompactTokens),
 });
 type PersistedComposerThreadDraftState = typeof PersistedComposerThreadDraftState.Type;
+const isThreadAutoCompactTokens = Schema.is(ThreadAutoCompactTokens);
 
 type ProviderOptionSelectionsByProvider = Partial<
   Record<string, ReadonlyArray<ProviderOptionSelection>>
@@ -550,6 +554,8 @@ export interface ComposerThreadDraftState {
   modelSelectionExplicit?: boolean;
   runtimeMode: RuntimeMode | null;
   interactionMode: ProviderInteractionMode | null;
+  /** Per-thread auto-compact cap chosen before the thread exists; null = provider default. */
+  autoCompactTokens: number | null;
 }
 
 export function composerDraftHasNonPromptContent(
@@ -767,6 +773,10 @@ interface ComposerDraftStoreState {
   setInteractionMode: (
     threadRef: ComposerThreadTarget,
     interactionMode: ProviderInteractionMode | null | undefined,
+  ) => void;
+  setAutoCompactTokens: (
+    threadRef: ComposerThreadTarget,
+    tokens: number | null | undefined,
   ) => void;
   addImage: (threadRef: ComposerThreadTarget, image: ComposerImageAttachment) => boolean;
   addImages: (
@@ -1010,6 +1020,7 @@ const EMPTY_THREAD_DRAFT = Object.freeze<ComposerThreadDraftState>({
   activeProvider: null,
   runtimeMode: null,
   interactionMode: null,
+  autoCompactTokens: null,
 });
 
 function createEmptyThreadDraft(): ComposerThreadDraftState {
@@ -1029,6 +1040,7 @@ function createEmptyThreadDraft(): ComposerThreadDraftState {
     activeProvider: null,
     runtimeMode: null,
     interactionMode: null,
+    autoCompactTokens: null,
   };
 }
 
@@ -1142,7 +1154,8 @@ function shouldRemoveDraft(draft: ComposerThreadDraftState): boolean {
     Object.keys(draft.modelSelectionByProvider).length === 0 &&
     draft.activeProvider === null &&
     draft.runtimeMode === null &&
-    draft.interactionMode === null
+    draft.interactionMode === null &&
+    draft.autoCompactTokens === null
   );
 }
 
@@ -2001,8 +2014,10 @@ function removeDraftThreadReferences(
         }
       }
     }
+    // The auto-compact cap is a pre-creation setting: the created thread owns the value now,
+    // so it must not linger in the canonical thread's composer draft.
     const carriedDraft = clearStaleFileUploadMetadata(
-      removedComposerDraft,
+      { ...removedComposerDraft, autoCompactTokens: null },
       composerDestination.environmentId,
     );
     if (shouldRemoveDraft(carriedDraft)) {
@@ -2339,6 +2354,9 @@ function normalizePersistedDraftsByThreadId(
       draftCandidate.interactionMode === "plan" || draftCandidate.interactionMode === "default"
         ? draftCandidate.interactionMode
         : null;
+    const autoCompactTokens = isThreadAutoCompactTokens(draftCandidate.autoCompactTokens)
+      ? draftCandidate.autoCompactTokens
+      : null;
     const contextIds = new Map<string, string>();
     for (const [kind, entries] of [
       ["image", attachments],
@@ -2430,7 +2448,8 @@ function normalizePersistedDraftsByThreadId(
       replyTo === null &&
       !hasModelData &&
       !runtimeMode &&
-      !interactionMode
+      !interactionMode &&
+      autoCompactTokens === null
     ) {
       continue;
     }
@@ -2465,6 +2484,7 @@ function normalizePersistedDraftsByThreadId(
         : {}),
       ...(runtimeMode ? { runtimeMode } : {}),
       ...(interactionMode ? { interactionMode } : {}),
+      ...(autoCompactTokens !== null ? { autoCompactTokens } : {}),
     };
   }
 
@@ -2505,7 +2525,11 @@ function stripLegacyModelSeedsFromEmptyDraftSessions(
         modelSelectionExplicit: _modelSelectionExplicit,
         ...retained
       } = draft;
-      return retained.runtimeMode || retained.interactionMode ? [[threadKey, retained]] : [];
+      return retained.runtimeMode ||
+        retained.interactionMode ||
+        retained.autoCompactTokens !== undefined
+        ? [[threadKey, retained]]
+        : [];
     }),
   );
 }
@@ -2598,7 +2622,8 @@ export function partializeComposerDraftStoreState(
       draft.replyTo === null &&
       !hasModelData &&
       draft.runtimeMode === null &&
-      draft.interactionMode === null
+      draft.interactionMode === null &&
+      draft.autoCompactTokens === null
     ) {
       continue;
     }
@@ -2668,6 +2693,7 @@ export function partializeComposerDraftStoreState(
         : {}),
       ...(draft.runtimeMode ? { runtimeMode: draft.runtimeMode } : {}),
       ...(draft.interactionMode ? { interactionMode: draft.interactionMode } : {}),
+      ...(draft.autoCompactTokens !== null ? { autoCompactTokens: draft.autoCompactTokens } : {}),
     };
     persistedDraftsByThreadKey[threadKey] = persistedDraft;
   }
@@ -2979,6 +3005,7 @@ function toHydratedThreadDraft(
     ...(persistedDraft.modelSelectionExplicit ? { modelSelectionExplicit: true } : {}),
     runtimeMode: persistedDraft.runtimeMode ?? null,
     interactionMode: persistedDraft.interactionMode ?? null,
+    autoCompactTokens: persistedDraft.autoCompactTokens ?? null,
   };
 }
 
@@ -3818,6 +3845,34 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             const nextDraft: ComposerThreadDraftState = {
               ...base,
               interactionMode: nextInteractionMode,
+            };
+            const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
+            if (shouldRemoveDraft(nextDraft)) {
+              delete nextDraftsByThreadKey[threadKey];
+            } else {
+              nextDraftsByThreadKey[threadKey] = nextDraft;
+            }
+            return { draftsByThreadKey: nextDraftsByThreadKey };
+          });
+        },
+        setAutoCompactTokens: (threadRef, tokens) => {
+          const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";
+          if (threadKey.length === 0) {
+            return;
+          }
+          const nextTokens = tokens ?? null;
+          set((state) => {
+            const existing = state.draftsByThreadKey[threadKey];
+            if (!existing && nextTokens === null) {
+              return state;
+            }
+            const base = existing ?? createEmptyThreadDraft();
+            if (base.autoCompactTokens === nextTokens) {
+              return state;
+            }
+            const nextDraft: ComposerThreadDraftState = {
+              ...base,
+              autoCompactTokens: nextTokens,
             };
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
             if (shouldRemoveDraft(nextDraft)) {

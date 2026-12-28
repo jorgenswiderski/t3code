@@ -182,6 +182,8 @@ type NewTaskFlowContextValue = {
   readonly availableBranches: ReadonlyArray<VcsRef>;
   readonly currentCheckoutBranchName: string | null;
   readonly runtimeMode: RuntimeMode;
+  /** Per-thread auto-compact cap staged for the new task; null = provider default. */
+  readonly autoCompactTokens: number | null;
   readonly expandedProvider: string | null;
   readonly environments: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
@@ -237,6 +239,7 @@ type NewTaskFlowContextValue = {
   readonly setSubmitting: (value: boolean) => void;
   readonly loadBranches: () => void;
   readonly setRuntimeMode: (value: RuntimeMode) => void;
+  readonly setAutoCompactTokens: (value: number | null) => void;
   readonly setSelectedModelOptions: (
     value: ReadonlyArray<ProviderOptionSelection> | undefined,
   ) => void;
@@ -469,6 +472,7 @@ export function NewTaskFlowProvider(
     defaultRuntimeMode,
     managedPolicy,
   );
+  const autoCompactTokens = selectedProjectDraft.autoCompactTokens ?? null;
 
   // Antigravity keeps unavailable selections so sign-out or a catalog change
   // cannot switch the user's model.
@@ -814,6 +818,13 @@ export function NewTaskFlowProvider(
       updateComposerDraftSettings(selectedProjectDraftKey, { runtimeMode: value });
     }
   };
+  const setAutoCompactTokens = (value: number | null) => {
+    if (selectedProjectDraftKey) {
+      updateComposerDraftSettings(selectedProjectDraftKey, {
+        autoCompactTokens: value ?? undefined,
+      });
+    }
+  };
 
   const worktreeCreation = (chosen: ReadonlyArray<string> | undefined) => {
     const repositories = resolveWorktreeRepositorySelection({
@@ -892,6 +903,10 @@ export function NewTaskFlowProvider(
           ? { startFromOrigin: true }
           : {}),
         ...(mode === "worktree" ? worktreeCreation(workspaceSelection.repositories) : {}),
+        // Delivery re-checks the provider capability, so the value survives model switches.
+        ...(draft.autoCompactTokens !== undefined
+          ? { autoCompactTokens: draft.autoCompactTokens }
+          : {}),
       },
       createdAt: metadata.createdAt,
     };
@@ -1013,6 +1028,7 @@ export function NewTaskFlowProvider(
     availableBranches,
     currentCheckoutBranchName,
     runtimeMode,
+    autoCompactTokens,
     expandedProvider,
     environments,
     selectedProject,
@@ -1053,6 +1069,7 @@ export function NewTaskFlowProvider(
     },
     loadBranches,
     setRuntimeMode,
+    setAutoCompactTokens,
     setSelectedModelOptions,
     setExpandedProvider: (value: string | null) => updateFlow({ expandedProvider: value }),
   } satisfies NewTaskFlowContextValue;

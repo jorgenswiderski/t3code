@@ -44,6 +44,8 @@ import type {
   ChatFileAttachment,
   EnvironmentId,
   ModelSelection,
+  OrchestrationV2AppliedAutoCompact,
+  OrchestrationV2ProviderTurnTokenUsage,
   ProjectId,
   PreviewAnnotationPayload,
   ThreadContextRecord,
@@ -287,6 +289,12 @@ import { resolveComposerMenuActiveItemId } from "./composerMenuHighlight";
 import { buildPullRequestReferenceContext } from "../pullRequest/pullRequestDetail.logic";
 import { getComposerPromptInjectionState, getComposerReasoningStep } from "./composerProviderState";
 import { readPromptUltrathink } from "./TraitsPicker";
+import {
+  resolveContextWindowAutoCompact,
+  shouldReserveContextWindowMeter,
+  shouldShowEmptyContextWindowMeter,
+  threadShellHasStarted,
+} from "./ContextWindowMeter.logic";
 import { providerSupportsManualCompaction } from "./compaction.logic";
 import { useApplyThreadModelPick } from "./useApplyThreadModelPick";
 import {
@@ -321,6 +329,7 @@ import { hasProviderSetup } from "./ProviderStatusBanner";
 import { type AppModelOption, getAppModelOptionsForInstance } from "../../modelSelection";
 import type { UnifiedSettings } from "@t3tools/contracts/settings";
 import { isVideoAttachment, type SessionPhase, type Thread, type ThreadShell } from "../../types";
+import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import {
   type ComposerPromptHistory,
   type ComposerPromptHistoryPosition,
@@ -333,7 +342,10 @@ import {
   type ComposerDispatchMode,
   type ForkLatest,
 } from "@t3tools/client-runtime/state/composer-dispatch";
-import { parseCodexFeedbackCommand } from "@t3tools/client-runtime/state/threads";
+import {
+  parseCodexFeedbackCommand,
+  type ThreadSyncPhase,
+} from "@t3tools/client-runtime/state/threads";
 import {
   providerSkillInstructions,
   resolveProviderSkillsForCwd,
@@ -512,6 +524,13 @@ export interface ChatComposerProps {
   activeThreadId: ThreadId | null;
   activeThread: Thread | undefined;
   activeThreadShell: ThreadShell | null;
+  /** The thread's stored auto-compact cap (composer draft before the thread exists). */
+  autoCompactStored: number | null;
+  /** What the active provider thread's live process reports it runs with, if anything. */
+  autoCompactApplied: OrchestrationV2AppliedAutoCompact | null;
+  /** Why the auto-compact control cannot change the value, or null. */
+  autoCompactDisabledReason: string | null;
+  onAutoCompactChange: (tokens: number | null) => void;
   activeThreadRuns: ReadonlyArray<OrchestrationV2Run>;
   readPromptHistory: () => ComposerPromptHistory;
   forceExpandedOnMobile: boolean;
@@ -561,6 +580,9 @@ export interface ChatComposerProps {
   activeProjectId: ProjectId | null;
   projectName?: string | undefined;
 
+  activeContextWindow: ContextWindowSnapshot | null;
+  activeThreadLiveTokenUsage: OrchestrationV2ProviderTurnTokenUsage | null;
+  threadSyncPhase: ThreadSyncPhase | null;
   compactThreadUnavailable: boolean;
   /** The agent is working, so Compact queues behind the current turn. */
   compactQueues: boolean;
@@ -771,6 +793,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     activeThreadModelSelection,
     reportedModelSelection,
     activeProjectId,
+    activeContextWindow,
+    activeThreadLiveTokenUsage,
     projectName,
     compactThreadUnavailable,
     compactQueues,
@@ -1368,6 +1392,40 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const resolvedCompactDisabledReason =
     props.compactDisabledReason ??
     (noProviderAvailable ? gt`Compacting is unavailable right now` : null);
+  const reserveContextWindowMeter = shouldReserveContextWindowMeter({
+    meterEnabled: settings.composerContextRingEnabled,
+    detailLoading: props.threadSyncPhase === "loading",
+    threadStarted: threadShellHasStarted(props.activeThreadShell),
+    providerReportsContextWindow: selectedProviderStatus
+      ? selectedProviderStatus.reportsContextWindow === true
+      : null,
+  });
+  const autoCompactCapability = selectedProviderEntry?.snapshot.threadAutoCompact;
+  const showEmptyContextWindowMeter = shouldShowEmptyContextWindowMeter({
+    meterEnabled: settings.composerContextRingEnabled,
+    hasCapability: autoCompactCapability !== undefined,
+    hasSnapshot: activeContextWindow !== null,
+    threadStarted: threadShellHasStarted(props.activeThreadShell),
+    reservingPlaceholder: reserveContextWindowMeter,
+  });
+  const autoCompact = resolveContextWindowAutoCompact({
+    capability: autoCompactCapability,
+    providerDisplayName: selectedProviderEntry?.displayName ?? "",
+    stored: props.autoCompactStored,
+    applied: props.autoCompactApplied,
+    threadProviderInstanceId:
+      activeThread?.runtime?.providerInstanceId ?? activeThreadModelSelection?.instanceId ?? null,
+    selectedInstanceId,
+    snapshotMaxTokens: activeContextWindow?.maxTokens ?? null,
+    selection: selectedModelSelection,
+    selectedModel: selectedProviderEntry?.models.find(
+      (model) => model.slug === selectedModelSelection.model,
+    ),
+    canChange: props.autoCompactDisabledReason === null,
+    changeDeniedReason: props.autoCompactDisabledReason,
+    onChange: props.onAutoCompactChange,
+  });
+
   const [composerCursor, setComposerCursor] = useState(() => {
     const value = isLiteralPendingAnswer ? (activePendingProgress?.customAnswer ?? prompt) : prompt;
     return collapseExpandedComposerCursor(value, value.length, isLiteralPendingAnswer);
@@ -5328,8 +5386,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     key={`${environmentId}:${activeThreadId ?? "new"}`}
                     compact={isComposerPrimaryActionsCompact}
                     canOperateThread={canOperateThread}
+                    activeContextWindow={
+                      settings.composerContextRingEnabled ? activeContextWindow : null
+                    }
+                    activeThreadLiveTokenUsage={activeThreadLiveTokenUsage}
                     nextModelSelection={selectedModelSelection}
                     timestampFormat={settings.timestampFormat}
+                    reserveContextWindowMeter={reserveContextWindowMeter}
+                    showEmptyContextWindowMeter={showEmptyContextWindowMeter}
+                    autoCompact={autoCompact}
                     pendingAction={pendingPrimaryAction}
                     isRunning={(phase === "running" || phase === "connecting") && !draftRunsLocally}
                     canInterrupt={canInterrupt}

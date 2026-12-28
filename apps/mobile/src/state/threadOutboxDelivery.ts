@@ -41,6 +41,7 @@ import { scopedThreadKey } from "../lib/scopedEntities";
 import { buildProjectThreadStartTurnInput } from "../lib/projectThreadStartTurn";
 import { serializeComposerMessageForServer, uploadedComposerContext } from "../lib/composerContext";
 import { prepareTurnAttachments } from "../lib/attachmentUpload";
+import { resolveCreationAutoCompactTokens } from "../features/threads/thread-auto-compact-presentation";
 import {
   describeUnavailableModelSelection,
   isModelSelectionUnavailable,
@@ -561,6 +562,9 @@ export const restoreRejectedQueuedMessage = Effect.fn("ThreadOutbox.restoreRejec
                   ? { repositories: queuedMessage.creation.repositories }
                   : {}),
               },
+              ...(queuedMessage.creation.autoCompactTokens !== undefined
+                ? { autoCompactTokens: queuedMessage.creation.autoCompactTokens }
+                : {}),
             }
           : {}),
       });
@@ -1172,6 +1176,12 @@ export function createThreadOutboxDelivery(): {
       settings,
       currentConfig.providers,
     );
+    // A server that lost (or never had) the capability silently drops the cap; the task still creates.
+    const autoCompactTokens = resolveCreationAutoCompactTokens({
+      draftTokens: creation.autoCompactTokens,
+      instanceId: sendSettings.modelSelection.instanceId,
+      providers: currentConfig.providers,
+    });
     if (!hasAccess()) return;
     let workspace = creation;
     const launched = launchedCreations.get(persistedMessage.messageId);
@@ -1255,6 +1265,7 @@ export function createThreadOutboxDelivery(): {
           ...(workspace.repositories === undefined
             ? {}
             : { worktreeRepositories: workspace.repositories }),
+          ...(autoCompactTokens !== undefined ? { autoCompactTokens } : {}),
         },
         m,
       ),

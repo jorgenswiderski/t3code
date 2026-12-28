@@ -7,6 +7,7 @@ import { makeTurnCommandMetadata } from "../../lib/commandMetadata";
 import { buildProjectThreadStartTurnInput } from "../../lib/projectThreadStartTurn";
 import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
 import { useWorktreeSetup } from "./use-worktree-setup";
+import { resolveCreationAutoCompactTokens } from "./thread-auto-compact-presentation";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
 import { AppBar, type AppBarMenu, type AppBarMenuItem } from "../../components/ui/AppBar";
 import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
@@ -1405,6 +1406,12 @@ function ThreadRouteContent(
     }
     // V2 accepts launch before setup; cancellation cannot reject that delivery, so reuse server-owned prompt and uploads.
     const metadata = makeTurnCommandMetadata();
+    // Keep the thread's auto-compact cap, unless the provider no longer supports it.
+    const autoCompactTokens = resolveCreationAutoCompactTokens({
+      draftTokens: selectedThread.autoCompactTokens,
+      instanceId: selectedThread.modelSelection.instanceId,
+      providers: routeEnvironmentRuntime?.serverConfig?.providers ?? [],
+    });
     const launched = await startLocalThread({
       environmentId: selectedThread.environmentId,
       input: buildProjectThreadStartTurnInput(
@@ -1423,6 +1430,7 @@ function ThreadRouteContent(
           branch: null,
           worktreePath: null,
           startFromOrigin: false,
+          ...(autoCompactTokens !== undefined ? { autoCompactTokens } : {}),
         },
         m,
       ),

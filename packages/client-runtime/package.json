@@ -68,6 +68,10 @@
       "types": "./src/composerThreadItems.ts",
       "default": "./src/composerThreadItems.ts"
     },
+    "./thread-auto-compact": {
+      "types": "./src/threadAutoCompact.ts",
+      "default": "./src/threadAutoCompact.ts"
+    },
     "./composer-shortcut-context": {
       "types": "./src/composerShortcutContext.ts",
       "default": "./src/composerShortcutContext.ts"

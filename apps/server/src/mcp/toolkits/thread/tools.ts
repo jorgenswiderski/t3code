@@ -173,15 +173,28 @@ const threadConfiguration = Schema.Struct({
   modelSelection: ModelSelection,
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
+  autoCompactTokens: Schema.NullOr(PositiveInt),
 });
 const ThreadConfigureTool = Tool.make("t3_thread_configure", {
   ...commandTool,
   description:
-    "Read a thread's provider, model, and modes, or set its provider, model, and options with `modelSelection`. Omit `threadId` for this thread. Permission modes stay. Values from `orchestrator_capabilities`.",
+    "Read a thread's provider, model, modes, and per-thread auto-compact value, or set them: `modelSelection` sets provider, model, and options; `autoCompactTokens` makes the thread compact at about that many tokens (null restores the provider default; only where the provider supports it). Omit `threadId` for this thread. Permission modes stay. Values from `orchestrator_capabilities`.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
     modelSelection: Schema.optional(OrchestratorMcpModelSelection),
+    /** null = Default. Omit to leave unchanged. Claude Code sends this union's
+        values as strings ("null", "300000"), so both string forms decode too.
+        Only integer-ness is checked here; the handler range-checks so an
+        out-of-range value gets a readable message instead of a schema error. */
+    autoCompactTokens: Schema.optional(
+      Schema.Union([
+        Schema.Int,
+        Schema.Null,
+        Schema.Literal("null"),
+        Schema.FiniteFromString.pipe(Schema.decodeTo(Schema.Int)),
+      ]),
+    ),
   }),
   success: Schema.Union([threadConfiguration, OrchestrationV2DispatchCommandResult]),
   dependencies: [...commandTool.dependencies, ProviderRegistry.ProviderRegistry],
