@@ -134,9 +134,13 @@ export function sortInboxThreadsByPriority<T extends InboxThreadInput & Priority
   scaleFor: (thread: T) => ReadonlyArray<PriorityRef>,
   observedReturnAt?: (thread: T) => number | undefined,
 ): T[] {
-  const returnIndex = new Map(
-    sortInboxThreadsByReturn(threads, observedReturnAt).map((thread, index) => [thread, index]),
-  );
+  return sortThreadsByPriority(sortInboxThreadsByReturn(threads, observedReturnAt), scaleFor);
+}
+
+/** Threads that tie on priority, progress and Jira rank keep the order they came in. */
+export function sortThreadsByPriority<
+  T extends PriorityThreadInput & Pick<EnvironmentThreadShell, "environmentId">,
+>(threads: readonly T[], scaleFor: (thread: T) => ReadonlyArray<PriorityRef>): T[] {
   const scaleByEnvironmentId = new Map(
     threads.map((thread) => [thread.environmentId, scaleFor(thread)]),
   );
@@ -172,7 +176,7 @@ export function sortInboxThreadsByPriority<T extends InboxThreadInput & Priority
       if (b.rank === null) return -1;
       return a.rank < b.rank ? -1 : 1;
     }
-    return returnIndex.get(left)! - returnIndex.get(right)!;
+    return 0;
   });
 }
 

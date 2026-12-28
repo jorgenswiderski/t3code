@@ -1234,6 +1234,20 @@ describe("Inbox order", () => {
       "high-old",
     ]);
   });
+
+  it("orders Working by priority too, then by the latest send", () => {
+    const working = [...threads, prioritized("high-new", "High", "2026-06-01T01:00:00.000Z")];
+    const orderWorking = (inboxSortOrder: "priority" | "returned") =>
+      order({
+        threads: working,
+        inboxSortOrder,
+        workingShelfEnabled: true,
+        workingShelfExpanded: true,
+        isWorking: () => true,
+      });
+    expect(orderWorking("priority")).toEqual(["high-new", "high-old", "low-new", "none"]);
+    expect(orderWorking("returned")).toEqual(["none", "low-new", "high-new", "high-old"]);
+  });
 });
 
 describe("Working section beta", () => {

@@ -40,6 +40,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-inbox";
 import {
   sortInboxThreadsByPriority,
+  sortThreadsByPriority,
   ticketPriorityScaleOf,
 } from "@t3tools/client-runtime/state/thread-priority";
 import {
@@ -820,6 +821,8 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
             };
           },
   });
+  const priorityScaleFor = (thread: EnvironmentThreadShell) =>
+    ticketPriorityScaleOf(serverConfigs.get(thread.environmentId));
   const draggableThreadKeys = resolveSidebarReorderableThreadKeys({
     threads: partition.visibleThreads,
     serverConfigs,
@@ -839,7 +842,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
       ? adjacentGroupMembers(
           sortInboxThreadsByPriority(
             partition.activeThreads,
-            (thread) => ticketPriorityScaleOf(serverConfigs.get(thread.environmentId)),
+            priorityScaleFor,
             inboxObservation.returnedAt,
           ),
           true,
@@ -851,7 +854,9 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
             preferredIds: optimisticDrop.order,
             getId: threadShellKey,
           }),
-    workingThreads: partition.workingThreads,
+    workingThreads: priorityOrdered
+      ? sortThreadsByPriority(partition.workingThreads, priorityScaleFor)
+      : partition.workingThreads,
     snoozedThreads: partition.snoozedThreads,
     settledThreads: partition.settledThreads,
     visibleThreads: partition.visibleThreads,

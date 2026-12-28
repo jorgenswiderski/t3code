@@ -78,7 +78,8 @@ hides the arrow for that priority. The tooltip still names it.
 To list your inbox by priority, set **Settings → General → Inbox order** to **Priority**. Within a
 priority, threads with work underway come first: the ticket that sets the priority is In Progress or
 Done, or, for a priority you or the agent set, any linked ticket is. Then threads follow their Jira
-board rank, then the one that came back to you most recently.
+board rank, then the one that came back to you most recently (in **Working**, the one you messaged
+most recently).
 Threads with no priority come last, and pinned threads stay on top. On mobile, **Inbox order** is in
 **Settings → General** and in **Arrange threads**. See
 [Working with threads](./thread-sidebar.md#working-section-beta).
