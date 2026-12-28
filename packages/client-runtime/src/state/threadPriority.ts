@@ -91,6 +91,44 @@ export function threadJiraRank(thread: Pick<EnvironmentThreadShell, "issues">): 
 const isStarted = (status: ThreadIssueSyncStatusCategory) =>
   status === "indeterminate" || status === "done";
 
+const isDefaultScale = (scale: ReadonlyArray<PriorityRef>) =>
+  scale[0]?.id === DEFAULT_TICKET_PRIORITY_SCALE[0]!.id;
+
+/**
+ * One order for every environment's priority names, keyed by lowercase name. Where scales disagree
+ * on the order, a Jira scale beats the default one. A name the order lacks goes beside its
+ * neighbors from its own scale. A scale that shares no name with the order is interleaved with it.
+ */
+function sharedPriorityOrder(
+  scaleByEnvironmentId: ReadonlyMap<string, ReadonlyArray<PriorityRef>>,
+): ReadonlyMap<string, number> {
+  const scales = [...scaleByEnvironmentId]
+    .sort(
+      ([leftId, left], [rightId, right]) =>
+        Number(isDefaultScale(left)) - Number(isDefaultScale(right)) ||
+        leftId.localeCompare(rightId),
+    )
+    .map(([, scale]) => scale.map((entry) => entry.name.toLowerCase()));
+  const order = [...(scales[0] ?? [])];
+  for (const names of scales.slice(1)) {
+    const sharesName = names.some((name) => order.includes(name));
+    names.forEach((name, index) => {
+      if (order.includes(name)) return;
+      if (!sharesName) {
+        order.splice(index * 2, 0, name);
+        return;
+      }
+      const next = names.slice(index + 1).find((later) => order.includes(later));
+      order.splice(
+        next === undefined ? order.indexOf(names[index - 1]!) + 1 : order.indexOf(next),
+        0,
+        name,
+      );
+    });
+  }
+  return new Map(order.map((name, index) => [name, index]));
+}
+
 export function sortInboxThreadsByPriority<T extends InboxThreadInput & PriorityThreadInput>(
   threads: readonly T[],
   scaleFor: (thread: T) => ReadonlyArray<PriorityRef>,
@@ -99,13 +137,20 @@ export function sortInboxThreadsByPriority<T extends InboxThreadInput & Priority
   const returnIndex = new Map(
     sortInboxThreadsByReturn(threads, observedReturnAt).map((thread, index) => [thread, index]),
   );
+  const scaleByEnvironmentId = new Map(
+    threads.map((thread) => [thread.environmentId, scaleFor(thread)]),
+  );
+  const sharedOrder = sharedPriorityOrder(scaleByEnvironmentId);
   const keys = new Map(
     threads.map((thread) => {
-      const effective = effectiveThreadPriority(thread, scaleFor(thread));
+      const effective = effectiveThreadPriority(
+        thread,
+        scaleByEnvironmentId.get(thread.environmentId)!,
+      );
       return [
         thread,
         {
-          position: effective?.position ?? Infinity,
+          position: effective ? sharedOrder.get(effective.ref.name.toLowerCase())! : Infinity,
           started: effective?.issueStatus
             ? isStarted(effective.issueStatus)
             : (thread.issues ?? []).some((link) => {
