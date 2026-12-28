@@ -33,3 +33,11 @@ Personal loosenings in force:
 - **Status:** decided by the agent (Note)
 - **Stakes touched:** correctness
 - **Work-up:** Bitbucket has no viewed marks, so each T3 server stores its own. A. Never route them: one set of marks per pull request. B. Route them like other actions: marks split between machines and seem to vanish when one is offline. A wins.
+
+### 4. Found in review: a read-only token can still comment
+
+- **Finding on:** entry 1
+- **Level:** Note
+- **Status:** decided by the agent (Note)
+- **Stakes touched:** data and exposure
+- **Work-up:** Bitbucket's published API spec asks only for `read:pullrequest:bitbucket` to write, edit, delete or resolve comments and tasks, so agents on argus-indigo-host can already comment as the token's owner. They cannot merge, approve, decline or edit. A. Keep the token and say so in the docs: no change from today. B. Take pull request access off the VM's token: agents there can no longer comment, but the VM can no longer read pull requests itself. A wins: the goal was to keep merging away from agents, and B is a token swap away.
