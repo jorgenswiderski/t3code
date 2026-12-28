@@ -302,6 +302,8 @@ export function derivePendingBackgroundWork(input: {
   readonly runs?: ReadonlyArray<PendingBackgroundWorkRun>;
   readonly pullRequests?: ReadonlyArray<PendingBackgroundWorkPullRequest> | undefined;
   readonly needsUserReplySince?: DateTime.Utc | null | undefined;
+  /** When the active run's work began, so the turn that asks does not show its own ask early. */
+  readonly activeRunStartedAt?: DateTime.Utc | null | undefined;
 }): ReadonlyArray<PendingBackgroundWorkTask> {
   const hasActiveRun =
     input.hasActiveRun ??
@@ -309,15 +311,22 @@ export function derivePendingBackgroundWork(input: {
       (run) => run.status === "preparing" || run.status === "starting" || run.status === "running",
     ) ??
     false;
+  // Like an open question card, an ask stays up once its turn ends, whatever runs or waits then.
+  const askedAt = input.needsUserReplySince;
+  const openAsk = (awaited: boolean) =>
+    askedAt != null &&
+    (input.activeRunStartedAt == null || DateTime.isGreaterThan(input.activeRunStartedAt, askedAt))
+      ? [userReplyTask(askedAt, awaited)]
+      : [];
   if (hasActiveRun) {
-    return [];
+    return openAsk(false);
   }
   // A rewind leaves the thread's pull request watches in place.
   if (input.latestRun == null || input.latestRun.status === "rolled_back") {
     return pullRequestWatchTasks(input.pullRequests);
   }
   if (!isLatestRunSettledForBackgroundWait(input.latestRun)) {
-    return [];
+    return openAsk(false);
   }
 
   const byTaskId = new Map<string, PendingBackgroundWorkTask>();
@@ -370,18 +379,15 @@ export function derivePendingBackgroundWork(input: {
     childKeys.add(childKey);
     return true;
   });
-  // With nothing else to wait on, the finished turn already leaves Working.
-  return input.needsUserReplySince == null || !backgroundWorkHoldsCompletion(tasks)
-    ? tasks
-    : [...tasks, userReplyTask(input.needsUserReplySince)];
+  return [...tasks, ...openAsk(true)];
 }
 
-/** The user's answer, as work the agent waits on, so a wait beside it cannot hide the thread. */
-const userReplyTask = (since: DateTime.Utc): PendingBackgroundWorkTask => ({
+/** The user's answer, as work the agent waits on. A command, so that unawaited it never parks a live run. */
+const userReplyTask = (since: DateTime.Utc, awaited: boolean): PendingBackgroundWorkTask => ({
   taskId: "user-reply",
   description: "Your reply",
-  kind: "background_task",
-  awaited: true,
+  kind: "command",
+  ...(awaited ? { awaited } : {}),
   needsUserAction: true,
   needsUserActionAt: DateTime.formatIso(since),
 });

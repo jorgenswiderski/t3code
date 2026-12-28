@@ -927,6 +927,9 @@ export function deriveThreadPendingBackgroundTasks(
   const liveRunIds = new Set(
     projection.runs.filter((run) => LIVE_RUN_STATUSES.has(run.status)).map((run) => run.id),
   );
+  const activeRun = projection.runs.find(
+    (run) => run.status !== "queued" && liveRunIds.has(run.id),
+  );
   const foregroundTaskIds = new Set<string>();
   for (const item of projection.turnItems) {
     if (item.runId === null || !liveRunIds.has(item.runId)) continue;
@@ -951,6 +954,7 @@ export function deriveThreadPendingBackgroundTasks(
     runs: projection.runs,
     pullRequests: projection.thread.pullRequests,
     needsUserReplySince: projection.thread.needsUserReplySince,
+    activeRunStartedAt: activeRun === undefined ? null : orchestrationV2RunWorkStartedAt(activeRun),
   });
 }
 
@@ -1032,7 +1036,8 @@ export function splitPendingBackgroundWork(
   resolve: M = mSource,
 ) {
   const forUser = presentPendingBackgroundWork(
-    tasks.filter((task) => task.needsUserAction === true),
+    // Unawaited, it stands beside a live run, whose own Stop would be the one offered here.
+    tasks.filter((task) => task.needsUserAction === true && task.awaited === true),
     resolve,
   );
   return {

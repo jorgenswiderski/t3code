@@ -310,7 +310,7 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
     const story = Story.make({ name: "lifecycle-needs-user-reply" });
     const t1 = Thread.ref("needs-user-reply");
     const environmentId = EnvironmentId.make("environment:needs-user-reply");
-    const showsPhase = (phase: "waiting_for_input" | "running") =>
+    const showsPhase = (phase: "waiting_for_input" | "running" | "completed" | undefined) =>
       Story.shell(t1, (shell) => {
         assert.equal(
           projectThreadAwarenessV2({ environmentId, project: { title: "Project" }, thread: shell })
@@ -322,14 +322,17 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
       Story.runningTurn(t1, "ship the PR"),
       Story.when(Thread.watchPr(t1, 7)),
       Story.when(Thread.updateMetadata(t1, { needsUserReply: true })),
+      showsPhase("running"),
       Story.emit(Provider.assistantMessage(t1, "A or B?")),
       Story.emit(Provider.turnCompleted(t1)),
       showsPhase("waiting_for_input"),
 
+      Story.advance("1 minute"),
       Story.when(
         Thread.send(t1, "checks failed", { createdBy: "agent", creationSource: "server" }),
       ),
       Story.turnStarts(t1, "checks failed"),
+      showsPhase("waiting_for_input"),
       Story.emit(Provider.turnCompleted(t1)),
       showsPhase("waiting_for_input"),
 
@@ -337,6 +340,14 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
       Story.turnStarts(t1, "B"),
       Story.emit(Provider.turnCompleted(t1)),
       showsPhase("running"),
+
+      // Nothing else needs to hold the thread, and Stop dismisses the ask.
+      Story.when(Thread.unwatchPr(t1, 7)),
+      showsPhase("completed"),
+      Story.when(Thread.updateMetadata(t1, { needsUserReply: true })),
+      showsPhase("waiting_for_input"),
+      Story.when(Thread.stop(t1)),
+      showsPhase(undefined),
     );
   });
 

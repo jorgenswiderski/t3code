@@ -2408,6 +2408,7 @@ export function threadShellFromProjection(
     runs,
     pullRequests: projection.thread.pullRequests,
     needsUserReplySince: projection.thread.needsUserReplySince,
+    activeRunStartedAt: activeRun === null ? null : orchestrationV2RunWorkStartedAt(activeRun),
   });
   const runningSubagentCount = deriveRunningSubagentCount({
     latestRun,
@@ -12845,6 +12846,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             hasActiveRun: row.active_run_id !== null,
             pullRequests: thread.pullRequests,
             needsUserReplySince: thread.needsUserReplySince,
+            activeRunStartedAt:
+              row.active_run_id === null || row.activity_run_started_at === null
+                ? null
+                : DateTime.makeUnsafe(row.activity_run_started_at),
           }),
         ];
         // A row this build cannot decode reads as "no usage" rather than
@@ -13202,7 +13207,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   AND t.archived_at IS NULL
                   AND ${indexedField("$.lineage.relationshipToParent")} IS NOT 'subagent'
                   AND ${indexedField("$.lineage.sideChat")} = 1
-                  AND t.thread_id IN (
+                  AND (${indexedField("$.needsUserReplySince")} IS NOT NULL OR t.thread_id IN (
                     SELECT provider_thread.thread_id
                     FROM orchestration_v2_projection_provider_threads provider_thread,
                       json_each(CASE WHEN json_valid(provider_thread.payload_json)
@@ -13210,7 +13215,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                         '$.pendingBackgroundTasks') task
                     WHERE ${providerThreadHasPendingTasksSql}
                       AND json_extract(task.value, '$.needsUserAction') = 1
-                  )
+                  ))
               `;
               if (candidates.length === 0) {
                 return { threadRows: [], providerThreadRows: [], pendingTurnItemRows: [] };

@@ -5853,6 +5853,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             archivedAt: now,
             titleRegeneration: null,
             guestShare: null,
+            needsUserReplySince: null,
             pullRequests: thread.pullRequests?.map((link) => withPullRequestWatch(link, undefined)),
             updatedAt: now,
           };
@@ -5866,6 +5867,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...thread,
             settledOverride: "settled",
             settledAt: alreadySettled ? thread.settledAt : (command.settledAt ?? now),
+            needsUserReplySince: null,
             // Settled threads refuse recovery, so an armed resume would stay hidden until un-settled.
             limitRecovery: thread.limitRecovery
               ? { ...thread.limitRecovery, autoResume: false, snooze: false }
@@ -6056,7 +6058,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...thread,
             ...(command.title === undefined ? {} : { title: command.title, titleRenamed: true }),
             // A repeated mark keeps its time, so it neither alerts again nor ends a snooze.
-            ...(command.needsUserReply === undefined
+            // A delegated thread's asks reach the user through the thread that reads its result.
+            ...(command.needsUserReply === undefined || isDelegatedAppThread(thread)
               ? {}
               : {
                   needsUserReplySince: command.needsUserReply
@@ -13682,13 +13685,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const thread = yield* projectionStore
           .getThread(command.threadId)
           .pipe(mapDispatchError(command));
-        if (thread.snoozedUntil != null) {
+        if (thread.snoozedUntil != null || thread.needsUserReplySince != null) {
           yield* emitEvent({
-            type: "thread.unsnoozed",
+            type: thread.snoozedUntil == null ? "thread.metadata-updated" : "thread.unsnoozed",
             threadId: command.threadId,
             providerInstanceId: thread.providerInstanceId,
             occurredAt: now,
-            payload: { ...thread, snoozedUntil: null, snoozedAt: null, updatedAt: now },
+            payload: {
+              ...thread,
+              snoozedUntil: null,
+              snoozedAt: null,
+              needsUserReplySince: null,
+              updatedAt: now,
+            },
           });
         }
       }
@@ -16705,6 +16714,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
     const projection = { ...records, turnItems };
     if (projection.thread.deletedAt !== null) return undefined;
+    // With no turn to stop, Stop dismisses what the thread waits on, the user's reply included.
+    if (projection.thread.needsUserReplySince != null && !hasLiveRun(projection)) {
+      const now = yield* DateTime.now;
+      const thread = { ...projection.thread, needsUserReplySince: null, updatedAt: now };
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "thread.metadata-updated",
+        threadId: command.threadId,
+        providerInstanceId: thread.providerInstanceId,
+        occurredAt: now,
+        payload: thread,
+      });
+    }
     // Queued after the interrupt, since a thread's effects run in order.
     const stopDelegatedTasks =
       command.stopDelegatedTasks === false ||
