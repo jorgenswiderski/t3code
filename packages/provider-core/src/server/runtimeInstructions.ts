@@ -17,7 +17,7 @@ If available, call link_issue for each issue you take on or file, even via CLI; 
 
 /** For providers with `t3_background_wait`. A wait the agent does not mark itself hides the thread too. */
 export const NEEDS_USER_WHILE_WAITING_INSTRUCTIONS =
-  "While you wait on anything, a watched PR or delegated task included, the user's thread list files this thread under Working, where they won't look. So whenever you end a turn waiting and also need their answer, approval or action, call `t3_background_wait` with only `needsUserAction: true`. It holds through later turns until they write. If you stop needing them first, send `needsUserAction: false`.";
+  "A watched PR, delegated task or other open wait keeps the thread under Working, where the user doesn't look. So before a reply that asks them for anything (an answer, choice, approval or action), related to the wait or not, call `t3_background_wait` with only `needsUserAction: true`. It holds through later turns until they write. If you stop needing them first, send `needsUserAction: false`.";
 
 /** Appended only while Jira is connected, so users without it pay no prompt text. */
 const TICKET_LINKING_INSTRUCTIONS = `<ticket_linking>

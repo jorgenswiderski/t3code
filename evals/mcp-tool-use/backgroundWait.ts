@@ -74,6 +74,8 @@ export const makeBackgroundWait = Effect.fn("evaluateMcpToolUse.makeBackgroundWa
       Layer.provide(
         Layer.mergeAll(
           Layer.mock(Orchestrator.OrchestratorV2)({
+            // Without task IDs the tool marks the thread itself, through a command.
+            dispatch: () => Effect.succeed({ sequence: 1, storedEvents: [] }),
             getThreadRecords: () =>
               Effect.succeed({
                 thread: { id: threadId, deletedAt: null, activeProviderThreadId: providerThreadId },
