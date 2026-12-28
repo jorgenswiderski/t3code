@@ -92,7 +92,10 @@ const waitForProblem = (
 const makeFolder = Effect.fn("makeFolder")(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-workflow-defs-" });
+  // A file is loaded from its real path, and the temporary folder of macOS is behind a link.
+  const home = yield* fileSystem
+    .makeTempDirectoryScoped({ prefix: "t3-workflow-defs-" })
+    .pipe(Effect.flatMap(fileSystem.realPath));
   const directory = path.join(home, "workflows");
   const at = (name: string) => path.join(directory, name);
   yield* fileSystem.makeDirectory(directory);
@@ -338,9 +341,9 @@ it.live("a file without imports or exports loads again after it changes", () =>
       import { loadDefinitions } from ${JSON.stringify(new URL("./WorkflowRuntime.ts", import.meta.url).href)};
       const file = process.argv.at(-1);
       const program = Effect.gen(function* () {
-        const first = yield* loadDefinitions(file, 1);
+        const first = yield* loadDefinitions(file);
         NodeFS.writeFileSync(file, NodeFS.readFileSync(file, "utf8").replace('"hi"', '"hello"'));
-        const second = yield* loadDefinitions(file, 2);
+        const second = yield* loadDefinitions(file);
         return [first.length, second.length];
       });
       console.log(JSON.stringify(await Effect.runPromise(Effect.provide(program, NodeServices.layer))));
@@ -416,12 +419,15 @@ it.effect("a definition without a payload is reported and keeps the other files'
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
-// Node keeps an imported module by its address, so a helper the file imports must load again too.
-it.live("a file loads again with the current version of the helpers it imports", () =>
+// Node keeps every module it imports for good, so a server that reloads often would run out of memory.
+it.live("a file loads again with its current helpers, and the version before is freed", () =>
   Effect.gen(function* () {
     const { at, fileSystem } = yield* makeFolder();
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    yield* fileSystem.writeFileString(at("_helpers.ts"), 'export const x = "old";\n');
+    yield* fileSystem.writeFileString(
+      at("_helpers.ts"),
+      'export const x = "old";\nconst kept = { x };\nexport const read = () => kept;\nglobalThis.old = new WeakRef(kept);\n',
+    );
     yield* fileSystem.writeFileString(
       at("demo.ts"),
       'import { x } from "./_helpers.ts";\nT3.workflow("demo", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () => Effect.succeed(x));\n',
@@ -435,21 +441,31 @@ it.live("a file loads again with the current version of the helpers it imports",
       const file = process.argv.at(-1);
       const helpers = NodePath.join(NodePath.dirname(file), "_helpers.ts");
       const program = Effect.gen(function* () {
-        const first = yield* loadDefinitions(file, 1);
+        const first = yield* loadDefinitions(file);
         NodeFS.writeFileSync(helpers, 'export const x = "new";\\nexport const y = "added";\\n');
         NodeFS.writeFileSync(file, NodeFS.readFileSync(file, "utf8").replace("{ x }", "{ x, y }").replace("version: 1", "version: 2"));
-        const second = yield* loadDefinitions(file, 2).pipe(
+        const second = yield* loadDefinitions(file).pipe(
           Effect.map((loaded) => loaded.map((definition) => definition.version)),
           Effect.catchCause((cause) => Effect.succeed(String(cause))),
         );
         return [first.map((definition) => definition.version), second];
       });
-      console.log(JSON.stringify(await Effect.runPromise(Effect.provide(program, NodeServices.layer))));
+      const freed = async () => {
+        await new Promise((resolve) => setImmediate(resolve));
+        globalThis.gc();
+        return globalThis.old.deref() === undefined;
+      };
+      const versions = await Effect.runPromise(Effect.provide(program, NodeServices.layer));
+      console.log(JSON.stringify([...versions, await freed()]));
     `;
     const child = yield* spawner.spawn(
-      ChildProcess.make(process.execPath, ["--input-type=module", "--eval", twice, at("demo.ts")], {
-        cwd: import.meta.dirname,
-      }),
+      ChildProcess.make(
+        process.execPath,
+        ["--expose-gc", "--input-type=module", "--eval", twice, at("demo.ts")],
+        {
+          cwd: import.meta.dirname,
+        },
+      ),
     );
     const [stdout, stderr] = yield* Effect.all(
       [
@@ -458,7 +474,7 @@ it.live("a file loads again with the current version of the helpers it imports",
       ],
       { concurrency: "unbounded" },
     );
-    assert.equal(stdout.trim(), "[[1],[2]]", stderr);
+    assert.equal(stdout.trim(), "[[1],[2],true]", stderr);
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
@@ -516,11 +532,11 @@ it.live("a load that cannot find a helper counts it among the files it imports",
       const helpers = NodePath.join(NodePath.dirname(file), "helpers");
       const program = Effect.gen(function* () {
         const missing = new Set();
-        const failed = yield* loadDefinitions(file, 1, missing).pipe(Effect.flip);
+        const failed = yield* loadDefinitions(file, missing).pipe(Effect.flip);
         NodeFS.mkdirSync(helpers);
         NodeFS.writeFileSync(NodePath.join(helpers, "value.ts"), 'export const value = "ready";\\n');
         const found = new Set();
-        const loaded = yield* loadDefinitions(file, 2, found);
+        const loaded = yield* loadDefinitions(file, found);
         return [
           failed._tag,
           [...missing].map((path) => NodePath.relative(NodePath.dirname(file), path)),
