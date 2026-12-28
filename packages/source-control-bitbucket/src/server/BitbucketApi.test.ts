@@ -736,6 +736,19 @@ it.effect("keeps a verified operation on its credential when the saved token cha
   }).pipe(Effect.provide(layer));
 });
 
+it.effect("reports the scopes Bitbucket names for the token", () => {
+  const { layer } = makeLayer({
+    response: () =>
+      Response.json({}, { headers: { "x-oauth-scopes": "read:pullrequest:bitbucket" } }),
+  });
+
+  return Effect.gen(function* () {
+    const bitbucket = yield* BitbucketApi.BitbucketApi;
+    const { oauthScopes } = yield* bitbucket.request({ method: "GET", url: "/user" });
+    assert.strictEqual(oauthScopes, "read:pullrequest:bitbucket");
+  }).pipe(Effect.provide(layer));
+});
+
 it.effect("never puts a saved token that is unsafe for an HTTP header on the wire", () => {
   const { execute, layer } = makeLayer({
     response: () => Response.json({ username: "bitbucket-user" }),
