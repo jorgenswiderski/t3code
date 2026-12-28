@@ -64,6 +64,10 @@ const writes = new Set<string>([
   WS_METHODS.pullRequestsRequestReviewers,
   WS_METHODS.pullRequestsSetLabels,
 ]);
+const viewedFiles = new Set<string>([
+  WS_METHODS.pullRequestsFilesViewed,
+  WS_METHODS.pullRequestsSetFilesViewed,
+]);
 const isRef = Schema.is(PullRequestRef);
 const hasState = Schema.is(
   Schema.Struct({ state: PullRequestState, isDraft: Schema.optional(Schema.Boolean) }),
@@ -396,6 +400,10 @@ export function createPullRequestRouter(options?: PullRequestRouterOptions) {
       : identityProbe;
     // The source server answers only for a host whose account it can verify.
     if (identity === null) return yield* finish(source);
+    // Each server keeps its own marks here, so another server would answer with different ones.
+    if (identity.viewedFiles === "environment" && viewedFiles.has(tag)) {
+      return yield* finish(source);
+    }
 
     const routedInput = {
       ...input,
@@ -406,12 +414,14 @@ export function createPullRequestRouter(options?: PullRequestRouterOptions) {
     const local = alternatives.filter((entry) => entry.local);
     const remote = alternatives.filter((entry) => !entry.local);
     const sourceLocal = sourceEntry !== undefined && isLocal(sourceEntry);
+    // A refused write is never retried elsewhere, so a source that cannot write goes last.
+    const sourceLast = reads.has(tag) || identity.readOnly === true;
     const candidates = [
-      ...(sourceLocal && writes.has(tag) ? [origin.target.environmentId] : []),
+      ...(sourceLocal && !sourceLast ? [origin.target.environmentId] : []),
       ...local.map((entry) => entry.id),
-      ...(!sourceLocal && writes.has(tag) ? [origin.target.environmentId] : []),
+      ...(!sourceLocal && !sourceLast ? [origin.target.environmentId] : []),
       ...remote.map((entry) => entry.id),
-      ...(reads.has(tag) ? [origin.target.environmentId] : []),
+      ...(sourceLast ? [origin.target.environmentId] : []),
     ];
     const run = (id: EnvironmentId): ReturnType<typeof request<T>> =>
       (id === origin.target.environmentId
@@ -486,7 +496,8 @@ export function createPullRequestRouter(options?: PullRequestRouterOptions) {
             alternate === null ||
             alternate.provider !== identity.provider ||
             alternate.host.toLowerCase() !== identity.host.toLowerCase() ||
-            alternate.accountId !== identity.accountId
+            alternate.accountId !== identity.accountId ||
+            (alternate.readOnly === true && writes.has(tag))
           ) {
             return yield* visit(index + 1);
           }

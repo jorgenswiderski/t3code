@@ -13,6 +13,7 @@ import {
   PullRequestRefreshSignal,
   PullRequestRoutingIdentityResult,
   PullRequestRoutingResult,
+  type PullRequestSetFilesViewedInput,
   PullRequestStack,
   PullRequestSummary,
   SourceControlProviderKind,
@@ -416,6 +417,7 @@ type IssueLinkedThreadsInput = Parameters<IssueAtoms["linkedThreads"]>[0]["input
 
 type RoutedInputs = {
   readonly runAction: PullRequestActionInput;
+  readonly setFilesViewed: PullRequestSetFilesViewedInput;
   readonly summary: PullRequestRef;
   readonly detail: PullRequestRef;
   readonly invalidate: PullRequestInvalidateInput;
@@ -871,6 +873,13 @@ const installHostHandlers = (host: FakeHost, sim: HostSim, trace: StoryTrace) =>
     }),
   );
 
+  host.setRpcHandler(WS_METHODS.pullRequestsSetFilesViewed, ({ socket, request }) =>
+    Effect.sync(() => {
+      trace.calls.push(`${cfg.traceLabel}:mutation`);
+      replyOk(socket, request.id, null);
+    }),
+  );
+
   for (const method of [WS_METHODS.pullRequestsUpdate, WS_METHODS.pullRequestsSetLabels] as const) {
     host.setRpcHandler(method, ({ socket, request }) =>
       Effect.gen(function* () {
@@ -945,6 +954,8 @@ const dispatchRoute = <K extends keyof RoutedInputs>(
   switch (kind) {
     case "runAction":
       return route(WS_METHODS.pullRequestsRunAction, input as PullRequestActionInput);
+    case "setFilesViewed":
+      return route(WS_METHODS.pullRequestsSetFilesViewed, input as PullRequestSetFilesViewedInput);
     case "summary":
       return route(WS_METHODS.pullRequestsSummary, input as PullRequestRef);
     case "detail":

@@ -1,8 +1,10 @@
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
+import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -380,12 +382,25 @@ export class BitbucketApi extends Context.Service<
   {
     readonly probeAuth: Effect.Effect<SourceControlProviderAuth, never>;
 
+    /** Runs `use` with one credential for every request, whatever settings change meanwhile. */
+    readonly withPinnedCredential: <A, E, R>(
+      use: (credentialFingerprint: string) => Effect.Effect<A, E, R>,
+    ) => Effect.Effect<A, E | BitbucketApiError, R>;
+
     readonly request: (input: {
       readonly method: "GET" | "POST" | "PUT" | "DELETE";
       readonly url: string;
       readonly body?: string;
       readonly maxBytes?: number;
-    }) => Effect.Effect<{ readonly body: string; readonly truncated: boolean }, BitbucketApiError>;
+    }) => Effect.Effect<
+      {
+        readonly body: string;
+        readonly truncated: boolean;
+        /** The comma-separated scopes Bitbucket says the token has. */
+        readonly oauthScopes?: string | undefined;
+      },
+      BitbucketApiError
+    >;
     readonly listPullRequests: (input: {
       readonly cwd: string;
       readonly context?: SourceControlProvider.SourceControlProviderContext;
@@ -585,6 +600,11 @@ type BitbucketCredential =
   | { readonly kind: "access-token"; readonly accessToken: string }
   | { readonly kind: "api-token"; readonly email: string; readonly apiToken: string };
 
+const PinnedBitbucketCredential = Context.Reference<BitbucketCredential | null>(
+  "@t3tools/source-control-bitbucket/server/BitbucketApi/PinnedBitbucketCredential",
+  { defaultValue: () => null },
+);
+
 /** Invalid header values can throw errors containing credentials; treat them as unset. */
 const HEADER_SAFE = /^[\x21-\x7e]+$/u;
 
@@ -703,6 +723,7 @@ export const make = Effect.gen(function* () {
   const httpClient = HttpClient.withScope(yield* HttpClient.HttpClient);
   const fileSystem = yield* FileSystem.FileSystem;
   const limits = yield* SourceControlRateLimit.SourceControlRateLimit;
+  const crypto = yield* Digest.Digest;
   const slots = yield* Semaphore.make(CONCURRENCY);
   // Authenticated requests share the repository-host pause that PullRequestService checks.
   const rateLimitKey = {
@@ -717,7 +738,7 @@ export const make = Effect.gen(function* () {
 
   const apiUrl = (path: string) => `${config.baseUrl.replace(/\/+$/u, "")}${path}`;
 
-  const currentCredential = host.settings.getWithSecrets(BitbucketClient.definition.kind).pipe(
+  const savedCredential = host.settings.getWithSecrets(BitbucketClient.definition.kind).pipe(
     Effect.map((settings) => ({
       bitbucket: readSourceControlHostSettings(
         BitbucketClient.settings,
@@ -740,6 +761,45 @@ export const make = Effect.gen(function* () {
       resolveCredential(bitbucket, secretProviders, config),
     ),
   );
+
+  const currentCredential = PinnedBitbucketCredential.pipe(
+    Effect.filterOrElse(
+      (pinned) => pinned !== null,
+      () => savedCredential,
+    ),
+  );
+
+  const fingerprintOf = (credential: BitbucketCredential) =>
+    crypto
+      .digest(
+        Digest.sha256,
+        new TextEncoder().encode(
+          credential.kind === "access-token"
+            ? credential.accessToken
+            : `${credential.email}:${credential.apiToken}`,
+        ),
+      )
+      .pipe(
+        Effect.map((digest) => `bitbucket.org:${Hex.encode(digest)}`),
+        Effect.orDie,
+      );
+
+  const withPinnedCredential = Effect.fn("BitbucketApi.withPinnedCredential")(function* <A, E, R>(
+    use: (credentialFingerprint: string) => Effect.Effect<A, E, R>,
+  ) {
+    const credential = yield* currentCredential;
+    if (credential === null) {
+      return yield* new BitbucketAuthenticationError({
+        operation: "request",
+        status: 401,
+        credentialed: false,
+      });
+    }
+    const fingerprint = yield* fingerprintOf(credential);
+    return yield* use(fingerprint).pipe(
+      Effect.provideService(PinnedBitbucketCredential, credential),
+    );
+  });
 
   const withAuth = (
     request: HttpClientRequest.HttpClientRequest,
@@ -1093,6 +1153,9 @@ export const make = Effect.gen(function* () {
                 Effect.map((collected) => ({
                   body: collected.text,
                   truncated: collected.truncated,
+                  ...(success.headers["x-oauth-scopes"] === undefined
+                    ? {}
+                    : { oauthScopes: success.headers["x-oauth-scopes"] }),
                 })),
               ),
             orElse: (failed) => responseError("request", failed),
@@ -1103,6 +1166,7 @@ export const make = Effect.gen(function* () {
 
   return BitbucketApi.of({
     request,
+    withPinnedCredential,
     // Bitbucket answers anonymous /user with 401, so without a credential there is nothing to ask.
     probeAuth: currentCredential.pipe(
       Effect.flatMap((credential) =>

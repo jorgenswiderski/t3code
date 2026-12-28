@@ -286,6 +286,18 @@ export const make = Effect.gen(function* () {
     unavailableRequirement: UNAVAILABLE_REQUIREMENT,
     readsPublicHostWithoutCheckout: true,
 
+    getRoutingIdentity: () =>
+      api
+        .withVerifiedCredential(({ credentialFingerprint: _, ...identity }) =>
+          Effect.succeed(identity),
+        )
+        .pipe(Effect.mapError(fail("routeIdentity"))),
+
+    withVerifiedCredential: (_input, use) =>
+      api
+        .withVerifiedCredential((identity) => use(identity).pipe(Effect.result))
+        .pipe(Effect.mapError(fail("routeIdentity")), Effect.flatMap(Effect.fromResult)),
+
     getViewer: () => api.getViewer().pipe(Effect.mapError(fail("getViewer"))),
 
     listChangeRequests: (input) =>

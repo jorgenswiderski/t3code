@@ -391,7 +391,7 @@ export interface PullRequestProviderApi {
     readonly host: string;
     readonly repository?: string;
   }) => Effect.Effect<
-    { readonly accountId: string; readonly viewer: string },
+    { readonly accountId: string; readonly viewer: string; readonly readOnly?: boolean },
     PullRequestProviderError
   >;
   readonly kind: SourceControlProviderKind;

@@ -357,7 +357,7 @@ const decodeViewer = decodeJsonResult(RawViewerSchema);
 const decodeConflicts = decodeJsonResult(RawPageSchema);
 const decodeRepositoryPermissions = decodeJsonResult(RawRepositoryPermissionsSchema);
 
-type DecodeFailure = Cause.Cause<Schema.SchemaError>;
+export type DecodeFailure = Cause.Cause<Schema.SchemaError>;
 
 export interface BitbucketPage<A> {
   readonly items: ReadonlyArray<A>;
@@ -395,6 +395,41 @@ export function decodeViewerJson(raw: string): Result.Result<string | null, Deco
   return Result.isSuccess(decoded)
     ? Result.succeed(trimmed(decoded.success.nickname) ?? trimmed(decoded.success.display_name))
     : Result.fail(decoded.failure);
+}
+
+export interface BitbucketViewerIdentity {
+  readonly accountId: string;
+  readonly viewer: string;
+  readonly readOnly?: boolean;
+}
+
+/** API tokens and access tokens name the same permission differently. */
+const PULL_REQUEST_READ_SCOPES = new Set(["read:pullrequest:bitbucket", "pullrequest"]);
+const PULL_REQUEST_WRITE_SCOPES = new Set(["write:pullrequest:bitbucket", "pullrequest:write"]);
+
+/** Undefined when the scopes say nothing recognisable about pull requests. */
+function isPullRequestReadOnly(oauthScopes: string | undefined): boolean | undefined {
+  const scopes = (oauthScopes ?? "").split(",").map((scope) => scope.trim());
+  if (scopes.some((scope) => PULL_REQUEST_WRITE_SCOPES.has(scope))) return false;
+  return scopes.some((scope) => PULL_REQUEST_READ_SCOPES.has(scope)) ? true : undefined;
+}
+
+export function decodeViewerIdentityJson(
+  raw: string,
+  oauthScopes: string | undefined,
+): Result.Result<BitbucketViewerIdentity | null, DecodeFailure> {
+  const readOnly = isPullRequestReadOnly(oauthScopes);
+  return Result.all([decodeViewerAccountJson(raw), decodeViewerJson(raw)]).pipe(
+    Result.map(([accountId, viewer]) =>
+      accountId === null || viewer === null
+        ? null
+        : {
+            accountId,
+            viewer,
+            ...(readOnly === undefined ? {} : { readOnly }),
+          },
+    ),
+  );
 }
 
 /** Nicknames are not unique, so anything keyed by account uses this. */
