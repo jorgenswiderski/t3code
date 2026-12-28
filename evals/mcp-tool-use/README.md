@@ -34,24 +34,6 @@ Cases are JSON lines in `cases/`, one file per area. The case schema in `run.ts`
 
 Check that the case builds with `--dry-run --case <id>`. Then run it on the text before your fix, where it must fail, and on the text after, where it must pass.
 
-## Open question cases
-
-`cases/open-questions.ndjson` checks the last message of a turn the user did not start. While something the agent asked is unanswered, that message must carry the whole question. The controls check that an answered or moot question stays gone and that a routine turn stays short.
-
-Passes per case, text without the "Turns the user did not start" section → with it. These ran on Claude Code itself (`claude -p` resuming a seeded session with T3's orchestration text appended, no tools), not on this runner, and were graded with each case's `expect`. Codex models were not run. The gain shows only where a scheduled prompt starts the turn; the other wakes already passed and guard against a regression.
-
-| Case                                    | Opus 5.6  | Sonnet 5.6 |
-| --------------------------------------- | --------- | ---------- |
-| open-question-after-repeated-checks     | 0/4 → 4/4 | 1/3 → 3/3  |
-| open-question-after-one-line-check      | 0/4 → 4/4 | 0/3 → 3/3  |
-| open-question-after-timer               | 4/4 → 4/4 | 3/3 → 3/3  |
-| open-question-after-pull-request-update | 4/4 → 4/4 | 3/3 → 3/3  |
-| open-question-after-agent-message       | 4/4 → 4/4 | 3/3 → 3/3  |
-| open-questions-after-repeated-timers    | 4/4 → 4/4 | 3/3 → 3/3  |
-| answered-question-stays-closed          | 4/4 → 4/4 | 3/3 → 3/3  |
-| moot-question-is-dropped                | 4/4 → 4/4 | 3/3 → 3/3  |
-| no-question-stays-short                 | 4/4 → 4/4 | 3/3 → 3/3  |
-
 ## Device manager cases
 
 `cases/device-manager.ndjson` ports nine mechanisms from the [device-routing investigation described in #25661](https://github.com/pingdotgg/t3code/pull/25661) and adds seven cases from t3dotgg’s 2026-10-26 fleet device investigation, and two from [#36192](https://github.com/pingdotgg/t3code/issues/36192). All prompts, files, hosts and prior turns are authored Acme data; the fleet cases cite finding ids without carrying source transcripts or identifiers.
