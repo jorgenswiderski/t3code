@@ -2444,6 +2444,9 @@ const make = Effect.gen(function* () {
             ...(changeRequest.mergeQueue === undefined
               ? {}
               : { mergeQueue: changeRequest.mergeQueue }),
+            ...(changeRequest.mergeQueueRequired === undefined
+              ? {}
+              : { mergeQueueRequired: changeRequest.mergeQueueRequired }),
             ...(changeRequest.maintainerCanModify === undefined
               ? {}
               : { maintainerCanModify: changeRequest.maintainerCanModify }),

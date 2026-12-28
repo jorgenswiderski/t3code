@@ -565,6 +565,7 @@ export type PullRequestPreview = typeof PullRequestPreview.Type;
 
 export const PullRequestMergeQueueEntry = Schema.Struct({
   state: Schema.Literals(["queued", "awaiting-checks", "mergeable", "unmergeable", "locked"]),
+  /** Counted from one; zero when the host has not reported a position. */
   position: NonNegativeInt,
 });
 export type PullRequestMergeQueueEntry = typeof PullRequestMergeQueueEntry.Type;
@@ -745,6 +746,8 @@ export const PullRequestDetail = Schema.Struct({
   autoMergeMethod: Schema.optional(PullRequestMergeMethod),
   /** Set while the pull request waits in the host's merge queue; it also counts as auto-merge. */
   mergeQueue: Schema.optional(PullRequestMergeQueueEntry),
+  /** Merging adds the pull request to the host's merge queue instead of landing it. Absent when not reported. */
+  mergeQueueRequired: Schema.optional(Schema.Boolean),
   workflowApprovalsRequired: Schema.optional(NonNegativeInt),
   /** The host's own verdict on its review requirements; null when none apply, absent when not reported. */
   reviewDecision: Schema.optional(Schema.NullOr(PullRequestReviewDecision)),

@@ -24055,5 +24055,27 @@
   "1b50c1f121dd19e0": "Equal",
   "ecd603436a90fadb": "Down",
   "1f03b4092775be48": "Double down",
-  "b4cf7ae5118e3322": "No glyph"
+  "b4cf7ae5118e3322": "No glyph",
+  "ca7beefc67c1d98b": "Añadir a la cola",
+  "fa54db572ca2cffb": "Añadiendo a la cola...",
+  "e89678b669dfcfed": "Añadir a la cola de fusión",
+  "c868b348e6b2f4b0": "Quitar de la cola",
+  "a71c84e5d59dd383": "Quitar de la cola de fusión",
+  "77208cc9c5960ded": "¿Añadir a la cola de fusión?",
+  "0c0cba5f9678c260": [
+    "Se añadirá #",
+    ["number"],
+    " a la cola de fusión de ",
+    ["branch"],
+    ". Se fusionará cuando pasen las comprobaciones de la cola."
+  ],
+  "2151df6aaeed56e9": "Añadir a la cola",
+  "615a24792963391c": ["Añadir a la cola de fusión (", ["method"], ")"],
+  "d603be1e3fdd7ecf": "No se pudo añadir a la cola de fusión",
+  "548d6a951b5ccd47": "No se pudo quitar de la cola de fusión",
+  "0f5c1ca5849caee7": "En la cola de fusión",
+  "dc45b6793a1116c9": "¿Confirmar que se añade a la cola?",
+  "de3f1ddaa50a9b8c": "Quitado de la cola de fusión",
+  "1aa05ba2c24a64f4": "Se ha solicitado quitarlo de la cola de fusión",
+  "a0a6f2cb100f5d52": "Añadido a la cola de fusión"
 }

@@ -100,6 +100,7 @@ type PullRequestPrimaryControl =
   | "merge"
   | "enable-auto-merge"
   | "auto-merge-armed"
+  | "leave-merge-queue"
   | "merged"
   | "closed"
   | null;
@@ -110,15 +111,18 @@ export function resolvePullRequestPrimaryControl(input: {
   readonly mergeability: PullRequestMergeability;
   readonly checksState: ContractPullRequestChecksState | null;
   readonly autoMergeEnabled: boolean | undefined;
+  readonly inMergeQueue: boolean;
   readonly hasMergeMethod: boolean;
   readonly canMerge: boolean;
   readonly canMarkReady: boolean;
   readonly canEnableAutoMerge: boolean;
+  readonly canDisableAutoMerge: boolean;
 }): PullRequestPrimaryControl {
   if (input.state === "merged") return "merged";
   if (input.state === "closed") return "closed";
   if (input.mergeability === "conflicting") return "resolve";
   if (input.isDraft) return input.canMarkReady ? "ready" : null;
+  if (input.inMergeQueue && input.canDisableAutoMerge) return "leave-merge-queue";
   if (input.autoMergeEnabled) return "auto-merge-armed";
   if (!input.hasMergeMethod) return null;
   if (
@@ -380,13 +384,16 @@ export function groupPullRequestChecks(checks: ReadonlyArray<PullRequestCheck>) 
   };
 }
 
-type ThreadPanelPullRequestAction = "resolve" | "ready" | "fix" | "merge";
+type ThreadPanelPullRequestAction = "resolve" | "ready" | "fix" | "merge" | "leave-merge-queue";
 
 export function resolveThreadPanelPullRequestAction(
-  detail: (PullRequestActionableDetail & Pick<PullRequestDetail, "checks">) | null,
+  detail: (PullRequestActionableDetail & Pick<PullRequestDetail, "checks" | "mergeQueue">) | null,
 ): ThreadPanelPullRequestAction | null {
   if (detail === null || detail.state !== "open") return null;
   if (isPullRequestConflicting(detail)) return "resolve";
+  if (detail.mergeQueue) {
+    return canPerformPullRequestAction(detail, "disable-auto-merge") ? "leave-merge-queue" : null;
+  }
   if (detail.isDraft) {
     return canPerformPullRequestAction(detail, "ready") ? "ready" : null;
   }

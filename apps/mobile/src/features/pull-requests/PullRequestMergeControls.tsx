@@ -93,6 +93,7 @@ export function PullRequestMergeControls(props: {
           ? gt`Couldn't check stack membership. Refresh before merging.`
           : gt`Checking stack membership…`
         : null);
+  const joinsMergeQueue = pr.mergeQueueRequired === true && stack.stack === null;
   const canMerge = !pr.mergeQueue && !busy && method !== undefined && !reason;
   const label = method
     ? scope && scope.layers.length > 1
@@ -105,7 +106,9 @@ export function PullRequestMergeControls(props: {
             other: part`Fast-forward merge stack (${{ count: scope.layers.length }})`,
           },
         )}`
-      : m(MERGE_METHODS[method].title)
+      : joinsMergeQueue
+        ? gt`Add to merge queue`
+        : m(MERGE_METHODS[method].title)
     : gt`Merge unavailable`;
   const nextAction =
     pr.state === "closed" ? "reopen" : pr.state === "open" && pr.isDraft ? "ready" : null;
@@ -143,7 +146,10 @@ export function PullRequestMergeControls(props: {
               }
             : pr.mergeQueue
               ? {
-                  label: gt`Queued (#${{ position: pr.mergeQueue.position }}, ${select({ state: pr.mergeQueue.state }, { queued: "waiting", mergeable: "ready to merge", unmergeable: "cannot merge", locked: "locked", other: "awaiting checks" })})`,
+                  label:
+                    pr.mergeQueue.position === 0
+                      ? gt`In merge queue`
+                      : gt`Queued (#${{ position: pr.mergeQueue.position }}, ${select({ state: pr.mergeQueue.state }, { queued: "waiting", mergeable: "ready to merge", unmergeable: "cannot merge", locked: "locked", other: "awaiting checks" })})`,
                   icon: "clock",
                 }
               : pr.mergeability === "conflicting"
@@ -272,14 +278,16 @@ export function PullRequestMergeControls(props: {
                 other: part`Merge ${{ count: scope.layers.length }} stack layers?`,
               },
             )}`
-          : gt`Merge ${select(
-              { term: changeRequestTermKind(terminology) },
-              {
-                mr: "merge request",
-                cr: "change request",
-                other: "pull request",
-              },
-            )}?`
+          : joinsMergeQueue
+            ? gt`Add to merge queue?`
+            : gt`Merge ${select(
+                { term: changeRequestTermKind(terminology) },
+                {
+                  mr: "merge request",
+                  cr: "change request",
+                  other: "pull request",
+                },
+              )}?`
         : action === "enable-auto-merge"
           ? gt`Enable auto-merge?`
           : pr.mergeQueue
@@ -328,16 +336,18 @@ export function PullRequestMergeControls(props: {
                     other: "pull request",
                   },
                 )}.`
-              : gt`Merge #${{ number: pr.number }} into ${{ branch: pr.baseBranch }} using ${select(
-                  { kind: mergeMethodKind(method) },
-                  {
-                    squash: "squash",
-                    merge: "merge",
-                    rebase: "rebase",
-                    fastForward: "fast-forward",
-                    other: part`${{ method: method ?? "" }}`,
-                  },
-                )}.`;
+              : joinsMergeQueue
+                ? gt`Add #${{ number: pr.number }} to the merge queue for ${{ branch: pr.baseBranch }}. It merges once the queue's checks pass.`
+                : gt`Merge #${{ number: pr.number }} into ${{ branch: pr.baseBranch }} using ${select(
+                    { kind: mergeMethodKind(method) },
+                    {
+                      squash: "squash",
+                      merge: "merge",
+                      rebase: "rebase",
+                      fastForward: "fast-forward",
+                      other: part`${{ method: method ?? "" }}`,
+                    },
+                  )}.`;
     Dialog.alert(title, message, [
       { text: gt`Cancel`, style: "cancel" },
       {

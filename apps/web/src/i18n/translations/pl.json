@@ -25748,5 +25748,27 @@
   "1b50c1f121dd19e0": "Equal",
   "ecd603436a90fadb": "Down",
   "1f03b4092775be48": "Double down",
-  "b4cf7ae5118e3322": "No glyph"
+  "b4cf7ae5118e3322": "No glyph",
+  "ca7beefc67c1d98b": "Dodaj do kolejki",
+  "fa54db572ca2cffb": "Dodawanie do kolejki...",
+  "e89678b669dfcfed": "Dodaj do kolejki scalania",
+  "c868b348e6b2f4b0": "Usuń z kolejki",
+  "a71c84e5d59dd383": "Usuń z kolejki scalania",
+  "77208cc9c5960ded": "Dodać do kolejki scalania?",
+  "0c0cba5f9678c260": [
+    "#",
+    ["number"],
+    " trafi do kolejki scalania dla ",
+    ["branch"],
+    ". Scalenie nastąpi, gdy kontrole kolejki zakończą się powodzeniem."
+  ],
+  "2151df6aaeed56e9": "Dodaj do kolejki",
+  "615a24792963391c": ["Dodaj do kolejki scalania (", ["method"], ")"],
+  "d603be1e3fdd7ecf": "Nie udało się dodać do kolejki scalania",
+  "548d6a951b5ccd47": "Nie udało się usunąć z kolejki scalania",
+  "0f5c1ca5849caee7": "W kolejce scalania",
+  "dc45b6793a1116c9": "Potwierdzić dodanie do kolejki?",
+  "de3f1ddaa50a9b8c": "Usunięto z kolejki scalania",
+  "1aa05ba2c24a64f4": "Zażądano usunięcia z kolejki scalania",
+  "a0a6f2cb100f5d52": "Dodano do kolejki scalania"
 }

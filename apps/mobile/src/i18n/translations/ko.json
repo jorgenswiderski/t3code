@@ -13782,5 +13782,15 @@
   "11b6c61ba60385b8": "Tool calls from these servers show as plain tool rows instead of apps.",
   "7d4f366a226f8c18": "Show",
   "9af94b1622e7b8a0": ["Show apps from ", ["server"]],
-  "00db847480faf765": "Apps from all MCP servers show inline. Hide a server from its app card."
+  "00db847480faf765": "Apps from all MCP servers show inline. Hide a server from its app card.",
+  "e89678b669dfcfed": "병합 대기열에 추가",
+  "0f5c1ca5849caee7": "병합 대기열에 있음",
+  "77208cc9c5960ded": "병합 대기열에 추가할까요?",
+  "8cf64180f3d08088": [
+    "#",
+    ["number"],
+    "을(를) ",
+    ["branch"],
+    "의 병합 대기열에 추가합니다. 대기열 검사를 통과하면 병합됩니다."
+  ]
 }

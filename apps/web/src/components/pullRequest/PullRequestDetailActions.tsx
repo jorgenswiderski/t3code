@@ -13,6 +13,7 @@ import {
   GitBranchIcon,
   MessageSquareIcon,
   PlayIcon,
+  XIcon,
 } from "lucide-react";
 import { useMessages, msg, Select, T, useGT } from "gt-react";
 import { useId, useState, type ReactNode } from "react";
@@ -226,6 +227,7 @@ export function PullRequestPrimaryAction({
   pendingAutoMergeLabel,
   selectedMergeMethod,
   selectedMergeMethodLabel,
+  mergeQueueRequired,
   statePresentation,
   pendingAction,
   perform,
@@ -239,6 +241,7 @@ export function PullRequestPrimaryAction({
   pendingAutoMergeLabel: string;
   selectedMergeMethod: PullRequestMergeMethod;
   selectedMergeMethodLabel: string;
+  mergeQueueRequired: boolean;
   statePresentation: ReturnType<typeof resolvePullRequestState> | null;
   pendingAction: PullRequestAction | null;
   perform: PerformPullRequestAction;
@@ -248,14 +251,42 @@ export function PullRequestPrimaryAction({
   const inlineConfirm = useInlineActionConfirm(pullRequestKey);
   const actionPending = pendingAction !== null;
   const autoMergeButtonLabel = gt`Auto-merge`;
+  const mergeLabel = mergeQueueRequired ? gt`Add to merge queue` : selectedMergeMethodLabel;
+  const mergeProgressLabel =
+    pendingAction === "merge"
+      ? mergeQueueRequired
+        ? gt`Adding to queue...`
+        : gt`Merging...`
+      : inlineConfirm.isArmed("merge")
+        ? mergeQueueRequired
+          ? gt`Confirm add to queue?`
+          : gt`Confirm merge?`
+        : null;
+  const leaveQueueLabel = gt`Remove from merge queue`;
   return (
     <>
       {autoMergeArmed && primaryAction !== "auto-merge-armed" ? (
         <SharedTooltipTrigger
           render={
-            <Badge size="control" variant="info" role="img" aria-label={armedAutoMergeLabel}>
+            <Badge
+              size="control"
+              variant="info"
+              role="img"
+              aria-label={armedAutoMergeLabel}
+              className={cn(
+                primaryAction === "leave-merge-queue" && "@max-[26rem]/pr-header:hidden",
+              )}
+            >
               <PullRequestGlyph.merged aria-hidden className="size-3.5" />
-              <span className="@max-[30rem]/pr-header:hidden">{armedAutoMergeLabel}</span>
+              <span
+                className={
+                  primaryAction === "leave-merge-queue"
+                    ? "@max-[38rem]/pr-header:hidden"
+                    : "@max-[30rem]/pr-header:hidden"
+                }
+              >
+                {armedAutoMergeLabel}
+              </span>
             </Badge>
           }
           label={gt`${{ label: armedAutoMergeLabel }}: the host will merge this on its own once its requirements are met`}
@@ -352,6 +383,24 @@ export function PullRequestPrimaryAction({
           }
           label={gt`${{ label: armedAutoMergeLabel }}: the host will merge this on its own once its requirements are met`}
         />
+      ) : primaryAction === "leave-merge-queue" ? (
+        <SharedTooltipTrigger
+          render={
+            <span className="inline-flex shrink-0">
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={actionPending}
+                onClick={() => void perform("disable-auto-merge")}
+                aria-label={leaveQueueLabel}
+              >
+                <XIcon aria-hidden className="size-3.5" />
+                <span className="@max-[22rem]/pr-header:hidden">{leaveQueueLabel}</span>
+              </Button>
+            </span>
+          }
+          label={leaveQueueLabel}
+        />
       ) : primaryAction === "merge" ? (
         <SharedTooltipTrigger
           render={
@@ -365,30 +414,26 @@ export function PullRequestPrimaryAction({
                 {...(mergeBlockedReason === null
                   ? inlineConfirm.props("merge", () => void perform("merge", selectedMergeMethod))
                   : {})}
-                aria-label={
-                  pendingAction === "merge"
-                    ? gt`Merging...`
-                    : inlineConfirm.isArmed("merge")
-                      ? gt`Confirm merge?`
-                      : selectedMergeMethodLabel
-                }
+                aria-label={mergeProgressLabel ?? mergeLabel}
               >
                 {inlineConfirm.isArmed("merge") ? (
                   <CheckIcon aria-hidden className="size-3.5" />
                 ) : (
                   <PullRequestGlyph.merged aria-hidden className="size-3.5" />
                 )}
-                <AnimatedWidth className="@max-[30rem]/pr-header:hidden">
+                <AnimatedWidth
+                  className={
+                    mergeQueueRequired
+                      ? "@max-[22rem]/pr-header:hidden"
+                      : "@max-[30rem]/pr-header:hidden"
+                  }
+                >
                   <span className="grid">
                     <span aria-hidden className="invisible col-start-1 row-start-1">
-                      {selectedMergeMethodLabel}
+                      {mergeLabel}
                     </span>
                     <span className="col-start-1 row-start-1">
-                      {pendingAction === "merge"
-                        ? gt`Merging...`
-                        : inlineConfirm.isArmed("merge")
-                          ? gt`Confirm merge?`
-                          : selectedMergeMethodLabel}
+                      {mergeProgressLabel ?? mergeLabel}
                     </span>
                   </span>
                 </AnimatedWidth>
@@ -397,11 +442,10 @@ export function PullRequestPrimaryAction({
           }
           label={
             mergeBlockedReason ??
-            (pendingAction === "merge"
-              ? gt`Merging...`
-              : inlineConfirm.isArmed("merge")
-                ? gt`Confirm merge?`
-                : selectedMergeMethodLabel)
+            mergeProgressLabel ??
+            (mergeQueueRequired
+              ? gt`Add to merge queue (${{ method: selectedMergeMethodLabel }})`
+              : selectedMergeMethodLabel)
           }
         />
       ) : (primaryAction === "merged" || primaryAction === "closed") &&
