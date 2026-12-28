@@ -347,17 +347,44 @@ describe("sortInboxThreadsByPriority", () => {
     ).toEqual(ids("b", "a"));
   });
 
-  it("compares across environments by position only", () => {
-    const scale3 = [ref("Blocker"), ref("High"), ref("Minor")];
+  it("matches priorities by name when environments have different scales", () => {
+    const jira = ["TBD", "Highest", "High", "Medium", "Low", "0"].map((name, index) => ({
+      id: String(index),
+      name,
+    }));
+    const scales: Readonly<Record<string, ReadonlyArray<PriorityRef>>> = { jira, plain: S };
     const threads = [
-      shell("a", { environmentId: "E1", priority: { user: ref("Minor") }, createdAt: t(1) }),
-      shell("b", { environmentId: "E2", priority: { user: ref("Medium") }, createdAt: t(2) }),
-    ];
+      ["jira", "0"],
+      ["jira", "Highest"],
+      ["jira", "High"],
+      ["jira", "TBD"],
+      ["plain", "Lowest"],
+      ["plain", "Medium"],
+      ["plain", "High"],
+      ["plain", "Highest"],
+    ].map(([environmentId, name], index) =>
+      shell(`${environmentId} ${name}`, {
+        environmentId: environmentId!,
+        priority: { user: scales[environmentId!]!.find((entry) => entry.name === name)! },
+        createdAt: t(index + 1),
+      }),
+    );
     expect(
-      sortInboxThreadsByPriority(threads, (thread) =>
-        thread.environmentId === EnvironmentId.make("E1") ? scale3 : S,
-      ).map((thread) => thread.id),
-    ).toEqual(ids("b", "a"));
+      sortInboxThreadsByPriority(threads, (thread) => scales[thread.environmentId]!).map(
+        (thread) => thread.id,
+      ),
+    ).toEqual(
+      ids(
+        "jira TBD",
+        "plain Highest",
+        "jira Highest",
+        "plain High",
+        "jira High",
+        "plain Medium",
+        "plain Lowest",
+        "jira 0",
+      ),
+    );
   });
 });
 

@@ -44,7 +44,8 @@ nothing until it can be read again.
 ## Priority
 
 The priority scale is your Jira site's own list, in its own order. Without Jira it is Highest, High,
-Medium, Low, Lowest.
+Medium, Low, Lowest. When your servers have different scales, the inbox matches priorities by name, so
+High on one server sorts with High on another.
 
 A thread's priority comes from the first of these that applies:
 
