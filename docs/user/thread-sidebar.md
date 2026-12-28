@@ -51,7 +51,7 @@ Enabled by default (**Settings → General → Working section**, per device). U
 
 On web and desktop, drag a thread in **Active** to change its position. When a thread returns from **Working**, it goes to the top of **Active**. The other threads keep their order.
 
-**Settings → General → Inbox order** switches **Active** from **Recently returned** to **Priority**, which sorts it by your priority, then the priority of a linked Jira issue, then the agent's guess. Priority applies whether or not the Working section is on, but not in the boring sidebar's project folders, which keep their send order. **Priority glyphs…**, on that row, changes the arrow each priority shows. On mobile, the same choice is in **Arrange threads**. See [Jira issues and priority](./jira-tickets.md).
+**Settings → General → Inbox order** set to **Priority** sorts **Active** and **Working** by your priority, then the priority of a linked Jira issue, then the agent's guess. Set to **Recently returned**, **Active** starts with the threads that most recently needed you, and **Working** with the ones you messaged most recently. Priority applies whether or not the Working section is on, but not in the boring sidebar's project folders, which keep their send order. **Priority glyphs…**, on that row, changes the arrow each priority shows. On mobile, the same choice is in **Arrange threads**. See [Jira issues and priority](./jira-tickets.md).
 
 ### Thread groups (beta)
 

@@ -62,7 +62,10 @@ import {
   resolveThreadActivityTimestamp,
   sortPinnedThreadsByOrderKey,
 } from "@t3tools/client-runtime/state/thread-sort";
-import { sortInboxThreadsByPriority } from "@t3tools/client-runtime/state/thread-priority";
+import {
+  sortInboxThreadsByPriority,
+  sortThreadsByPriority,
+} from "@t3tools/client-runtime/state/thread-priority";
 import {
   DEFAULT_TICKET_PRIORITY_SCALE,
   type EnvironmentId,
@@ -813,25 +816,25 @@ export function buildThreadListItems(input: {
   const orderedPinned = adjacentGroupMembers(
     applyPendingThreadOrder(partition.pinnedThreads, "pinned", pending),
   );
-  const orderedActive =
-    projectFolders === null && input.inboxSortOrder === "priority"
-      ? adjacentGroupMembers(
-          sortInboxThreadsByPriority(
-            partition.activeThreads,
-            input.priorityScaleFor ?? (() => DEFAULT_TICKET_PRIORITY_SCALE),
-            input.inboxReturnAt,
-          ),
+  const priorityOrdered = projectFolders === null && input.inboxSortOrder === "priority";
+  const priorityScaleFor = input.priorityScaleFor ?? (() => DEFAULT_TICKET_PRIORITY_SCALE);
+  const orderedActive = priorityOrdered
+    ? adjacentGroupMembers(
+        sortInboxThreadsByPriority(partition.activeThreads, priorityScaleFor, input.inboxReturnAt),
+        true,
+      )
+    : projectFolders !== null || workingShelfEnabled
+      ? partition.activeThreads
+      : adjacentGroupMembers(
+          applyPendingThreadOrder(partition.activeThreads, "active", pending),
           true,
-        )
-      : projectFolders !== null || workingShelfEnabled
-        ? partition.activeThreads
-        : adjacentGroupMembers(
-            applyPendingThreadOrder(partition.activeThreads, "active", pending),
-            true,
-          );
+        );
+  const workingThreads = priorityOrdered
+    ? sortThreadsByPriority(partition.workingThreads, priorityScaleFor)
+    : partition.workingThreads;
   const selectedThreadKey = input.selectedThreadKey ?? null;
   const shelves = deriveThreadListShelves({
-    workingThreads: partition.workingThreads,
+    workingThreads,
     snoozedThreads: partition.snoozedThreads,
     settledThreads: partition.settledThreads,
     workingShelfExpanded: input.workingShelfExpanded === true,
@@ -905,7 +908,7 @@ export function buildThreadListItems(input: {
     "working",
     shelves.visibleWorkingThreads,
     { variant: "card", snoozed: false, pinned: false },
-    input.workingShelfExpanded ? partition.workingThreads : null,
+    input.workingShelfExpanded ? workingThreads : null,
   );
   const snoozedShelfHeaderIndex = shelves.snoozedCount > 0 ? items.length : null;
   push(
