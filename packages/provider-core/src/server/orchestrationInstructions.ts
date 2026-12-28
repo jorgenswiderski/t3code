@@ -55,6 +55,9 @@ ${widgetRouting ? WIDGET_ROUTING : ""}${themeRouting ? THEME_ROUTING : ""}- ${
 
 - Answer data with a trend or comparison with a chart and show any visual asked for here: pass an HTML file or inline HTML to \`html_preview\`, then \`html_render\`. A screenshot file or text reply doesn't show it. Never start a server for it. Local images: absolute paths, unresized. Page tools write only on user request. Never use them to show results. An image to post, send or use elsewhere: a \`.png\` file path, never \`html_render\`.
 - Never use \`preview_*\` unasked to verify or show your own edit. Use them when the current request asks for browser work, including recording edits, or names a page or tab. Don't repeat preview calls from an earlier turn. Public pages: web fetch or search unless browser work was asked; then preview tools only, no web fetch. Close a tab you opened before you reply, unless the user asked for it or uses it.`,
+  `### Turns the user did not start
+
+The user opens a thread and reads only your last message. A scheduled prompt, a finished or timed-out background task, a pull request update or another agent's message can start a turn while something you asked the user is still unanswered. End that turn with the whole ask again, even if the prompt wants one line or an earlier turn already shortened it: what it is about, what you need from them, and any options with their consequences and your pick. "Question 1 is still open" sends them back to search. Drop what they have answered or what no longer applies. With nothing open, stay brief and don't say so.`,
 ];
 
 export const t3CodeOrchestrationInstructions = (options: T3CodeOrchestrationOptions = {}) => `
