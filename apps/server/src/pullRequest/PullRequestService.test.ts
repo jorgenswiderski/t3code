@@ -175,6 +175,40 @@ it.effect.each(["notes", "web"] as const)(
     }),
 );
 
+it.effect("gives people the host's answer where only a sweep has read one", () =>
+  Effect.gen(function* () {
+    // This host's sweeps get an older copy than anyone else does.
+    const answer = Effect.map(SourceControlRateLimit.BackgroundSweep, (sweep) => ({
+      ...hostedChangeRequest("Body"),
+      title: sweep === null ? "New title" : "Old title",
+    }));
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/w", repository: "acme/web" })],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          sweepsShareReads: true,
+          getChangeRequest: () => answer,
+          getChangeRequestPreview: () => answer,
+          getChangeRequestSummary: () => answer,
+        }),
+      ],
+    });
+    const ref = {
+      projectId: "p1" as ProjectId,
+      host: "github.com",
+      repository: "acme/web",
+      number: 1,
+      allowStale: false,
+    };
+    const asSweep = Effect.provideService(SourceControlRateLimit.BackgroundSweep, "routine");
+    for (const read of [service.summary(ref), service.detail(ref)]) {
+      assert.strictEqual((yield* asSweep(read)).title, "Old title");
+      assert.strictEqual((yield* service.preview(ref)).title, "New title");
+      assert.strictEqual((yield* read).title, "New title");
+    }
+  }),
+);
+
 it.effect("asks the host, not the provider's own copy, once a cached detail has expired", () =>
   Effect.gen(function* () {
     let body = "Old description";

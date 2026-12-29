@@ -4,7 +4,10 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -14,10 +17,13 @@ import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
+import type { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 
 import * as BitbucketApi from "./BitbucketApi.ts";
+import * as BitbucketPullRequestApi from "./BitbucketPullRequestApi.ts";
+import * as BitbucketPullRequestProvider from "./BitbucketPullRequestProvider.ts";
 
 type HostGit = SourceControlHost.SourceControlHost["Service"]["git"];
 
@@ -1144,5 +1150,629 @@ it.effect("pauses background reads after an authenticated 429 until retry-after 
 
     yield* TestClock.adjust("1 second");
     yield* lookup;
+  }).pipe(Effect.provide(layer));
+});
+
+const asSweep = Effect.provideService(SourceControlRateLimit.BackgroundSweep, "routine");
+
+it.effect("keeps sweeps to their share of the quota while every read they start finishes", () => {
+  let minutes = 0;
+  const { execute, layer } = makeLayer({
+    response: (request) => {
+      const number = Number(/pullrequests\/(\d+)/.exec(request.url)?.[1]);
+      return Response.json(
+        /pullrequests\/\d+(\?|$)/.test(request.url)
+          ? {
+              ...bitbucketPullRequest,
+              id: number,
+              created_on: "2026-01-01T00:00:00.000Z",
+              updated_on: DateTime.formatIso(DateTime.makeUnsafe(minutes * 60_000)),
+              source: { ...bitbucketPullRequest.source, commit: { hash: `head${number}` } },
+              destination: { ...bitbucketPullRequest.destination, commit: { hash: "base" } },
+            }
+          : { values: [] },
+        // No list of moved pull requests, so each sweep reads every one of them.
+        { status: /pullrequests\?/.test(request.url) ? 404 : 200 },
+      );
+    },
+  });
+
+  return Effect.gen(function* () {
+    const provider = yield* BitbucketPullRequestProvider.make;
+    const read = (number: number) =>
+      provider.getChangeRequestSummary!({
+        cwd: "/repo",
+        repository: "acme/web",
+        host: "bitbucket.org",
+        number,
+      });
+
+    // More first reads at once than the burst covers, as after a restart.
+    const waiting = new Set(Array.from({ length: 40 }, (_, index) => index + 1));
+    for (let minute = 0; minute < 60; minute += 1) {
+      yield* Effect.forEach(
+        waiting,
+        (number) =>
+          Effect.exit(read(number)).pipe(
+            Effect.tap((exit) => Effect.sync(() => Exit.isSuccess(exit) && waiting.delete(number))),
+          ),
+        { concurrency: 25, discard: true },
+      ).pipe(asSweep);
+      yield* TestClock.adjust("1 minute");
+    }
+    assert.deepEqual([...waiting], []);
+
+    execute.mockClear();
+    for (let minute = 0; minute < 120; minute += 1) {
+      minutes += 1;
+      yield* Effect.forEach(
+        Array.from({ length: 40 }, (_, index) => index + 1),
+        (number) => Effect.exit(read(number)),
+      ).pipe(asSweep);
+      yield* TestClock.adjust("1 minute");
+    }
+    // At most two hours' share and one full burst.
+    assert.isAtLeast(execute.mock.calls.length, 140);
+    assert.isAtMost(execute.mock.calls.length, 310);
+  }).pipe(Effect.provide(BitbucketPullRequestApi.layer.pipe(Layer.provideMerge(layer))));
+});
+
+it.effect("answers everyone else while routine sweeps wait for their budget", () => {
+  const { layer } = makeLayer({
+    response: (request) =>
+      Response.json(
+        request.url.includes("/pullrequests/42")
+          ? { ...bitbucketPullRequest, created_on: "2026-01-01T00:00:00.000Z" }
+          : { values: [] },
+      ),
+  });
+
+  return Effect.gen(function* () {
+    const provider = yield* BitbucketPullRequestProvider.make;
+    const read = provider.getChangeRequestPreview!({
+      cwd: "/repo",
+      repository: "acme/web",
+      host: "bitbucket.org",
+      number: 42,
+    });
+    const paused = yield* read.pipe(asSweep, Effect.forever, Effect.flip);
+
+    assert.isTrue(SourceControlRateLimit.isBackgroundSweepPause(paused));
+    // Without the resource, PullRequestService would pause the whole host for everyone.
+    assert.strictEqual(paused.rateLimitResource, SourceControlRateLimit.BACKGROUND_SWEEP_RESOURCE);
+    yield* read;
+    yield* read.pipe(asSweep, Effect.provideService(SourceControlRateLimit.Interactive, true));
+
+    // An agent's watch has a share of its own.
+    yield* read.pipe(Effect.provideService(SourceControlRateLimit.BackgroundSweep, "awaited"));
+  }).pipe(Effect.provide(BitbucketPullRequestApi.layer.pipe(Layer.provideMerge(layer))));
+});
+
+/** Later than any update below, so no check is still expected to start. */
+const LONG_AFTER = Date.parse("2026-01-03T00:00:00.000Z");
+
+/** A small Bitbucket: the lists of moved pull requests, and the reads of one. */
+const sweptHost = () => {
+  const viewer = "{viewer}";
+  const host = {
+    pullRequests: new Map<number, { author: string; updatedOn: string; baseSha: string }>(),
+    viewerStatus: 200,
+    feedStatus: 200,
+    checks: [] as ReadonlyArray<{ readonly name: string; readonly state: string }>,
+    checksStatus: 200,
+    /** Delays every answer, which keeps what it said when it was asked. */
+    hold: Effect.void as Effect.Effect<void>,
+    /** The one pull request into a branch of its own. */
+    otherBase: 0,
+  };
+  const add = (number: number, author = viewer) =>
+    host.pullRequests.set(number, {
+      author,
+      updatedOn: `2026-01-01T00:${String(number % 60).padStart(2, "0")}:00.000001+00:00`,
+      baseSha: "base1",
+    });
+  const move = (number: number, updatedOn: string) => {
+    host.pullRequests.get(number)!.updatedOn = updatedOn;
+  };
+  const json = (number: number) => {
+    const { author, updatedOn, baseSha } = host.pullRequests.get(number)!;
+    return {
+      ...bitbucketPullRequest,
+      id: number,
+      author: { uuid: author, nickname: "someone" },
+      created_on: "2026-01-01T00:00:00.000Z",
+      updated_on: updatedOn,
+      source: {
+        ...bitbucketPullRequest.source,
+        branch: { name: `feature/${number}` },
+        commit: { hash: `head${number}` },
+      },
+      destination: {
+        ...bitbucketPullRequest.destination,
+        ...(number === host.otherBase ? { branch: { name: "release" } } : {}),
+        commit: { hash: baseSha },
+      },
+    };
+  };
+  const made = makeLayer({
+    answer: (response) => Effect.as(host.hold, response),
+    response: (request) => {
+      const url = decodeURIComponent(request.url);
+      if (/\/user(\?|$)/.test(url)) {
+        return Response.json({ uuid: viewer }, { status: host.viewerStatus });
+      }
+      const number = Number(/pullrequests\/(\d+)(\?|$)/.exec(url)?.[1]);
+      if (Number.isInteger(number)) return Response.json(json(number));
+      const feed = /(workspaces|repositories)\/[^?]*\/pullrequests(\/\{viewer\})?(\?|$)/.exec(url);
+      if (feed !== null) {
+        const listed = [...host.pullRequests.keys()]
+          .filter((candidate) =>
+            feed[1] === "repositories" ? true : host.pullRequests.get(candidate)!.author === viewer,
+          )
+          .map(json)
+          .toSorted((left, right) => right.updated_on.localeCompare(left.updated_on))
+          .slice(0, 50);
+        return Response.json({ values: listed }, { status: host.feedStatus });
+      }
+      if (url.includes("/statuses")) {
+        return Response.json({ values: host.checks }, { status: host.checksStatus });
+      }
+      if (url.includes("/commits")) {
+        return Response.json({
+          values: [{ hash: "a1b2c3d4e5f6", message: "Add it", date: "2026-01-01T00:00:00.000Z" }],
+        });
+      }
+      return Response.json({ values: [] });
+    },
+  });
+  /** Requests sent since the last call, by what they read. */
+  const sent = () => {
+    const urls = made.execute.mock.calls.map(([request]) => decodeURIComponent(request.url));
+    made.execute.mockClear();
+    const count = (pattern: RegExp) => urls.filter((url) => pattern.test(url)).length;
+    return {
+      total: urls.length,
+      viewerFeed: count(/workspaces\/[^/]+\/pullrequests\//),
+      repositoryFeed: count(/repositories\/[^?]+\/pullrequests\?.*sort=-updated_on.*fields=/),
+      pullRequest: count(/pullrequests\/\d+(\?|$)/),
+      comments: count(/\/comments(\?|$)/),
+      statuses: count(/\/statuses(\?|$)/),
+      conflicts: count(/\/conflicts(\?|$)/),
+    };
+  };
+  return {
+    ...host,
+    host,
+    add,
+    move,
+    sent,
+    layer: BitbucketPullRequestApi.layer.pipe(Layer.provideMerge(made.layer)),
+  };
+};
+
+const sweptTarget = (number: number) => ({
+  cwd: "/repo",
+  repository: "pingdotgg/t3code",
+  host: "bitbucket.org",
+  number,
+});
+
+it.effect("reads only the pull requests that moved, however many a sweep covers", () => {
+  const { add, move, sent, layer } = sweptHost();
+  const numbers = Array.from({ length: 30 }, (_, index) => index + 1);
+  for (const number of numbers) add(number);
+
+  return Effect.gen(function* () {
+    yield* TestClock.setTime(LONG_AFTER);
+    const provider = yield* BitbucketPullRequestProvider.make;
+    const sweep = asSweep(
+      Effect.forEach(numbers, (number) => provider.getChangeRequestSummary!(sweptTarget(number)), {
+        concurrency: 8,
+      }),
+    );
+    yield* sweep;
+    yield* TestClock.adjust("3 minutes");
+    yield* sweep;
+    sent();
+
+    yield* TestClock.adjust("3 minutes");
+    yield* sweep;
+    assert.deepInclude(sent(), { total: 1, viewerFeed: 1 });
+
+    move(7, "2026-01-02T00:00:00.000001+00:00");
+    yield* TestClock.adjust("3 minutes");
+    const summaries = yield* sweep;
+    assert.deepInclude(sent(), { viewerFeed: 1, pullRequest: 1, statuses: 1 });
+    assert.strictEqual(summaries[6]!.updatedAt, "2026-01-02T00:00:00.000Z");
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("follows someone else's pull request through its repository's list", () => {
+  const { add, move, sent, layer } = sweptHost();
+  add(1, "{colleague}");
+
+  return Effect.gen(function* () {
+    yield* TestClock.setTime(LONG_AFTER);
+    const provider = yield* BitbucketPullRequestProvider.make;
+    const read = asSweep(provider.getChangeRequestSummary!(sweptTarget(1)));
+    yield* read;
+    yield* TestClock.adjust("15 minutes");
+    yield* read;
+    sent();
+    yield* TestClock.adjust("15 minutes");
+    yield* read;
+    assert.deepInclude(sent(), { total: 1, repositoryFeed: 1, viewerFeed: 0 });
+    move(1, "2026-01-02T00:00:00.000001+00:00");
+    yield* TestClock.adjust("15 minutes");
+    assert.strictEqual((yield* read).updatedAt, "2026-01-02T00:00:00.000Z");
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("rereads everything after more updates than one list holds", () => {
+  const { add, move, sent, layer } = sweptHost();
+  for (let number = 1; number <= 55; number += 1) add(number);
+
+  return Effect.gen(function* () {
+    yield* TestClock.setTime(LONG_AFTER);
+    const provider = yield* BitbucketPullRequestProvider.make;
+    const read = asSweep(provider.getChangeRequestSummary!(sweptTarget(1)));
+    yield* read;
+    yield* TestClock.adjust("3 minutes");
+    yield* read;
+    yield* TestClock.adjust("3 minutes");
+    yield* read;
+    sent();
+    // It moves first, so 54 later updates push it off the list before the next poll.
+    move(1, "2026-01-02T00:00:00.000001+00:00");
+    for (let number = 2; number <= 55; number += 1) {
+      move(number, `2026-01-02T01:${String(number % 60).padStart(2, "0")}:00.000001+00:00`);
+    }
+    yield* TestClock.adjust("3 minutes");
+    assert.strictEqual((yield* read).updatedAt, "2026-01-02T00:00:00.000Z");
+    assert.strictEqual(sent().pullRequest, 1);
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect.each([
+  { name: "a token that is no user", viewerStatus: 403, feedStatus: 200, pullRequest: 0 },
+  { name: "a refused list", viewerStatus: 200, feedStatus: 404, pullRequest: 1 },
+])("still notices updates with $name", ({ viewerStatus, feedStatus, pullRequest }) => {
+  const { add, host, move, sent, layer } = sweptHost();
+  add(1);
+  host.viewerStatus = viewerStatus;
+  host.feedStatus = feedStatus;
+
+  return Effect.gen(function* () {
+    yield* TestClock.setTime(LONG_AFTER);
+    const provider = yield* BitbucketPullRequestProvider.make;
+    const read = asSweep(provider.getChangeRequestSummary!(sweptTarget(1)));
+    yield* read;
+    yield* TestClock.adjust("15 minutes");
+    yield* read;
+    sent();
+    yield* TestClock.adjust("15 minutes");
+    yield* read;
+    assert.strictEqual(sent().pullRequest, pullRequest);
+    move(1, "2026-01-02T00:00:00.000001+00:00");
+    yield* TestClock.adjust("15 minutes");
+    assert.strictEqual((yield* read).updatedAt, "2026-01-02T00:00:00.000Z");
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect(
+  "gives a watch a new fingerprint for an update or a moved base, and checks conflicts",
+  () => {
+    const { add, host, move, sent, layer } = sweptHost();
+    add(1);
+
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(LONG_AFTER);
+      const provider = yield* BitbucketPullRequestProvider.make;
+      const awaited = Effect.provideService(SourceControlRateLimit.BackgroundSweep, "awaited");
+      const fingerprint = awaited(provider.getChangeRequestWatchFingerprint!(sweptTarget(1)));
+      const summary = awaited(provider.getChangeRequestSummary!(sweptTarget(1)));
+      const first = yield* fingerprint;
+      yield* summary;
+      yield* TestClock.adjust("1 minute");
+      assert.deepEqual(yield* fingerprint, first);
+
+      move(1, "2026-01-02T00:00:00.000001+00:00");
+      yield* TestClock.adjust("1 minute");
+      const second = yield* fingerprint;
+      assert.notStrictEqual(second?.remarks, first?.remarks);
+      yield* summary;
+      sent();
+
+      host.pullRequests.get(1)!.baseSha = "base2";
+      yield* TestClock.adjust("1 minute");
+      const third = yield* fingerprint;
+      assert.strictEqual(third?.remarks, second?.remarks);
+      assert.notStrictEqual(third?.status, second?.status);
+      yield* summary;
+      assert.deepInclude(sent(), { pullRequest: 0, statuses: 0, conflicts: 1 });
+    }).pipe(Effect.provide(layer));
+  },
+);
+
+it.effect("asks about a branch again only once a pull request from it moves", () => {
+  const { add, sent, layer } = sweptHost();
+  add(1);
+
+  return Effect.gen(function* () {
+    yield* TestClock.setTime(LONG_AFTER);
+    const bitbucket = yield* BitbucketApi.BitbucketApi;
+    const lookup = asSweep(
+      bitbucket.listPullRequests({ cwd: "/repo", headSelector: "feature/2", state: "all" }),
+    );
+    yield* lookup;
+    yield* TestClock.adjust("3 minutes");
+    yield* lookup;
+    sent();
+    yield* TestClock.adjust("3 minutes");
+    yield* lookup;
+    assert.deepInclude(sent(), { total: 1, viewerFeed: 1 });
+
+    add(2);
+    yield* TestClock.adjust("3 minutes");
+    yield* lookup;
+    assert.strictEqual(sent().total, 2);
+    yield* bitbucket.listPullRequests({ cwd: "/repo", headSelector: "feature/2", state: "all" });
+    assert.strictEqual(sent().total, 1);
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("rereads a swept pull request's comments only once its update time moves", () => {
+  const { add, move, sent, layer } = sweptHost();
+  add(42);
+
+  return Effect.gen(function* () {
+    yield* TestClock.setTime(LONG_AFTER);
+    const provider = yield* BitbucketPullRequestProvider.make;
+    const read = provider.getChangeRequestActivity(sweptTarget(42));
+
+    yield* asSweep(read);
+    yield* TestClock.adjust("3 minutes");
+    yield* asSweep(read);
+    yield* TestClock.adjust("3 minutes");
+    yield* asSweep(read);
+    assert.strictEqual(sent().comments, 1);
+    move(42, "2026-01-02T00:01:00.000Z");
+    yield* TestClock.adjust("3 minutes");
+    yield* asSweep(read);
+    assert.strictEqual(sent().comments, 1);
+    yield* read;
+    assert.strictEqual(sent().comments, 1);
+
+    // The list can be minutes old, so the write itself drops what sweeps hold.
+    yield* provider.setThreadResolution({ ...sweptTarget(42), threadId: "7", resolved: true });
+    sent();
+    yield* asSweep(read);
+    assert.strictEqual(sent().comments, 1);
+  }).pipe(Effect.provide(layer));
+});
+
+const asAwaited = Effect.provideService(SourceControlRateLimit.BackgroundSweep, "awaited");
+
+it.effect("corrects what sweeps hold when anyone reads the pull request from the host", () => {
+  const { add, host, move, sent, layer } = sweptHost();
+  add(1);
+  host.checks = [{ name: "build", state: "SUCCESSFUL" }];
+
+  return Effect.gen(function* () {
+    yield* TestClock.setTime(LONG_AFTER);
+    const provider = yield* BitbucketPullRequestProvider.make;
+    const read = provider.getChangeRequestSummary!(sweptTarget(1));
+    yield* asAwaited(read);
+    yield* TestClock.adjust("1 minute");
+    assert.strictEqual((yield* asAwaited(read)).checksState, "passing");
+
+    // A push the shared list has not been asked about yet.
+    move(1, "2026-01-02T00:00:00.000001+00:00");
+    host.checks = [{ name: "build", state: "INPROGRESS" }];
+    yield* TestClock.adjust("10 seconds");
+    yield* read;
+    sent();
+    const swept = yield* asAwaited(read);
+    assert.strictEqual(swept.updatedAt, "2026-01-02T00:00:00.000Z");
+    assert.strictEqual(swept.checksState, "pending");
+    assert.strictEqual(sent().viewerFeed, 0);
+
+    // Checks alone can change too, without the update time.
+    host.checks = [{ name: "build", state: "FAILED" }];
+    yield* provider.getChangeRequestChecks!(sweptTarget(1));
+    assert.strictEqual((yield* asAwaited(read)).checksState, "failing");
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("tells a watch about a check that starts after the push it belongs to", () => {
+  const { add, host, sent, layer } = sweptHost();
+  add(1);
+
+  return Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-01-01T00:01:30.000Z"));
+    const provider = yield* BitbucketPullRequestProvider.make;
+    const fingerprint = asAwaited(provider.getChangeRequestWatchFingerprint!(sweptTarget(1)));
+    const first = yield* fingerprint;
+    host.checks = [{ name: "build", state: "INPROGRESS" }];
+    yield* TestClock.adjust("1 minute");
+    const second = yield* fingerprint;
+    assert.notStrictEqual(second?.status, first?.status);
+    assert.strictEqual(second?.remarks, first?.remarks);
+
+    // Long after the push, finished checks are left alone.
+    host.checks = [{ name: "build", state: "SUCCESSFUL" }];
+    yield* TestClock.adjust("20 minutes");
+    yield* fingerprint;
+    sent();
+    yield* TestClock.adjust("15 minutes");
+    yield* fingerprint;
+    assert.strictEqual(sent().statuses, 0);
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("rereads a watched pull request whose base branch the list no longer shows", () => {
+  const { add, host, sent, layer } = sweptHost();
+  for (let number = 1; number <= 51; number += 1) add(number);
+  // The list has room for 50, so the oldest one is off it.
+  for (const pullRequest of host.pullRequests.values()) {
+    pullRequest.updatedOn = "2026-01-02T00:00:00.000001+00:00";
+  }
+  host.pullRequests.get(1)!.updatedOn = "2026-01-01T00:00:00.000001+00:00";
+  host.otherBase = 1;
+
+  return Effect.gen(function* () {
+    yield* TestClock.setTime(LONG_AFTER);
+    const provider = yield* BitbucketPullRequestProvider.make;
+    const read = provider.getChangeRequestSummary!(sweptTarget(1));
+    yield* asAwaited(read);
+    yield* TestClock.adjust("1 minute");
+    yield* asAwaited(read);
+    yield* TestClock.adjust("1 minute");
+    sent();
+    yield* asAwaited(read);
+    assert.strictEqual(sent().pullRequest, 0);
+    yield* TestClock.adjust("10 minutes");
+    yield* asAwaited(read);
+    assert.strictEqual(sent().pullRequest, 1);
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("drops what sweeps hold after every kind of write", () => {
+  const { add, sent, layer } = sweptHost();
+  add(1);
+
+  return Effect.gen(function* () {
+    yield* TestClock.setTime(LONG_AFTER);
+    const provider = yield* BitbucketPullRequestProvider.make;
+    const target = sweptTarget(1);
+    const read = asAwaited(provider.getChangeRequestSummary!(target));
+    const writes: Record<string, Effect.Effect<unknown, PullRequestProviderError>> = {
+      runAction: provider.runAction({ ...target, action: "close" }),
+      updateChangeRequest: provider.updateChangeRequest!({ ...target, title: "New" }),
+      comment: provider.comment({ ...target, body: "Hi" }),
+      updateComment: provider.updateComment!({
+        ...target,
+        commentId: "7",
+        kind: "issue-comment",
+        body: "Hi",
+      }),
+      submitReview: provider.submitReview({
+        ...target,
+        verdict: "approve",
+        body: "",
+        comments: [],
+      }),
+      replyToThread: provider.replyToThread({ ...target, threadId: "7", body: "Hi" }),
+      setThreadResolution: provider.setThreadResolution({
+        ...target,
+        threadId: "7",
+        resolved: true,
+      }),
+      setReviewerRequest: provider.setReviewerRequest!({
+        ...target,
+        reviewers: [{ id: "someone", kind: "user" }],
+        requested: true,
+      }),
+    };
+    for (const [name, write] of Object.entries(writes)) {
+      yield* read;
+      // One that fails may still have reached the host.
+      yield* Effect.exit(write);
+      sent();
+      yield* read;
+      assert.strictEqual(sent().pullRequest, 1, name);
+    }
+    yield* provider.rerunChecks!({ ...target, checks: [] });
+    sent();
+    yield* read;
+    assert.deepInclude(sent(), { pullRequest: 0, statuses: 1 });
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("does not keep a sweep's read that a fresher one overtook", () => {
+  const { add, host, move, layer } = sweptHost();
+  add(1);
+  add(2);
+
+  return Effect.gen(function* () {
+    yield* TestClock.setTime(LONG_AFTER);
+    const provider = yield* BitbucketPullRequestProvider.make;
+    const read = provider.getChangeRequestSummary!(sweptTarget(1));
+    // The list is polled just before the push, so it cannot tell sweeps about it yet.
+    const other = asAwaited(provider.getChangeRequestSummary!(sweptTarget(2)));
+    yield* other;
+    yield* TestClock.adjust("1 minute");
+    yield* other;
+    const release = yield* Deferred.make<void>();
+    host.hold = Deferred.await(release);
+    const slow = yield* Effect.forkChild(asAwaited(read), { startImmediately: true });
+    yield* Effect.yieldNow;
+
+    host.hold = Effect.void;
+    move(1, "2026-01-02T00:00:00.000001+00:00");
+    yield* read;
+    yield* Deferred.succeed(release, undefined);
+    assert.notStrictEqual((yield* Fiber.join(slow)).updatedAt, "2026-01-02T00:00:00.000Z");
+    assert.strictEqual((yield* asAwaited(read)).updatedAt, "2026-01-02T00:00:00.000Z");
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("notices a rerun of a failed check, from here or from Bitbucket", () => {
+  const { add, host, sent, layer } = sweptHost();
+  add(1);
+  add(2);
+  host.checks = [{ name: "build", state: "FAILED" }];
+
+  return Effect.gen(function* () {
+    yield* TestClock.setTime(LONG_AFTER);
+    const provider = yield* BitbucketPullRequestProvider.make;
+    const target = sweptTarget(1);
+    const checksState = Effect.map(
+      provider.getChangeRequestSummary!(target),
+      (summary) => summary.checksState,
+    );
+    assert.strictEqual(yield* asSweep(checksState), "failing");
+
+    const other = asSweep(provider.getChangeRequestSummary!(sweptTarget(2)));
+    yield* other;
+
+    // An open page asks at once, before Bitbucket shows the new build, while another check runs.
+    host.checks = [
+      { name: "build", state: "FAILED" },
+      { name: "lint", state: "INPROGRESS" },
+    ];
+    yield* provider.rerunChecks!({ ...target, checks: [] });
+    yield* provider.getChangeRequestChecks!(target);
+    yield* TestClock.adjust("1 minute");
+    sent();
+    yield* asSweep(checksState);
+    assert.strictEqual(sent().statuses, 1);
+    yield* other;
+    assert.strictEqual(sent().statuses, 0);
+
+    host.checks = [{ name: "build", state: "FAILED" }];
+    yield* TestClock.adjust("30 minutes");
+    assert.strictEqual(yield* asAwaited(checksState), "failing");
+    host.checks = [{ name: "build", state: "INPROGRESS" }];
+    yield* TestClock.adjust("10 minutes");
+    assert.strictEqual(yield* asAwaited(checksState), "pending");
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("keeps a watch's fingerprint when only the checks cannot be read", () => {
+  const { add, host, move, layer } = sweptHost();
+  add(1);
+  host.checksStatus = 403;
+
+  return Effect.gen(function* () {
+    yield* TestClock.setTime(LONG_AFTER);
+    const provider = yield* BitbucketPullRequestProvider.make;
+    const fingerprint = asAwaited(provider.getChangeRequestWatchFingerprint!(sweptTarget(1)));
+    const first = yield* fingerprint;
+    yield* TestClock.adjust("1 minute");
+    assert.deepEqual(yield* fingerprint, first);
+    move(1, "2026-01-02T00:00:00.000001+00:00");
+    yield* TestClock.adjust("1 minute");
+    assert.strictEqual((yield* fingerprint)?.remarks, "2026-01-02T00:00:00.000Z");
   }).pipe(Effect.provide(layer));
 });

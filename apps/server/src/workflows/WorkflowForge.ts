@@ -28,6 +28,7 @@ import * as Schema from "effect/Schema";
 import * as IssueService from "../issue/IssueService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import {
   normalizeThreadPullRequestKey,
@@ -322,6 +323,9 @@ export class WorkflowForge extends Context.Service<
       readonly read: (
         pullRequest: PullRequestAddress,
       ) => Effect.Effect<PullRequestDetail, WorkflowForgeError>;
+      readonly follow: (
+        pullRequest: PullRequestAddress,
+      ) => Effect.Effect<PullRequestDetail, WorkflowForgeError>;
       readonly comment: (
         pullRequest: PullRequestAddress,
         body: string,
@@ -354,6 +358,7 @@ export const unavailable = WorkflowForge.of({
     list: missing("Pull requests"),
     listPage: missing("Pull requests"),
     read: missing("Pull requests"),
+    follow: missing("Pull requests"),
     comment: missing("Pull requests"),
     act: missing("Pull requests"),
   },
@@ -474,6 +479,22 @@ export const layer = Layer.effect(
       };
     });
 
+    const readPullRequest = Effect.fn("WorkflowForge.pullRequests.read")(function* (
+      pullRequest: PullRequestAddress,
+    ) {
+      const ref = yield* pullRequestRef(pullRequest);
+      // Fresh, not a held copy: checks that passed before a push must not end a wait after it.
+      const detail = yield* pullRequests
+        .detail({ ...ref, allowStale: false })
+        .pipe(
+          Effect.mapError(
+            (cause) => new WorkflowForgeError({ reason: "Could not read the pull request", cause }),
+          ),
+        );
+      yield* pullRequestTouched(ref, detail);
+      return detail;
+    });
+
     return WorkflowForge.of({
       issues: {
         list: Effect.fn("WorkflowForge.issues.list")(function* (query) {
@@ -576,20 +597,11 @@ export const layer = Layer.effect(
       pullRequests: {
         list: (query) => Effect.map(listPullRequestPage(query), (page) => page.entries),
         listPage: listPullRequestPage,
-        read: Effect.fn("WorkflowForge.pullRequests.read")(function* (pullRequest) {
-          const ref = yield* pullRequestRef(pullRequest);
-          // Fresh, not a held copy: checks that passed before a push must not end a wait after it.
-          const detail = yield* pullRequests
-            .detail({ ...ref, allowStale: false })
-            .pipe(
-              Effect.mapError(
-                (cause) =>
-                  new WorkflowForgeError({ reason: "Could not read the pull request", cause }),
-              ),
-            );
-          yield* pullRequestTouched(ref, detail);
-          return detail;
-        }),
+        read: readPullRequest,
+        follow: (pullRequest) =>
+          readPullRequest(pullRequest).pipe(
+            Effect.provideService(SourceControlRateLimit.BackgroundSweep, "awaited"),
+          ),
         comment: Effect.fn("WorkflowForge.pullRequests.comment")(function* (pullRequest, body) {
           const ref = yield* pullRequestRef(pullRequest);
           yield* pullRequests.comment({ ...ref, body }).pipe(

@@ -62,6 +62,12 @@ export const pullRequests = {
     return forge((all) => all.pullRequests.list(query));
   },
   read: (pullRequest: PullRequestAddress) => forge((all) => all.pullRequests.read(pullRequest)),
+  /**
+   * `read` for a workflow that looks again and again: up to a minute old, or two for a pull request
+   * someone else opened on Bitbucket. It shares T3's own watching, so an unchanged pull request
+   * costs the host almost nothing.
+   */
+  follow: (pullRequest: PullRequestAddress) => forge((all) => all.pullRequests.follow(pullRequest)),
   comment: (pullRequest: PullRequestAddress, body: string) =>
     forge((all) => all.pullRequests.comment(pullRequest, body)),
   /** `merge`, `close`, `ready`, `update-branch` and the host's other actions on a pull request. */

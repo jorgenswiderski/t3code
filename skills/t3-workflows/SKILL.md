@@ -301,11 +301,16 @@ Reads and writes the project's configured tracker (GitHub, GitLab, Linear, etc.)
 | `issues.create({ project, title, body?, labels?, assignees? })`               | `step` / `onEnd` | `{ key, displayKey, url }`                                             |
 | `pullRequests.list({ project, state?, query?, limit? })`                      | `step` / `onEnd` | `PullRequest[]` (`state` defaults to `"open"`)                         |
 | `pullRequests.read(pr)`                                                       | `step` / `onEnd` | State, checks, reviews, mergeability                                   |
+| `pullRequests.follow(pr)`                                                     | `step` / `onEnd` | The same, up to ~2 min old. Use it to poll; `read` costs more          |
 | `pullRequests.comment(pr, body)`                                              | `step` / `onEnd` | `void`                                                                 |
 | `pullRequests.act(pr, action, { mergeMethod? })`                              | `step` / `onEnd` | `void` (`merge`, `close`, `ready`, `update-branch`, etc.)              |
 | `pullRequests.wait(name, pr, { until, timeout? })`                            | **Body**         | `Option<PullRequestStanding>` (`{ state, checks, mergeability, url }`) |
 
 Keep one comment or mutation per `step` so a retry does not post twice.
+
+On Bitbucket, `follow` fails while T3 has used up its hourly share of background requests. Let the
+step retry minutes later (`retry: { times: 5, schedule: Schedule.spaced("5 minutes") }`). Falling
+back to `read` spends the quota people and agents need.
 
 ```ts
 const { workflow, title, agent, step, issues, Issue } = T3;

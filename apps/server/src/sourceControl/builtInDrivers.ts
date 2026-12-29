@@ -77,6 +77,10 @@ export const make = Effect.gen(function* () {
     const scope = yield* Scope.fork(serverScope);
     const instance = yield* driver.make.pipe(
       Scope.provide(scope),
+      // A driver's caches keep the context they are made in, so the marks of whichever caller came
+      // first would apply to every later lookup that sets none.
+      Effect.provideService(SourceControlRateLimit.BackgroundSweep, null),
+      Effect.provideService(SourceControlRateLimit.Interactive, false),
       Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),
     );
     loaded.set(kind, instance);

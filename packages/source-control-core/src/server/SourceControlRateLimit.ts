@@ -28,6 +28,18 @@ export const Interactive = Context.Reference<boolean>(
   { defaultValue: () => false },
 );
 
+/**
+ * Set by timed sweeps, so a driver can hold them to a share of the quota. Nobody waits on a
+ * `routine` one. An agent that ended its turn on a watch waits on an `awaited` one.
+ */
+export const BackgroundSweep = Context.Reference<"routine" | "awaited" | null>(
+  "@t3tools/source-control-core/server/SourceControlRateLimit/BackgroundSweep",
+  { defaultValue: () => null },
+);
+
+/** The `resource` of a pause that holds back sweeps only, while the host still answers others. */
+export const BACKGROUND_SWEEP_RESOURCE = "background-sweep";
+
 interface RateLimitKey {
   readonly provider: SourceControlProviderKind;
   readonly host: string;
@@ -65,6 +77,33 @@ export class SourceControlRateLimitPausedError extends Schema.TaggedError<Source
     return this.detail;
   }
 }
+
+const isPausedError = Schema.is(SourceControlRateLimitPausedError);
+
+/** Whether an error, however wrapped, comes from a pause that holds back sweeps only. */
+export function isBackgroundSweepPause(error: unknown): boolean {
+  let current = error;
+  while (current instanceof Error) {
+    if (isPausedError(current)) return current.resource === BACKGROUND_SWEEP_RESOURCE;
+    current = current.cause;
+  }
+  return false;
+}
+
+/**
+ * Repeats a shared lookup that another caller's sweep started and its budget refused, so joining it
+ * cannot refuse a caller that budget does not hold back.
+ */
+export const retryAfterRoutineSweepPause = <A, E, R>(
+  lookup: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> =>
+  lookup.pipe(
+    Effect.catchIf(isBackgroundSweepPause, (error) =>
+      Effect.flatMap(BackgroundSweep, (sweep) =>
+        sweep === "routine" ? Effect.fail(error) : lookup,
+      ),
+    ),
+  );
 
 export class SourceControlRateLimit extends Context.Service<
   SourceControlRateLimit,

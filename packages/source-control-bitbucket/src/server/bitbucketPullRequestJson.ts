@@ -227,6 +227,7 @@ export interface BitbucketPullRequest {
   readonly title: string;
   readonly url: string;
   readonly author: PullRequestActor | null;
+  readonly authorId: string | null;
   readonly headBranch: string;
   readonly headSha: string | null;
   readonly headRepositoryNameWithOwner: string | null;
@@ -319,6 +320,7 @@ function toPullRequest(raw: typeof RawPullRequestSchema.Type): BitbucketPullRequ
     title: raw.title,
     url: raw.links.html.href,
     author: toActor(raw.author),
+    authorId: trimmed(raw.author?.uuid),
     headBranch: raw.source.branch.name,
     headSha: trimmed(raw.source.commit?.hash),
     headRepositoryNameWithOwner: raw.source.repository?.full_name ?? null,

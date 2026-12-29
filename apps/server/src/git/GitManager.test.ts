@@ -111,6 +111,8 @@ interface FakeProviderScenario {
   repositoryCloneUrls?: Record<string, { url: string; sshUrl: string }>;
   failWith?: string;
   failAfterCalls?: number;
+  /** Refuse reads made for a sweep, as a host does once their request budget is spent. */
+  sweepsPaused?: boolean;
   /** Check out the pull request head from its pull ref: fast-forward only unless forced. */
   syncCheckoutWithPullHead?: boolean;
   /**
@@ -393,9 +395,23 @@ function createFakeSourceControlProvider(scenario: FakeProviderScenario = {}): {
   const calls: FakeProviderCall[] = [];
 
   const record = (cwd: string, call: FakeProviderCall) =>
-    Effect.suspend(() => {
+    Effect.gen(function* () {
       calls.push(call);
-      return scenario.failWith && calls.length > (scenario.failAfterCalls ?? 0)
+      if (scenario.sweepsPaused && (yield* SourceControlRateLimit.BackgroundSweep) !== null) {
+        return yield* new SourceControlProviderFailure({
+          provider: kind,
+          operation: call.operation,
+          cwd,
+          detail: "paused",
+          cause: new SourceControlRateLimit.SourceControlRateLimitPausedError({
+            provider: kind,
+            host: "bitbucket.org",
+            retryAt: 0,
+            resource: SourceControlRateLimit.BACKGROUND_SWEEP_RESOURCE,
+          }),
+        });
+      }
+      return yield* scenario.failWith && calls.length > (scenario.failAfterCalls ?? 0)
         ? Effect.fail(
             new SourceControlProviderFailure({
               provider: kind,
@@ -1541,6 +1557,27 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         .pipe(Effect.flip);
       expect(retryError._tag).toBe("SourceControlProviderError");
       expect(listed(providerCalls)).toHaveLength(2);
+    }),
+  );
+
+  it.effect("branch PR lookup answers a reader right after a sweep's budget ran out", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      const remoteDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+      yield* runGit(repoDir, ["checkout", "-b", "feature/paused-sweep"]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "feature/paused-sweep"]);
+      const { manager } = yield* makeManager({ providerScenario: { sweepsPaused: true } });
+      const lookup = manager.branchPullRequest({ cwd: repoDir, branch: "feature/paused-sweep" });
+
+      const paused = yield* lookup.pipe(
+        Effect.provideService(SourceControlRateLimit.BackgroundSweep, "routine"),
+        Effect.flip,
+      );
+      expect(SourceControlRateLimit.isBackgroundSweepPause(paused)).toBe(true);
+      expect(yield* lookup).toBeNull();
     }),
   );
 

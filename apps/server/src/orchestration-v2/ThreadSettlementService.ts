@@ -17,6 +17,7 @@ import {
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
 import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -395,6 +396,7 @@ export const make = Effect.gen(function* () {
   // Repeated thread.settled retains settledAt; run the action only once per settlement.
   const settleActionRunAt = new Map<ThreadId, number>();
   const noPullRequestRechecks = makeNoPullRequestRechecks();
+  const groupReadAt = new Map<string, number>();
   // A run seen completing, kept only until the thread's next targeted sweep. A quiet check settles
   // its thread then or never, so a guard lifted later or a restart does not settle it.
   const completedRunIds = new Map<ThreadId, RunId>();
@@ -755,9 +757,11 @@ export const make = Effect.gen(function* () {
         { discard: true },
       );
 
+    // Longest unread first, so a host that pauses partway through does not starve the same ones.
+    const readAt = ([key]: readonly [string, unknown]) => groupReadAt.get(key) ?? 0;
     yield* Effect.forEach(
-      groups.values(),
-      (group) =>
+      [...groups].toSorted((left, right) => readAt(left) - readAt(right)),
+      ([key, group]) =>
         Effect.gen(function* () {
           // A thread of a project whose folder is not a repository has no branch pull request.
           const pullRequest = yield* pullRequestFor(group).pipe(
@@ -766,6 +770,7 @@ export const make = Effect.gen(function* () {
               () => Effect.void,
             ),
           );
+          groupReadAt.set(key, nowMs);
           if (pullRequest === undefined) return yield* settleDeferred(group);
           yield* Effect.forEach(
             group,
@@ -780,15 +785,25 @@ export const make = Effect.gen(function* () {
           Effect.catchCauseIf(
             (cause) => !Cause.hasInterruptsOnly(cause),
             (cause) =>
-              Effect.logWarning("automatic thread settlement skipped", {
-                threadIds: group.map((thread) => thread.id),
-                cause: Cause.pretty(cause),
-              }).pipe(Effect.andThen(settleDeferred(group))),
+              // Nothing was asked yet, so the group waits for a sweep that can ask.
+              SourceControlRateLimit.isBackgroundSweepPause(Cause.squash(cause))
+                ? Effect.sync(() => noPullRequestRechecks.forget(key))
+                : Effect.logWarning("automatic thread settlement skipped", {
+                    threadIds: group.map((thread) => thread.id),
+                    cause: Cause.pretty(cause),
+                  }).pipe(
+                    // A group that always fails would otherwise go first in every sweep.
+                    Effect.tap(() => Effect.sync(() => groupReadAt.set(key, nowMs))),
+                    Effect.andThen(settleDeferred(group)),
+                  ),
           ),
         ),
       { concurrency: 8, discard: true },
     );
-    if (threadId === undefined) noPullRequestRechecks.retain(groups);
+    if (threadId === undefined) {
+      noPullRequestRechecks.retain(groups);
+      for (const key of groupReadAt.keys()) if (!groups.has(key)) groupReadAt.delete(key);
+    }
   });
 
   const runSweep = (
@@ -797,6 +812,10 @@ export const make = Effect.gen(function* () {
   ) =>
     sweep(mergedPullRequest, threadId).pipe(
       Effect.provideService(GitVcsDriver.BackgroundGitWork, true),
+      Effect.provideService(
+        SourceControlRateLimit.BackgroundSweep,
+        mergedPullRequest === null && threadId === undefined ? "routine" : null,
+      ),
       Effect.catchCauseIf(
         (cause) => !Cause.hasInterruptsOnly(cause),
         (cause) =>

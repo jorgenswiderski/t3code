@@ -16,6 +16,7 @@ import type {
   PullRequestChecksState,
   PullRequestCheck,
   PullRequestChecks,
+  PullRequestComment,
   PullRequestFileViewed,
   PullRequestInvolvement,
   PullRequestLabel,
@@ -271,6 +272,7 @@ export interface ProviderChangeRequestStat {
 export interface ProviderChangeRequestDetail extends ProviderChangeRequest {
   readonly maintainerCanModify?: boolean;
   readonly headSha?: string | null;
+  readonly baseSha?: string | null;
   readonly body: string;
   readonly changedFiles: number;
   readonly mergedAt: string | null;
@@ -278,6 +280,7 @@ export interface ProviderChangeRequestDetail extends ProviderChangeRequest {
   readonly mergedBy?: PullRequestActor | null;
   readonly closedAt: string | null;
   readonly reviewers: ReadonlyArray<PullRequestActor>;
+  readonly reviews?: ReadonlyArray<PullRequestComment>;
   readonly checks: ReadonlyArray<ProviderCheck>;
   readonly mergeCapabilities: PullRequestMergeCapabilities;
   readonly viewerPermissions: PullRequestViewerPermissions;
@@ -413,6 +416,8 @@ export interface PullRequestProviderApi {
    * definition's `publicHost` can be read from a project with no checkout of its repository.
    */
   readonly readsPublicHostWithoutCheckout?: boolean;
+  /** A background sweep may get an older copy, so callers must not hand its answers to anyone else. */
+  readonly sweepsShareReads?: boolean;
   /** Concurrent summary reads share requests, so callers may keep many in flight. */
   readonly batchesReads?: boolean;
   /**
@@ -646,7 +651,10 @@ export interface PullRequestProviderApi {
 
   /** Re-runs the named checks' jobs. A check the host cannot re-run gets a `detail`. */
   readonly rerunChecks?: (
-    input: ProviderRepositoryRef & { readonly checks: ReadonlyArray<ProviderCheckReference> },
+    input: ProviderRepositoryRef & {
+      readonly number: number;
+      readonly checks: ReadonlyArray<ProviderCheckReference>;
+    },
   ) => Effect.Effect<ReadonlyArray<ProviderCheckRerun>, PullRequestProviderError>;
 
   /** Requires edit capability and at least one field. */

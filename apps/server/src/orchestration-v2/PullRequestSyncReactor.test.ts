@@ -36,6 +36,8 @@ import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerActivation from "../serverActivation.ts";
 import * as EventSink from "./EventSink.ts";
@@ -1040,6 +1042,64 @@ describe("PullRequestSyncReactor", () => {
           }).pipe(Effect.provide(fixture.layer));
         }),
       ),
+  );
+
+  it.effect("holds only sweeps back while their request budget is spent", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse(NOW));
+        const provider = SourceControlProviderKind.make("bitbucket");
+        const retryAt = Date.parse(NOW) + 3 * 60_000;
+        const requested = makeLink(7, { state: "open" });
+        const fixture = yield* makeHarness({
+          threads: [
+            makeThread("one", { pullRequests: [requested, makeLink(8, { state: "open" })] }),
+          ],
+          summary: (input) =>
+            Effect.gen(function* () {
+              const sweeping = yield* SourceControlRateLimit.BackgroundSweep;
+              const now = yield* DateTime.now;
+              if (sweeping === null || DateTime.toEpochMillis(now) >= retryAt) {
+                return makeSummary(input, { title: "Renamed" });
+              }
+              return yield* new PullRequestOperationError({
+                operation: "summary",
+                detail: "paused",
+                cause: new PullRequestProviderError({
+                  provider,
+                  operation: "getChangeRequestSummary",
+                  reason: "rate-limited",
+                  detail: "paused",
+                  retryAt,
+                  cause: new SourceControlRateLimit.SourceControlRateLimitPausedError({
+                    provider,
+                    host: "bitbucket.org",
+                    retryAt,
+                    resource: SourceControlRateLimit.BACKGROUND_SWEEP_RESOURCE,
+                  }),
+                }),
+              });
+            }),
+        });
+        yield* Effect.gen(function* () {
+          const synced = Effect.map(Ref.get(fixture.syncCommands), (commands) =>
+            commands.map((command) => command.number),
+          );
+          const reactor = yield* startAndSweep(fixture);
+          yield* sweepFor(fixture, reactor, 1);
+          assert.deepStrictEqual(yield* synced, []);
+
+          yield* reactor.requestSync(requested);
+          yield* Queue.take(fixture.snapshotReads);
+          yield* reactor.drain;
+          assert.deepStrictEqual(yield* synced, [7]);
+
+          // No failed-read backoff is left behind, so the other goes out once sweeps resume.
+          yield* sweepFor(fixture, reactor, 2);
+          assert.deepStrictEqual(yield* synced, [7, 8]);
+        }).pipe(Effect.provide(fixture.layer));
+      }),
+    ),
   );
 
   it.effect("reads a backed-off link at once when a refresh asks, then keeps backing off", () =>

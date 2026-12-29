@@ -1,5 +1,6 @@
 import * as Arr from "effect/Array";
 import * as Cache from "effect/Cache";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
@@ -1844,11 +1845,18 @@ export const make = Effect.gen(function* () {
             ? PR_LOOKUP_CACHE_TTL
             : PR_LOOKUP_NO_OPEN_PR_CACHE_TTL;
         }
+        // The budget says when to retry, and only sweeps wait for it.
+        if (SourceControlRateLimit.isBackgroundSweepPause(Cause.squash(exit.cause))) {
+          return Duration.zero;
+        }
         return nextPrLookupFailureTtl(key);
       },
     },
   );
-  const getPrLookup = (key: string) => detachStackFrame(Cache.get(prLookupCache, key));
+  const getPrLookup = (key: string) =>
+    detachStackFrame(
+      SourceControlRateLimit.retryAfterRoutineSweepPause(Cache.get(prLookupCache, key)),
+    );
   interface LastKnownPr {
     readonly pr: ReturnType<typeof toStatusPr> | null;
     readonly headSha: string | null;

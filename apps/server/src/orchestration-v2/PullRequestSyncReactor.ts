@@ -39,6 +39,7 @@ import * as Stream from "effect/Stream";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as GitManager from "../git/GitManager.ts";
 import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -532,6 +533,7 @@ export const make = Effect.gen(function* () {
   const missing = new Set<string>();
   // Pause per project and host because credentials are project-specific; leave paused PRs due until reset.
   const pausedUntil = new Map<string, number>();
+  const sweepPausedUntil = new Map<string, number>();
 
   const isDue = (
     key: string,
@@ -791,9 +793,14 @@ export const make = Effect.gen(function* () {
       syncGroup(key, entries).pipe(
         Effect.catchCause((cause) => {
           if (Cause.hasInterruptsOnly(cause)) return Effect.failCause(cause);
+          const retryAt = rateLimitRetryAt(cause);
+          if (SourceControlRateLimit.isBackgroundSweepPause(Cause.squash(cause))) {
+            // Still due, and requested reads keep going: only sweeps are held back.
+            sweepPausedUntil.set(pauseKey, retryAt ?? nowMs);
+            return Effect.void;
+          }
           // A failed read waits for the cadence too, or a broken link is read every sweep.
           lastSyncedAt.set(key, nowMs);
-          const retryAt = rateLimitRetryAt(cause);
           if (retryAt !== undefined) {
             pausedUntil.set(pauseKey, Math.max(retryAt, pausedUntil.get(pauseKey) ?? 0));
           } else {
@@ -818,7 +825,9 @@ export const make = Effect.gen(function* () {
       // One read per pull request, often a CLI process, so these keep the narrower width.
       unbatched: { width: 25, reads: yield* Semaphore.make(25) },
     };
-    const isPaused = (pauseKey: string, atMs: number) => (pausedUntil.get(pauseKey) ?? 0) > atMs;
+    const isPaused = (pauseKey: string, atMs: number) =>
+      (pausedUntil.get(pauseKey) ?? 0) > atMs ||
+      (scope === "all" && (sweepPausedUntil.get(pauseKey) ?? 0) > atMs);
     // Judged once a slot is free, so a stack retry a sibling flags meanwhile still counts, and
     // pauses set during the sweep apply at once.
     const readIfDue = (
@@ -843,7 +852,12 @@ export const make = Effect.gen(function* () {
         ),
       );
     const groupsByHost = Map.groupBy(
-      Array.from(groups).filter(([key]) => scope === "all" || requested.has(key)),
+      // Longest unread first, so a host that pauses partway through does not starve the same ones.
+      Array.from(groups)
+        .filter(([key]) => scope === "all" || requested.has(key))
+        .toSorted(
+          ([left], [right]) => (lastSyncedAt.get(left) ?? 0) - (lastSyncedAt.get(right) ?? 0),
+        ),
       ([, entries]) => pauseKeyOf(entries[0]!),
     );
     yield* Effect.forEach(
@@ -885,6 +899,10 @@ export const make = Effect.gen(function* () {
       return pullRequests.withSharedProjectReads(sweep(scope));
     }).pipe(
       Effect.provideService(VcsProcess.Background, true),
+      Effect.provideService(
+        SourceControlRateLimit.BackgroundSweep,
+        scope === "all" ? "routine" : null,
+      ),
       Effect.catchCause(logSkipped("pull request sync sweep failed", {})),
     ),
   );

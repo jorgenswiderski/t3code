@@ -1,4 +1,5 @@
 import {
+  GitManagerError,
   CheckpointId,
   CheckpointRef,
   CheckpointScopeId,
@@ -40,6 +41,7 @@ import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as ThreadPullRequestService from "./ThreadPullRequestService.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import {
@@ -287,6 +289,45 @@ describe("ThreadPullRequestServiceV2 reads", () => {
     );
   };
 
+  const sweepBranchForAnHour = Effect.fn("sweepBranchForAnHour")(function* (input: {
+    readonly lookup: ReturnType<GitManager.GitManager["Service"]["branchPullRequest"]>;
+  }) {
+    const thread = makeThread("swept-branch-thread", { branch: "feature/linked" });
+    const activation = yield* Deferred.make<void>();
+    const snapshots = yield* Queue.unbounded<void>();
+    let lookups = 0;
+    const dependencies = makeHarnessLayer({
+      projects: [defaultProject({ id: thread.projectId })],
+      threads: [thread],
+      domainEvents: Stream.never,
+      onPullRequestSnapshot: () => Queue.offer(snapshots, undefined).pipe(Effect.asVoid),
+      gitManager: {
+        branchPullRequest: () =>
+          Effect.suspend(() => {
+            lookups += 1;
+            return input.lookup;
+          }),
+      },
+      resolveRepositoryIdentity: () =>
+        Effect.succeed({ ...acmeIdentity, canonicalKey: "bitbucket.org/acme/project" }),
+      backgroundPolicy: { shouldRunOpportunisticWork: Effect.succeed(true) },
+      activation: Deferred.await(activation),
+    });
+    return yield* Effect.gen(function* () {
+      const service = yield* ThreadPullRequestService.make;
+      yield* service.start();
+      yield* Deferred.succeed(activation, undefined);
+      yield* Queue.take(snapshots);
+      yield* service.drain;
+      lookups = 0;
+      for (let minute = 0; minute < 60; minute += 1) {
+        yield* TestClock.adjust("1 minute");
+        yield* service.drain;
+      }
+      return lookups;
+    }).pipe(Effect.provide(dependencies));
+  });
+
   it.effect("does not sweep branch pull requests while no client is connected", () =>
     Effect.gen(function* () {
       // Polling active branches without a connected client wastes GitHub requests.
@@ -333,6 +374,33 @@ describe("ThreadPullRequestServiceV2 reads", () => {
 
         expect(lookups.slice(lookupsBeforeIdle)).toEqual([]);
       }).pipe(Effect.provide(dependencies));
+    }),
+  );
+
+  it.effect("keeps a branch due while the sweep budget holds its lookup back", () =>
+    Effect.gen(function* () {
+      const lookups = yield* sweepBranchForAnHour({
+        lookup: Effect.gen(function* () {
+          expect(yield* SourceControlRateLimit.BackgroundSweep).toBe("routine");
+          return yield* new SourceControlRateLimit.SourceControlRateLimitPausedError({
+            provider: SourceControlProviderKind.make("bitbucket"),
+            host: "bitbucket.org",
+            retryAt: 0,
+            resource: SourceControlRateLimit.BACKGROUND_SWEEP_RESOURCE,
+          }).pipe(
+            Effect.mapError(
+              (cause) =>
+                new GitManagerError({
+                  operation: "branchPullRequest",
+                  cwd: "/repo",
+                  detail: "paused",
+                  cause,
+                }),
+            ),
+          );
+        }),
+      });
+      expect(lookups).toBeGreaterThanOrEqual(59);
     }),
   );
 
