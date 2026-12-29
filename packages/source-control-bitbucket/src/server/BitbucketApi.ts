@@ -1,13 +1,17 @@
+import * as Cache from "effect/Cache";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type { Scope } from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -27,6 +31,7 @@ import {
 } from "@t3tools/contracts";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { sanitizeBranchFragment } from "@t3tools/shared/git";
+import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
 import { recognizeRemoteWith } from "@t3tools/source-control-core/shared/definition";
 import { definition } from "../shared/definition.ts";
@@ -43,6 +48,7 @@ import * as SourceControlHost from "@t3tools/source-control-core/server/SourceCo
 import { readSourceControlHostSettings } from "@t3tools/source-control-core/shared/definition";
 
 import * as BitbucketClient from "../shared/definition.ts";
+import { type FeedSource, makePullRequestFeed } from "./pullRequestFeed.ts";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 
 const DEFAULT_API_BASE_URL = "https://api.bitbucket.org/2.0";
@@ -51,6 +57,54 @@ const MAX_REDIRECTS = 3;
 const BITBUCKET_API_REQUEST_TIMEOUT = "30 seconds";
 /** A sweep over many branches would otherwise reach Bitbucket as one burst of lookups. */
 const CONCURRENCY = 4;
+/**
+ * Bitbucket allows a user about 1,000 requests an hour (2026-12-29) across every server, script and
+ * agent. These shares leave a third of that beside three servers; bursts cover a restart.
+ */
+const SWEEP_SHARES: Record<
+  "routine" | "awaited",
+  { readonly requestsPerHour: number; readonly burst: number }
+> = {
+  routine: { requestsPerHour: 80, burst: 150 },
+  awaited: { requestsPerHour: 120, burst: 150 },
+};
+/** How old the list of moved pull requests may be, for a sweep someone awaits and for the rest. */
+const VIEWER_FEED_MAX_AGE_MS = { awaited: 55_000, routine: 175_000 };
+/** One feed per repository, so these add up; they cover pull requests other people opened. */
+const REPOSITORY_FEED_MAX_AGE_MS = { awaited: 115_000, routine: 14 * 60_000 };
+/** Bounds how long a sweep misses a pull request someone else opened from a known branch. */
+const BRANCH_LOOKUP_MAX_AGE_MS = 60 * 60_000;
+const BRANCH_LOOKUP_CAPACITY = 2_000;
+const VIEWER_ID_TTL = Duration.hours(6);
+const MISSING_VIEWER_ID_TTL = Duration.minutes(5);
+
+/** Held while a read runs, then corrected to what it sent, so a started read always finishes. */
+const SWEEP_READ_RESERVE = 4;
+const SWEEP_REQUESTS_TO_RESUME = 15;
+
+interface SweepRead {
+  requests: number;
+  /** Set once the read is admitted; corrects the reserve to what the read sent. */
+  settle?: () => void;
+}
+
+const CurrentSweepRead = Context.Reference<SweepRead | null>(
+  "@t3tools/source-control-bitbucket/server/BitbucketApi/CurrentSweepRead",
+  { defaultValue: () => null },
+);
+
+/**
+ * Admits a sweep's read of several requests to the budget once, before its first request. Admitting
+ * each request instead would let many reads start, spend the budget and all fail partway.
+ */
+export const asOneSweepRead = <A, E, R>(read: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+  Effect.suspend(() => {
+    const current: SweepRead = { requests: 0 };
+    return read.pipe(
+      Effect.provideService(CurrentSweepRead, current),
+      Effect.ensuring(Effect.sync(() => current.settle?.())),
+    );
+  });
 
 const BitbucketApiEnvConfig = Config.all({
   baseUrl: Config.String("T3CODE_BITBUCKET_API_BASE_URL").pipe(
@@ -366,6 +420,11 @@ const RawBitbucketBranchingModelSchema = Schema.Struct({
   ),
 });
 
+const decodeViewerId = decodeJsonResult(Schema.Struct({ uuid: TrimmedNonEmptyString }));
+
+const isRateLimited = (error: BitbucketApiError) =>
+  error._tag === "SourceControlRateLimitPausedError" || ("status" in error && error.status === 429);
+
 const BitbucketUserSchema = Schema.Struct({
   username: Schema.optional(TrimmedNonEmptyString),
   display_name: Schema.optional(TrimmedNonEmptyString),
@@ -399,6 +458,22 @@ export class BitbucketApi extends Context.Service<
         /** The comma-separated scopes Bitbucket says the token has. */
         readonly oauthScopes?: string | undefined;
       },
+      BitbucketApiError
+    >;
+    /**
+     * For a sweep that read a pull request before: whether it still has that update time, and its
+     * base branch's current commit when known. Reads one list shared by every pull request.
+     */
+    readonly pullRequestUnmoved: (held: {
+      readonly repository: string;
+      readonly number: number;
+      readonly authorId: string | null;
+      readonly baseBranch: string;
+      readonly baseSha: string | null;
+      readonly updatedAtMs: number;
+      readonly readAtMs: number;
+    }) => Effect.Effect<
+      { readonly unmoved: boolean; readonly baseSha: string | null },
       BitbucketApiError
     >;
     readonly listPullRequests: (input: {
@@ -731,6 +806,54 @@ export const make = Effect.gen(function* () {
     host: "bitbucket.org",
   };
 
+  const startedAt = yield* Clock.currentTimeMillis;
+  const sweepBudgets = {
+    routine: { available: SWEEP_SHARES.routine.burst, refilledAt: startedAt, resumesAt: 0 },
+    awaited: { available: SWEEP_SHARES.awaited.burst, refilledAt: startedAt, resumesAt: 0 },
+  };
+  const admitSweepRead = Effect.fnUntraced(function* (
+    read: SweepRead,
+    sweep: keyof typeof SWEEP_SHARES,
+  ) {
+    const now = yield* Clock.currentTimeMillis;
+    const budget = sweepBudgets[sweep];
+    const { burst, requestsPerHour } = SWEEP_SHARES[sweep];
+    const requestIntervalMs = (60 * 60 * 1_000) / requestsPerHour;
+    budget.available = Math.min(
+      burst,
+      budget.available + (now - budget.refilledAt) / requestIntervalMs,
+    );
+    budget.refilledAt = now;
+    if (now >= budget.resumesAt && budget.available >= SWEEP_READ_RESERVE) {
+      budget.available -= SWEEP_READ_RESERVE;
+      read.settle = () => {
+        budget.available += SWEEP_READ_RESERVE - read.requests;
+      };
+      return;
+    }
+    budget.resumesAt = Math.max(
+      budget.resumesAt,
+      now + Math.ceil((SWEEP_REQUESTS_TO_RESUME - budget.available) * requestIntervalMs),
+    );
+    return yield* new SourceControlRateLimit.SourceControlRateLimitPausedError({
+      ...rateLimitKey,
+      retryAt: budget.resumesAt,
+      resource: SourceControlRateLimit.BACKGROUND_SWEEP_RESOURCE,
+    });
+  });
+  const withinSweepBudget = Effect.fn("BitbucketApi.withinSweepBudget")(function* <A, E, R>(
+    request: Effect.Effect<A, E, R>,
+  ): Effect.fn.Return<A, E | SourceControlRateLimit.SourceControlRateLimitPausedError, R> {
+    const sweep = yield* SourceControlRateLimit.BackgroundSweep;
+    if (sweep === null || (yield* SourceControlRateLimit.Interactive)) return yield* request;
+    const admitted = Effect.gen(function* () {
+      const read = yield* CurrentSweepRead;
+      if (read !== null && read.settle === undefined) yield* admitSweepRead(read, sweep);
+      return yield* request;
+    });
+    return yield* (yield* CurrentSweepRead) === null ? asOneSweepRead(admitted) : admitted;
+  });
+
   const servesHost = yield* BitbucketServesHost;
 
   const servesProvider = (provider: SourceControlProviderInfo | null) =>
@@ -813,7 +936,7 @@ export const make = Effect.gen(function* () {
 
   /**
    * Background reads honor the pause for their credential scope. Writes and interactive reads
-   * have a user waiting on them, so they still go out.
+   * have a user waiting on them, so they still go out. Sweeps also keep to their own budget.
    */
   const throttled = Effect.fn("BitbucketApi.throttled")(
     function* <A, R>(
@@ -838,6 +961,8 @@ export const make = Effect.gen(function* () {
                 : error,
             ),
           );
+        const sweepRead = yield* CurrentSweepRead;
+        if (sweepRead !== null) sweepRead.requests += 1;
         return yield* run(credential).pipe(
           Effect.tap(() => limits.recordSuccess({ ...rateLimitKey, lease })),
           Effect.tapError((error) =>
@@ -861,14 +986,16 @@ export const make = Effect.gen(function* () {
       );
     },
     (effect, operation) =>
-      slots.withPermit(
-        effect.pipe(
-          // Close the transport scope even when a response is rejected before its body is read.
-          Effect.scoped,
-          Effect.timeout(BITBUCKET_API_REQUEST_TIMEOUT),
-          Effect.catchTags({
-            TimeoutError: (cause) => Effect.fail(new BitbucketRequestError({ operation, cause })),
-          }),
+      withinSweepBudget(
+        slots.withPermit(
+          effect.pipe(
+            // Close the transport scope even when a response is rejected before its body is read.
+            Effect.scoped,
+            Effect.timeout(BITBUCKET_API_REQUEST_TIMEOUT),
+            Effect.catchTags({
+              TimeoutError: (cause) => Effect.fail(new BitbucketRequestError({ operation, cause })),
+            }),
+          ),
         ),
       ),
   );
@@ -1116,14 +1243,17 @@ export const make = Effect.gen(function* () {
           location !== undefined &&
           input.redirects < MAX_REDIRECTS
         ) {
-          return send(
-            {
-              ...input,
-              url: new URL(location, url).toString(),
-              redirects: input.redirects + 1,
-            },
-            credential,
-          );
+          return Effect.flatMap(CurrentSweepRead, (read) => {
+            if (read !== null) read.requests += 1;
+            return send(
+              {
+                ...input,
+                url: new URL(location, url).toString(),
+                redirects: input.redirects + 1,
+              },
+              credential,
+            );
+          });
         }
         return Effect.succeed(response);
       }),
@@ -1164,8 +1294,103 @@ export const make = Effect.gen(function* () {
       ),
     );
 
+  const feed = makePullRequestFeed(
+    (url) => request({ method: "GET", url }).pipe(Effect.map((response) => response.body)),
+    isRateLimited,
+  );
+  /** Null for a credential that is no user, such as an access token. */
+  const viewerIds = yield* Cache.makeWith(
+    (_credentialFingerprint: string) =>
+      request({ method: "GET", url: "/user" }).pipe(
+        Effect.map((response) => {
+          const user = decodeViewerId(response.body);
+          return Result.isSuccess(user) ? user.success.uuid : null;
+        }),
+        Effect.catchIf(
+          (error) => !isRateLimited(error),
+          () => Effect.succeed(null),
+        ),
+      ),
+    {
+      capacity: 8,
+      timeToLive: (exit) =>
+        Exit.isFailure(exit)
+          ? Duration.zero
+          : exit.value === null
+            ? MISSING_VIEWER_ID_TTL
+            : VIEWER_ID_TTL,
+    },
+  );
+  /** The viewer's own pull requests share one feed for the whole workspace. */
+  const feedSource = Effect.fn("BitbucketApi.feedSource")(function* (
+    repository: BitbucketRepositoryLocator,
+    isViewers: (viewerId: string) => boolean,
+  ): Effect.fn.Return<FeedSource, BitbucketApiError> {
+    const urgency =
+      (yield* SourceControlRateLimit.BackgroundSweep) === "awaited" ? "awaited" : "routine";
+    const credential = yield* currentCredential;
+    const viewerId =
+      credential === null ? null : yield* Cache.get(viewerIds, yield* fingerprintOf(credential));
+    const workspace = encodeURIComponent(repository.workspace);
+    return viewerId !== null && isViewers(viewerId)
+      ? {
+          path: `/workspaces/${workspace}/pullrequests/${encodeURIComponent(viewerId)}`,
+          maxAgeMs: VIEWER_FEED_MAX_AGE_MS[urgency],
+        }
+      : {
+          path: `/repositories/${workspace}/${encodeURIComponent(repository.repoSlug)}/pullrequests`,
+          maxAgeMs: REPOSITORY_FEED_MAX_AGE_MS[urgency],
+        };
+  });
+
+  const branchLookups = new Map<
+    string,
+    {
+      readonly readAtMs: number;
+      readonly found: ReadonlyArray<NormalizedBitbucketPullRequestRecord>;
+    }
+  >();
+  /** Keeps a sweep's answer about a branch until a pull request from that branch moves. */
+  const heldBySweeps = Effect.fn("BitbucketApi.heldBySweeps")(function* <E>(
+    lookup: {
+      readonly repository: BitbucketRepositoryLocator;
+      readonly branch: string;
+      readonly state: string;
+      readonly limit: number;
+    },
+    read: Effect.Effect<ReadonlyArray<NormalizedBitbucketPullRequestRecord>, E>,
+  ) {
+    if ((yield* SourceControlRateLimit.BackgroundSweep) === null) return yield* read;
+    const repository = `${lookup.repository.workspace}/${lookup.repository.repoSlug}`;
+    const key = [repository.toLowerCase(), lookup.state, lookup.limit, lookup.branch].join("|");
+    const now = yield* Clock.currentTimeMillis;
+    const held = branchLookups.get(key);
+    if (held !== undefined && now - held.readAtMs < BRANCH_LOOKUP_MAX_AGE_MS) {
+      const source = yield* feedSource(lookup.repository, () => true);
+      const { branch } = lookup;
+      if (yield* feed.branchUnmoved(source, { repository, branch, readAtMs: held.readAtMs })) {
+        return held.found;
+      }
+    }
+    const found = yield* read;
+    branchLookups.delete(key);
+    if (branchLookups.size >= BRANCH_LOOKUP_CAPACITY) {
+      for (const oldest of branchLookups.keys()) {
+        branchLookups.delete(oldest);
+        break;
+      }
+    }
+    branchLookups.set(key, { readAtMs: now, found });
+    return found;
+  });
+
   return BitbucketApi.of({
     request,
+    pullRequestUnmoved: Effect.fn("BitbucketApi.pullRequestUnmoved")(function* (held) {
+      const repository = yield* resolveRepository({ cwd: "", repository: held.repository });
+      const source = yield* feedSource(repository, (viewerId) => viewerId === held.authorId);
+      return yield* feed.unmoved(source, held);
+    }),
     withPinnedCredential,
     // Bitbucket answers anonymous /user with 401, so without a credential there is nothing to ask.
     probeAuth: currentCredential.pipe(
@@ -1200,17 +1425,19 @@ export const make = Effect.gen(function* () {
       return resolveRepository(input).pipe(
         Effect.flatMap((repository) => {
           const states = toBitbucketStates(input.state);
+          const branch = SourceControlProvider.sourceBranch(input);
+          const limit = Math.max(1, Math.min(input.limit ?? 20, 50));
           const query: Record<string, string | ReadonlyArray<string>> = {
-            pagelen: String(Math.max(1, Math.min(input.limit ?? 20, 50))),
+            pagelen: String(limit),
             sort: "-updated_on",
             q: bitbucketQueryString([
-              `source.branch.name = "${SourceControlProvider.sourceBranch(input).replaceAll('"', '\\"')}"`,
+              `source.branch.name = "${branch.replaceAll('"', '\\"')}"`,
               bitbucketStateFilter(states),
             ]),
             state: states,
           };
 
-          return executeJson(
+          const read = executeJson(
             "listPullRequests",
             HttpClientRequest.get(
               apiUrl(
@@ -1219,9 +1446,11 @@ export const make = Effect.gen(function* () {
               { urlParams: query },
             ),
             BitbucketPullRequestListSchema,
+          ).pipe(Effect.map((list) => list.values.map(normalizeBitbucketPullRequestRecord)));
+          return asOneSweepRead(
+            heldBySweeps({ repository, branch, state: input.state, limit }, read),
           );
         }),
-        Effect.map((list) => list.values.map(normalizeBitbucketPullRequestRecord)),
       );
     }),
     getPullRequest: Effect.fn("BitbucketApi.getPullRequest")(function (input) {

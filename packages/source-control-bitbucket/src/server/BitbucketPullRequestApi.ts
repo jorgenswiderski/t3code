@@ -198,6 +198,8 @@ export class BitbucketPullRequestApi extends Context.Service<
       readonly draft?: boolean | undefined;
     }) => Effect.Effect<BitbucketPullRequestBatch, BitbucketPullRequestApiError>;
 
+    readonly pullRequestUnmoved: BitbucketApi.BitbucketApi["Service"]["pullRequestUnmoved"];
+
     readonly getPullRequest: (input: {
       readonly repository: string;
       readonly number: number;
@@ -962,6 +964,8 @@ export const make = Effect.gen(function* () {
         });
       });
     }),
+
+    pullRequestUnmoved: bitbucket.pullRequestUnmoved,
 
     getPullRequest: Effect.fn("BitbucketPullRequestApi.getPullRequest")(function (input) {
       return withRepository(input.repository, (path) =>

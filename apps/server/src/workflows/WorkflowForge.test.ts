@@ -13,10 +13,12 @@ import type {
 } from "@t3tools/source-control-core/server/IssueTracker";
 import type { ProviderChangeRequestDetail } from "@t3tools/source-control-core/server/PullRequestProvider";
 import { fakePullRequestProvider } from "@t3tools/source-control-testing/fakeSourceControlDriver";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 
 import { makePullRequestServiceHarness } from "../../testkit/PullRequestServiceHarness.ts";
 import * as IssueService from "../issue/IssueService.ts";
@@ -65,6 +67,19 @@ const changeRequestDetail: ProviderChangeRequestDetail = {
   baseBranch: "main",
   headBranch: "fix/minutes",
   headSha: "1".repeat(40),
+  baseSha: "2".repeat(40),
+  reviews: [
+    {
+      id: "7:sam",
+      kind: "review",
+      author: null,
+      body: "",
+      createdAt: TIMESTAMP,
+      url: null,
+      path: null,
+      reviewState: "approved",
+    },
+  ],
   state: "merged",
   isDraft: false,
   mergeability: "mergeable",
@@ -135,14 +150,19 @@ const fakeGithubTracker: IssueTrackerApi = {
   setState: () => Effect.void,
 };
 
-const makeForge = (workspaceRoot: string) =>
+const makeForge = (workspaceRoot: string, reads: Array<string | null> = []) =>
   Layer.unwrap(
     Effect.gen(function* () {
       const prHarness = yield* makePullRequestServiceHarness({
         projects: [makeProject(workspaceRoot)],
         providers: [
           fakePullRequestProvider(SourceControlProviderKind.make("github"), {
-            getChangeRequest: () => Effect.succeed(changeRequestDetail),
+            sweepsShareReads: true,
+            getChangeRequest: () =>
+              Effect.map(SourceControlRateLimit.BackgroundSweep, (sweep) => {
+                reads.push(sweep);
+                return changeRequestDetail;
+              }),
             runAction: () => Effect.void,
           }),
         ],
@@ -231,5 +251,30 @@ it.effect("what a step does through the forge is kept against it, one key per th
         number: 7,
       });
     }).pipe(Effect.provide(makeForge(workspaceRoot)));
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a follow shares the host reads of T3's own watches, and a read does not", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-workflow-forge-" });
+    const reads: Array<string | null> = [];
+    yield* Effect.gen(function* () {
+      const { pullRequests } = yield* WorkflowForge.WorkflowForge;
+      const address = { projectId, host: "github.com", repository: "me/app", number: 7 };
+      const detail = yield* pullRequests.follow(address);
+      assert.equal(detail.baseSha, "2".repeat(40));
+      assert.deepEqual(
+        detail.reviews?.map((review) => review.reviewState),
+        ["approved"],
+      );
+      // Well inside the time a detail is kept, so `read` must not be given the follow's copy.
+      yield* TestClock.adjust("5 seconds");
+      yield* pullRequests.read(address);
+      assert.deepEqual(reads, ["awaited", null]);
+      yield* pullRequests.follow(address);
+      yield* pullRequests.read(address);
+      assert.deepEqual(reads, ["awaited", null]);
+    }).pipe(Effect.provide(makeForge(workspaceRoot, reads)));
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

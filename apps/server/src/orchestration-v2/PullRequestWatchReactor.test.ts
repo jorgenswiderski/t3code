@@ -17,6 +17,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import { fakePullRequestProvider } from "@t3tools/source-control-testing/fakeSourceControlDriver";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -860,10 +861,13 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
               checks: checks(),
             });
           },
-          getChangeRequestChecks: () => {
-            probes++;
-            return Effect.succeed({ state: "open", checks: checks() });
-          },
+          getChangeRequestChecks: () =>
+            Effect.map(SourceControlRateLimit.BackgroundSweep, (sweep) => {
+              probes++;
+              // An agent waits on this, so a routine sweep's spent budget must not hold it back.
+              assert.equal(sweep, "awaited");
+              return { state: "open" as const, checks: checks() };
+            }),
           getChangeRequestActivity: () =>
             Effect.succeed({
               comments: [review],

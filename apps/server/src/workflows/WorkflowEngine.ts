@@ -153,6 +153,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       list: plain(trackers.pullRequests.list),
       listPage: plain(trackers.pullRequests.listPage),
       read: plain(trackers.pullRequests.read),
+      follow: plain(trackers.pullRequests.follow),
       comment: plain(trackers.pullRequests.comment),
       act: plain(trackers.pullRequests.act),
     },
@@ -686,7 +687,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       if (last !== undefined && now - last < Duration.toMillis(LOOK_EVERY)) continue;
       lookedAt.set(id, now);
       const watch = watched as unknown as PullRequestWatch;
-      yield* forge.pullRequests.read(watch.pullRequest as PullRequestAddress).pipe(
+      // Fresh first, since a push just before the wait may not have reached the shared copy yet.
+      const look = last === undefined ? forge.pullRequests.read : forge.pullRequests.follow;
+      yield* look(watch.pullRequest as PullRequestAddress).pipe(
         // Each look keeps where the pull request stands on the wait's own step.
         Effect.provideContext(stepReferences(store, wait.run_id, wait.name)),
         Effect.flatMap(

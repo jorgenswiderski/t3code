@@ -8,6 +8,7 @@ import {
   type ThreadLinkedPullRequest,
 } from "@t3tools/contracts";
 import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -413,13 +414,18 @@ export const make = Effect.gen(function* () {
               Effect.catchCauseIf(
                 (cause) => !Cause.hasInterruptsOnly(cause),
                 (cause) =>
-                  Effect.logWarning("thread pull request discovery failed", {
-                    threadId: thread.id,
-                    cause: Cause.pretty(cause),
-                  }).pipe(
-                    Effect.tap(() => Effect.sync(() => failBackfill([thread]))),
-                    Effect.as(null),
-                  ),
+                  SourceControlRateLimit.isBackgroundSweepPause(Cause.squash(cause))
+                    ? Effect.sync(() => {
+                        noPullRequestRechecks.forget(key);
+                        return null;
+                      })
+                    : Effect.logWarning("thread pull request discovery failed", {
+                        threadId: thread.id,
+                        cause: Cause.pretty(cause),
+                      }).pipe(
+                        Effect.tap(() => Effect.sync(() => failBackfill([thread]))),
+                        Effect.as(null),
+                      ),
               ),
             ),
           );
@@ -491,11 +497,15 @@ export const make = Effect.gen(function* () {
         }).pipe(
           Effect.catchCauseIf(
             (cause) => !Cause.hasInterruptsOnly(cause),
-            (cause) =>
-              Effect.logWarning("thread branch pull request lookup failed", {
+            (cause) => {
+              if (SourceControlRateLimit.isBackgroundSweepPause(Cause.squash(cause))) {
+                return Effect.sync(() => noPullRequestRechecks.forget(key));
+              }
+              return Effect.logWarning("thread branch pull request lookup failed", {
                 threadIds: group.map((thread) => thread.id),
                 cause: Cause.pretty(cause),
-              }).pipe(Effect.tap(() => Effect.sync(() => failBackfill(group)))),
+              }).pipe(Effect.tap(() => Effect.sync(() => failBackfill(group))));
+            },
           ),
         ),
       // Batch concurrent branch lookups into one GitHub GraphQL document.
@@ -529,6 +539,10 @@ export const make = Effect.gen(function* () {
       return synchronize(request);
     }).pipe(
       Effect.provideService(GitVcsDriver.BackgroundGitWork, true),
+      Effect.provideService(
+        SourceControlRateLimit.BackgroundSweep,
+        request.threadId === null ? "routine" : null,
+      ),
       Effect.catchCauseIf(
         (cause) => !Cause.hasInterruptsOnly(cause),
         (cause) =>

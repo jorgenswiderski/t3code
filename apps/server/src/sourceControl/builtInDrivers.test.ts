@@ -6,6 +6,8 @@ import * as SourceControlRateLimit from "@t3tools/source-control-core/server/Sou
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import { fakeSourceControlDriverInstance } from "@t3tools/source-control-testing/fakeSourceControlDriver";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
+import * as Cache from "effect/Cache";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -86,4 +88,45 @@ it.effect(
       assert.deepStrictEqual(closed.sort(), ["github", "gitlab"]);
     }).pipe(Effect.provide(layerTest));
   },
+);
+
+it.effect("does not apply the first caller's marks to everyone who reads a driver's caches", () =>
+  Effect.gen(function* () {
+    const marks: Array<readonly [string | null, boolean]> = [];
+    let read: Effect.Effect<void> = Effect.void;
+    const drivers = yield* BuiltInDrivers.make.pipe(
+      Effect.provideService(BuiltInDrivers.DriverLoaders, {
+        bitbucket: async () => ({
+          driver: {
+            make: Effect.gen(function* () {
+              const cache = yield* Cache.makeWith(
+                (_key: string) =>
+                  Effect.gen(function* () {
+                    marks.push([
+                      yield* SourceControlRateLimit.BackgroundSweep,
+                      yield* SourceControlRateLimit.Interactive,
+                    ]);
+                  }),
+                { capacity: 1, timeToLive: () => Duration.zero },
+              );
+              read = Cache.get(cache, "key");
+              return fakeSourceControlDriverInstance("bitbucket");
+            }),
+          },
+        }),
+      }),
+    );
+    const asSweep = Effect.provideService(SourceControlRateLimit.BackgroundSweep, "routine");
+
+    yield* drivers
+      .get(kind("bitbucket"))
+      .pipe(asSweep, Effect.provideService(SourceControlRateLimit.Interactive, true));
+    yield* read;
+    yield* asSweep(read);
+
+    assert.deepStrictEqual(marks, [
+      [null, false],
+      ["routine", false],
+    ]);
+  }).pipe(Effect.provide(layerTest)),
 );

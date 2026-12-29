@@ -1,6 +1,10 @@
 import { SourceControlProviderKind } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
+import * as Cache from "effect/Cache";
+import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as SourceControlRateLimit from "./SourceControlRateLimit.ts";
@@ -50,4 +54,41 @@ it.effect("does not let an older success clear a concurrent pause", () =>
 
     assert.equal((yield* Effect.flip(limits.check(github))).retryAt, 30_000);
   }).pipe(Effect.provide(SourceControlRateLimit.layer)),
+);
+
+it.effect("answers a reader who joined a lookup that a sweep's budget then refused", () =>
+  Effect.gen(function* () {
+    const refused = yield* Deferred.make<void>();
+    const cache = yield* Cache.makeWith(
+      (_key: string) =>
+        Effect.flatMap(SourceControlRateLimit.BackgroundSweep, (sweep) =>
+          sweep === null
+            ? Effect.succeed("answer")
+            : Deferred.await(refused).pipe(
+                Effect.andThen(
+                  Effect.fail(
+                    new SourceControlRateLimit.SourceControlRateLimitPausedError({
+                      ...github,
+                      retryAt: 1_000,
+                      resource: SourceControlRateLimit.BACKGROUND_SWEEP_RESOURCE,
+                    }),
+                  ),
+                ),
+              ),
+        ),
+      { capacity: 1, timeToLive: () => Duration.zero },
+    );
+    const read = SourceControlRateLimit.retryAfterRoutineSweepPause(Cache.get(cache, "key"));
+
+    const sweep = yield* read.pipe(
+      Effect.provideService(SourceControlRateLimit.BackgroundSweep, "routine"),
+      Effect.flip,
+      Effect.forkChild({ startImmediately: true }),
+    );
+    const reader = yield* Effect.forkChild(read, { startImmediately: true });
+    yield* Deferred.succeed(refused, undefined);
+
+    assert.isTrue(SourceControlRateLimit.isBackgroundSweepPause(yield* Fiber.join(sweep)));
+    assert.equal(yield* Fiber.join(reader), "answer");
+  }),
 );

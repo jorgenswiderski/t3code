@@ -731,6 +731,8 @@ export const PullRequestDetail = Schema.Struct({
   headRepositoryNameWithOwner: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   headSha: Schema.optional(TrimmedNonEmptyString),
   baseBranch: GitRefName,
+  /** The base branch's current commit while open. Absent where the host does not report it. */
+  baseSha: Schema.optional(TrimmedNonEmptyString),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
   observedAt: Schema.optional(Schema.Finite),
@@ -739,6 +741,8 @@ export const PullRequestDetail = Schema.Struct({
   mergedBy: Schema.optional(PullRequestActor),
   closedAt: Schema.NullOr(IsoDateTime),
   reviewers: Schema.Array(PullRequestActor),
+  /** Each reviewer's standing verdict, where the host sends them with the pull request itself. */
+  reviews: Schema.optional(Schema.Array(PullRequestComment)),
   labels: Schema.Array(PullRequestLabel),
   checks: Schema.Array(PullRequestCheck),
   mergeCapabilities: PullRequestMergeCapabilities,

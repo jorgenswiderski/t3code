@@ -44,6 +44,7 @@ import {
   type ProviderRemarkCursor,
   PullRequestProviderError,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -108,7 +109,9 @@ const logFailure =
   <E>(cause: Cause.Cause<E>): Effect.Effect<void> =>
     Cause.hasInterruptsOnly(cause)
       ? Effect.interrupt
-      : Effect.logWarning(message, { ...fields, cause });
+      : SourceControlRateLimit.isBackgroundSweepPause(Cause.squash(cause))
+        ? Effect.void
+        : Effect.logWarning(message, { ...fields, cause });
 
 interface WatchTarget {
   readonly thread: ProjectionStore.ProjectionThreadPullRequests;
@@ -716,6 +719,10 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     keepPending = false,
   ) {
     if (Cause.hasInterruptsOnly(cause)) return yield* Effect.failCause(cause);
+    if (SourceControlRateLimit.isBackgroundSweepPause(Cause.squash(cause))) {
+      yield* endMergedSnapshots(group);
+      return;
+    }
     if (!keepPending) lastReads.delete(group.key);
     const unended = yield* endMergedSnapshots(group);
     if (unended.targets.length === 0) {
@@ -1036,11 +1043,15 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       if (target.thread.handoff?.state === "departing") continue;
       byPullRequest.set(key, [...(byPullRequest.get(key) ?? []), target]);
     }
-    const groups = [...byPullRequest].map(([key, members]): WatchGroup => ({
-      key,
-      targets: members,
-      fingerprint: [...new Set(members.map(snapshotFingerprint))].toSorted().join("\n"),
-    }));
+    // Longest unread first, so a host that pauses partway through does not starve the same ones.
+    const lastReadAt = (group: WatchGroup) => lastReads.get(group.key)?.at ?? 0;
+    const groups = [...byPullRequest]
+      .map(([key, members]): WatchGroup => ({
+        key,
+        targets: members,
+        fingerprint: [...new Set(members.map(snapshotFingerprint))].toSorted().join("\n"),
+      }))
+      .toSorted((left, right) => lastReadAt(left) - lastReadAt(right));
     if (trigger === "sweep") {
       currentGroups = groups;
       for (const cache of [readFailures, lastReads, threadTails]) {
@@ -1114,10 +1125,12 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     );
     yield* sendHeld;
   }, passes.withPermit);
+  const asSweep = Effect.provideService(SourceControlRateLimit.BackgroundSweep, "awaited");
 
   const sweepPass = pass("sweep").pipe(
     Effect.catchCause(logFailure("pull request watch sweep failed", {})),
     Effect.withSpan("PullRequestWatchReactor.sweep"),
+    asSweep,
   );
   // Each watched pull request resolves its project, so one sweep reads the project list once.
   const sweep = pullRequests.withSharedProjectReads(sweepPass);
@@ -1263,6 +1276,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
         .pipe(
           Effect.catchCause(logFailure("pull request watch checks pass failed", {})),
           Effect.withSpan("PullRequestWatchReactor.checks"),
+          asSweep,
           Effect.delay(CHECKS_INTERVAL),
           Effect.forever,
         ),

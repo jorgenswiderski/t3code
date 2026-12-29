@@ -1001,8 +1001,30 @@ const fakeForge = () => {
     url: "https://github.com/me/app/pull/7",
     checks: [{ name: "test", status: "pending", description: null, url: null }],
   };
+  const looks: Array<"read" | "follow"> = [];
+  // Only what a wait looks at; the rest of a pull request is the host's business.
+  const look = (how: "read" | "follow") => {
+    looks.push(how);
+    return asTheServerReads(() => structuredClone(pullRequest)).pipe(
+      Effect.tap((read) =>
+        noteReference(
+          pullRequestReferenceOf(
+            {
+              projectId: ProjectId.make("project-1"),
+              host: "github.com",
+              repository: "me/app",
+              number: 7,
+            },
+            { url: read.url, state: read.state },
+          ),
+        ),
+      ),
+      Effect.map((read) => read as never),
+    );
+  };
   return {
     open,
+    looks,
     openPullRequests,
     unreadablePullRequestRepositories,
     asked,
@@ -1040,24 +1062,8 @@ const fakeForge = () => {
               incomplete,
             };
           }),
-        // Only what a wait looks at; the rest of a pull request is the host's business.
-        read: () =>
-          asTheServerReads(() => structuredClone(pullRequest)).pipe(
-            Effect.tap((read) =>
-              noteReference(
-                pullRequestReferenceOf(
-                  {
-                    projectId: ProjectId.make("project-1"),
-                    host: "github.com",
-                    repository: "me/app",
-                    number: 7,
-                  },
-                  { url: read.url, state: read.state },
-                ),
-              ),
-            ),
-            Effect.map((read) => read as never),
-          ),
+        read: () => look("read"),
+        follow: () => look("follow"),
       },
       issues: {
         ...unavailable.issues,
@@ -2789,6 +2795,9 @@ it.effect("a wait on a pull request ends when its checks have, and says how", ()
         yield* workflows.sweep;
         const done = yield* workflows.waitFor(runId, status("completed"));
         assert.equal(done.result, "passing");
+        // The first look must see a push made just before the wait; later ones share T3's watching.
+        assert.deepEqual([...new Set(forge.looks)], ["read", "follow"]);
+        assert.equal(forge.looks.filter((look) => look === "read").length, 1);
         // Each look kept it on the wait's step, and the replay after the wake added nothing.
         assert.deepStrictEqual(
           (yield* workflows.get(runId)).references.map(({ kind, steps, state }) => ({

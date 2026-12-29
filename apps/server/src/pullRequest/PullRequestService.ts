@@ -673,6 +673,7 @@ function withRateLimitBackoff(
       ? {}
       : { readsPublicHostWithoutCheckout: api.readsPublicHostWithoutCheckout }),
     ...(api.batchesReads === undefined ? {} : { batchesReads: api.batchesReads }),
+    ...(api.sweepsShareReads === undefined ? {} : { sweepsShareReads: api.sweepsShareReads }),
     getViewer:
       options?.viewerAllowsPause === true
         ? interactive("getViewer", api.getViewer)
@@ -2166,6 +2167,8 @@ const make = Effect.gen(function* () {
           ? Effect.succeed(credential.viewer)
           : resolveViewers([project], new Map()).pipe(
               Effect.map(([resolved]) => resolved?.viewer ?? null),
+              // A refusal here would be held in the detail as "nobody is signed in".
+              Effect.provideService(SourceControlRateLimit.BackgroundSweep, null),
             ),
       ),
     );
@@ -2419,6 +2422,7 @@ const make = Effect.gen(function* () {
               : { headRepositoryNameWithOwner: changeRequest.headRepositoryNameWithOwner }),
             ...(changeRequest.headSha ? { headSha: changeRequest.headSha } : {}),
             baseBranch: changeRequest.baseBranch,
+            ...(changeRequest.baseSha ? { baseSha: changeRequest.baseSha } : {}),
             createdAt: changeRequest.createdAt,
             updatedAt: changeRequest.updatedAt,
             observedAt,
@@ -2429,6 +2433,7 @@ const make = Effect.gen(function* () {
             ...(changeRequest.mergedBy ? { mergedBy: changeRequest.mergedBy } : {}),
             closedAt: changeRequest.closedAt,
             reviewers: changeRequest.reviewers,
+            ...(changeRequest.reviews === undefined ? {} : { reviews: changeRequest.reviews }),
             labels: changeRequest.labels,
             checks: changeRequest.checks.map(({ nativeId: _, ...check }) => check),
             mergeCapabilities: changeRequest.mergeCapabilities,
@@ -3752,8 +3757,11 @@ const make = Effect.gen(function* () {
     read: Effect.Effect<A, PullRequestError>,
   ) {
     const project = yield* requireProject(input);
+    const swept =
+      project.api.sweepsShareReads === true &&
+      (yield* SourceControlRateLimit.BackgroundSweep) !== null;
     const key = [
-      operation,
+      swept ? `swept-${operation}` : operation,
       project.api.kind,
       project.host.toLowerCase(),
       project.repository.toLowerCase(),
@@ -3934,6 +3942,34 @@ const make = Effect.gen(function* () {
     );
   };
 
+  /** Cached answers that sweeps got, from hosts that may give a sweep an older copy. */
+  const sweptAnswers = new WeakSet<object>();
+  const noteSwept =
+    (ref: PullRequestRef) =>
+    <A extends object | null, E>(read: Effect.Effect<A, E>) =>
+      Effect.flatMap(SourceControlRateLimit.BackgroundSweep, (sweep) =>
+        sweep === null
+          ? read
+          : Effect.tap(read, (answer) =>
+              Effect.map(requireProject(ref), (project) => {
+                if (answer !== null && project.api.sweepsShareReads === true) {
+                  sweptAnswers.add(answer);
+                }
+              }),
+            ),
+      );
+  /** Reads a cache that sweeps share, asking the host again where only a sweep has. */
+  const getUnswept = Effect.fn("PullRequestService.getUnswept")(function* <
+    A extends object | null,
+    E,
+  >(cache: Cache.Cache<string, A, E>, key: string) {
+    const answer = yield* Cache.get(cache, key);
+    if (answer === null || !sweptAnswers.has(answer)) return answer;
+    if ((yield* SourceControlRateLimit.BackgroundSweep) !== null) return answer;
+    yield* Cache.invalidateWhen(cache, key, (held) => held === answer);
+    return yield* Cache.get(cache, key);
+  });
+
   const checksCache = yield* Cache.makeWith(
     (key: string) => {
       const input = refOfCacheKey(key);
@@ -3963,6 +3999,7 @@ const make = Effect.gen(function* () {
                   ),
                 ),
         ),
+        noteSwept(input),
       );
     },
     {
@@ -4013,6 +4050,7 @@ const make = Effect.gen(function* () {
       const statsKey = statsCacheKey(key);
       const ref = refOfCacheKey(key);
       return detailUncached(ref).pipe(
+        noteSwept(ref),
         Effect.tap(
           Effect.fn("PullRequestService.recordDetailStats")(function* (value: PullRequestDetail) {
             // GitHub and Azure detail include the same checks; the checks TTL counts from their observation.
@@ -4154,7 +4192,7 @@ const make = Effect.gen(function* () {
   const detail: PullRequestService["Service"]["detail"] = (input) => {
     const key = refCacheKey(input);
     // Skip reads older than strict summaries; caching them would preserve regressions without asking the host again.
-    const read = Cache.get(detailCache, key).pipe(
+    const read = getUnswept(detailCache, key).pipe(
       Effect.tap((value) => {
         if (value.state === "merged") noteMerged(input);
         const summary = summaryFromDetail(value, lastGoodSummary.peek(key));
@@ -4173,11 +4211,17 @@ const make = Effect.gen(function* () {
   };
 
   const makeActivityCache = (mode?: "conversation") =>
-    Cache.makeWith((key: string) => activityUncached(refOfCacheKey(key), mode), {
-      capacity: DETAIL_CACHE_CAPACITY,
-      timeToLive: (exit, key) =>
-        Exit.isSuccess(exit) ? detailTimeToLive(lastGoodSummary.peek(key)?.state) : Duration.zero,
-    });
+    Cache.makeWith(
+      (key: string) => {
+        const ref = refOfCacheKey(key);
+        return activityUncached(ref, mode).pipe(noteSwept(ref));
+      },
+      {
+        capacity: DETAIL_CACHE_CAPACITY,
+        timeToLive: (exit, key) =>
+          Exit.isSuccess(exit) ? detailTimeToLive(lastGoodSummary.peek(key)?.state) : Duration.zero,
+      },
+    );
 
   const activityCache = yield* makeActivityCache();
   const conversationCache = yield* makeActivityCache("conversation");
@@ -4250,19 +4294,18 @@ const make = Effect.gen(function* () {
   );
   const preview: PullRequestService["Service"]["preview"] = (input) => {
     const key = refCacheKey(input);
-    return Cache.getSuccess(detailCache, key).pipe(
-      Effect.flatMap(
-        Option.match({
-          onNone: () => Cache.get(previewCache, key),
-          onSome: (detail) => Effect.succeed(previewFields(detail)),
-        }),
-      ),
-    );
+    return Effect.gen(function* () {
+      const detail = Option.getOrNull(yield* Cache.getSuccess(detailCache, key));
+      const sweep = yield* SourceControlRateLimit.BackgroundSweep;
+      return detail === null || (sweep === null && sweptAnswers.has(detail))
+        ? yield* Cache.get(previewCache, key)
+        : previewFields(detail);
+    });
   };
   const activity: PullRequestService["Service"]["activity"] = (input, mode) => {
     if (typeof mode === "object") return activityUncached(input, mode);
     const key = refCacheKey(input);
-    return Cache.get(mode === "conversation" ? conversationCache : activityCache, key);
+    return getUnswept(mode === "conversation" ? conversationCache : activityCache, key);
   };
 
   const diffCache = yield* Cache.makeWith(
@@ -4969,6 +5012,7 @@ const make = Effect.gen(function* () {
       cwd: project.project.workspaceRoot,
       repository: project.repository,
       host: project.host,
+      number: input.number,
       checks,
     }).pipe(
       Effect.mapError(toPullRequestError("rerunChecks")),
@@ -5039,9 +5083,8 @@ const make = Effect.gen(function* () {
         const credential = yield* routingCredential;
         const fingerprint =
           credential?.credentialFingerprint ?? (yield* requireProject(ref)).credentialScope;
-        return yield* read(
-          fingerprint === "" ? ref : { ...ref, [credentialNamespace]: fingerprint },
-          ...args,
+        return yield* SourceControlRateLimit.retryAfterRoutineSweepPause(
+          read(fingerprint === "" ? ref : { ...ref, [credentialNamespace]: fingerprint }, ...args),
         );
       });
 
@@ -5204,7 +5247,7 @@ const make = Effect.gen(function* () {
     notifyLinkedThreadsChanged,
     refreshAfterTurn,
     detail: credentialCached(detail),
-    checks: credentialCached((input) => Cache.get(checksCache, refCacheKey(input))),
+    checks: credentialCached((input) => getUnswept(checksCache, refCacheKey(input))),
     pollsChecks: (kind) =>
       registry
         .loaded()
