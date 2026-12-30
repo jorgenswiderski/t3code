@@ -3,6 +3,7 @@ import { PlayIcon, WrapTextIcon, CheckIcon, CopyIcon } from "lucide-react";
 import { toHtml } from "hast-util-to-html";
 import React, { use, useEffect, useState, type ReactNode } from "react";
 
+import { contextMenuSourceOf, openContextMenuFromKeyboard } from "../../contextMenuSource";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useClientSettings } from "../../hooks/useSettings";
 import type { DiffThemeName } from "../../lib/diffRendering";
@@ -11,6 +12,7 @@ import {
   highlightCodeToHast,
 } from "../../lib/incrementalHighlighting";
 import { LRUCache } from "../../lib/lruCache";
+import type { RunShellCommand } from "../../lib/runShellCommand";
 import { getSyntaxHighlighterPromise } from "../../lib/syntaxHighlighting";
 import { cn } from "../../lib/utils";
 import {
@@ -146,7 +148,7 @@ export function MarkdownCodeBlock({
   language: string;
   fenceTitle: string | null;
   theme: "light" | "dark";
-  onRunShellCommand?: ((command: string) => void) | undefined;
+  onRunShellCommand?: RunShellCommand | undefined;
   isStreaming: boolean;
   viewToggle?: ReactNode;
   canWrap?: boolean;
@@ -253,6 +255,15 @@ export function MarkdownCodeBlock({
                   variant="ghost-muted"
                   size="icon-xs"
                   onClick={() => onRunShellCommand(command)}
+                  onKeyDown={openContextMenuFromKeyboard}
+                  onContextMenu={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    onRunShellCommand(command, {
+                      position: { x: event.clientX, y: event.clientY },
+                      source: contextMenuSourceOf(event),
+                    });
+                  }}
                   aria-label={gt`Run in terminal`}
                 />
               }

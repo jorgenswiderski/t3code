@@ -14,14 +14,11 @@ import { randomUUID } from "~/lib/utils";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
 import { useProject, useThreadWorkspace } from "../../state/entities";
-import { environmentSummaries } from "../../state/presentation";
+import { environmentPresentations, environmentSummaries } from "../../state/presentation";
 import { environmentProjects } from "../../state/projects";
 import { readEnvironmentScope } from "../../state/session";
 import { terminalEnvironment } from "../../state/terminal";
-import {
-  selectKnownTerminalSessions,
-  useKnownTerminalSessions,
-} from "../../state/terminalSessions";
+import { knownTerminalSessionsAtom, useKnownTerminalSessions } from "../../state/terminalSessions";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
   selectTerminalEnvironmentId,
@@ -84,6 +81,12 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
           terminalId,
         );
 
+  /** The thread's sessions on an environment; null while its list is unknown or unreadable. */
+  const readKnownSessions = (environmentId: EnvironmentId) =>
+    threadRef !== null && readEnvironmentScope(environmentId, AuthTerminalReadScope)
+      ? appAtomRegistry.get(knownTerminalSessionsAtom(environmentId, threadRef.threadId))
+      : null;
+
   // Server lists lag and colliding ids share a PTY; without read access, suffix ids to avoid unseen sessions.
   const allocateTerminalId = (environmentId?: EnvironmentId) => {
     const targetEnvironmentId = environmentId ?? threadRef?.environmentId ?? null;
@@ -91,20 +94,7 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
       threadRef !== null &&
       targetEnvironmentId !== null &&
       targetEnvironmentId !== threadRef.environmentId;
-    const targetMetadata =
-      isForeign && readEnvironmentScope(targetEnvironmentId, AuthTerminalReadScope)
-        ? appAtomRegistry.get(
-            terminalEnvironment.metadata({ environmentId: targetEnvironmentId, input: null }),
-          )
-        : null;
-    const targetSessions =
-      targetMetadata?._tag === "Success"
-        ? selectKnownTerminalSessions(
-            targetMetadata.value,
-            targetEnvironmentId,
-            threadRef?.threadId ?? null,
-          )
-        : null;
+    const targetSessions = isForeign ? readKnownSessions(targetEnvironmentId) : null;
     const ids = new Set([
       ...(knownSessions ?? []).map((session) => session.target.terminalId),
       ...(targetSessions ?? []).map((session) => session.target.terminalId),
@@ -122,6 +112,38 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
     return nextTerminalId([...ids], canReuse ? undefined : randomUUID());
   };
 
+  // Reads at call time so every consumer of this hook does not re-render on project changes.
+  const resolveTargets = (
+    environments: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly label: string }>,
+  ) =>
+    !project || !threadRef
+      ? []
+      : resolveTerminalEnvironmentTargets({
+          threadEnvironmentId: threadRef.environmentId,
+          threadProject: project,
+          threadWorktreePath,
+          projects: appAtomRegistry.get(environmentProjects.projectsAtom),
+          environments,
+          connectedEnvironmentIds: new Set(
+            appAtomRegistry.get(environmentSummaries.connectedEnvironmentIdsAtom),
+          ),
+          operableEnvironmentIds: new Set(
+            environments.map(({ environmentId }) => environmentId).filter(canWrite),
+          ),
+        });
+
+  /** Every connected environment, and where a terminal for this thread would start on it. */
+  const listEnvironmentTargets = () =>
+    resolveTargets(
+      Array.from(
+        appAtomRegistry.get(environmentPresentations.presentationsAtom),
+        ([environmentId, presentation]) => ({
+          environmentId,
+          label: presentation.entry.target.label,
+        }),
+      ),
+    );
+
   const defaultLaunchLocation = (environmentId: EnvironmentId): TerminalLaunchLocation | null => {
     if (!project || !threadRef) return null;
     if (environmentId === threadRef.environmentId) {
@@ -133,22 +155,7 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
         worktreePath: threadWorktreePath,
       };
     }
-    // Read at call time so every consumer of this hook does not re-render on project changes.
-    const target = resolveTerminalEnvironmentTargets({
-      threadEnvironmentId: threadRef.environmentId,
-      threadProject: project,
-      threadWorktreePath,
-      projects: appAtomRegistry.get(environmentProjects.projectsAtom),
-      environments: [
-        { environmentId: threadRef.environmentId, label: "" },
-        { environmentId, label: "" },
-      ],
-      connectedEnvironmentIds: new Set(
-        appAtomRegistry.get(environmentSummaries.connectedEnvironmentIdsAtom),
-      ),
-      operableEnvironmentIds: new Set(canWrite(environmentId) ? [environmentId] : []),
-    }).find((candidate) => candidate.environmentId === environmentId);
-    return target?.location ?? null;
+    return resolveTargets([{ environmentId, label: "" }])[0]?.location ?? null;
   };
 
   /** The environment to open on: the requested one when it can host a terminal, else the thread's. */
@@ -243,6 +250,8 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
   return {
     canWrite: useStableCallback(canWrite),
     allocateTerminalId: useStableCallback(allocateTerminalId),
+    readKnownSessions: useStableCallback(readKnownSessions),
+    listEnvironmentTargets: useStableCallback(listEnvironmentTargets),
     resolveLaunchEnvironmentId: useStableCallback(resolveLaunchEnvironmentId),
     launchTerminal: useStableCallback(launchTerminal),
     closeTerminalSession: useStableCallback(closeTerminalSession),

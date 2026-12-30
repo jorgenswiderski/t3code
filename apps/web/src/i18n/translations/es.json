@@ -11459,6 +11459,8 @@
   "9d12409279d83ea5": ["No se pudo ejecutar el script \"", ["name"], "\"."],
   "0a58171324dc365f": "No se pudo abrir la vista previa",
   "d20f79d41609a48e": "Bloque de código del chat",
+  "0b26b37ffd9e2ae0": "este hilo",
+  "37a49c188d42bfb1": "Ejecutar comando en",
   "31b60d3150b19482": "Esta pregunta no admite adjuntos.",
   "ae7c801438d57a3c": ["'", ["name"], "' no se pudo leer como imagen."],
   "422734bb99eac85f": ["Puedes adjuntar hasta ", ["max"], " archivos por mensaje."],

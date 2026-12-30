@@ -5,6 +5,7 @@ import {
   normalizeProjectPathForDispatch,
 } from "@t3tools/shared/path";
 import { projectScriptCwd } from "@t3tools/shared/projectScripts";
+import { msg } from "gt-react";
 
 export interface TerminalEnvironmentTarget {
   readonly environmentId: EnvironmentId;
@@ -17,6 +18,11 @@ export interface TerminalEnvironmentTarget {
   } | null;
   readonly unavailableReason: "no-matching-project" | "no-permission" | null;
 }
+
+export const TERMINAL_ENVIRONMENT_UNAVAILABLE_TEXT = {
+  "no-matching-project": msg("Project not added here"),
+  "no-permission": msg("No terminal access"),
+};
 
 function repositoryKeyOf(project: EnvironmentProject): string | null {
   return project.repositoryIdentity

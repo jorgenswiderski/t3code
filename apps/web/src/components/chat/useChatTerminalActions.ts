@@ -5,6 +5,7 @@ import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
+import { selectRunningSubprocessTerminalIds } from "@t3tools/client-runtime/state/terminal";
 import type { Dispatch } from "react";
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import {
@@ -13,6 +14,7 @@ import {
 } from "../../terminalUiStateStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useThreadTerminalActions } from "../terminal/useThreadTerminalActions";
+import { TERMINAL_ENVIRONMENT_UNAVAILABLE_TEXT } from "../terminal/terminalEnvironmentTargets";
 import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
 import {
   AuthTerminalReadScope,
@@ -38,6 +40,8 @@ import { openUrlInPreview } from "../../browser/openFileInPreview";
 import { isPreviewAvailableFor } from "../../browser/previewRuntime";
 import { resolveDiscoveredServerUrl } from "../../browser/browserTargetResolver";
 import { stackedThreadToast, toastManager } from "../ui/toast";
+import type { RunShellCommand } from "../../lib/runShellCommand";
+import { readLocalApi } from "../../localApi";
 import { cycleThreadTerminal } from "../../lib/cycleThreadTerminal";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { confirmTerminalClose } from "../../lib/terminalCloseConfirm";
@@ -236,9 +240,19 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
       preferNewTerminal?: boolean;
       rememberAsLastInvoked?: boolean;
       shellHistory?: "preserve" | "suppress";
+      /** Runs on this environment's copy of the project; `cwd` and `worktreePath` do not apply there. */
+      otherEnvironmentId?: EnvironmentId;
     },
   ) => {
-    if (!hasTerminalWriteAccess() || !activeThreadId || !activeProject || !activeThread) return;
+    const otherEnvironmentId = options?.otherEnvironmentId ?? null;
+    const terminalEnvironmentId = otherEnvironmentId ?? environmentId;
+    if (
+      !readEnvironmentScope(terminalEnvironmentId, AuthTerminalOperateScope) ||
+      !activeThreadId ||
+      !activeProject ||
+      !activeThread
+    )
+      return;
     if (options?.rememberAsLastInvoked !== false) {
       setLastInvokedScriptByProjectId((current) => {
         if (current[activeProject.id] === script.id) return current;
@@ -246,46 +260,63 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
       });
     }
     const targetCwd = options?.cwd ?? gitCwd ?? activeProject.workspaceRoot;
+    const otherEnvironmentSessions =
+      otherEnvironmentId === null ? null : terminalActions.readKnownSessions(otherEnvironmentId);
+    const knowsSessions =
+      otherEnvironmentId === null
+        ? canReuseTerminal && readEnvironmentScope(environmentId, AuthTerminalReadScope)
+        : otherEnvironmentSessions !== null;
     const reusableTerminalId =
-      script.stopOnSettle ||
-      options?.preferNewTerminal ||
-      !canReuseTerminal ||
-      !readEnvironmentScope(environmentId, AuthTerminalReadScope)
+      script.stopOnSettle || options?.preferNewTerminal || !knowsSessions
         ? null
         : findReusableProjectScriptTerminal({
             // Server sessions cover drawer terminals this client has not opened yet, such as one
             // another window started; the helper drops panel-owned and setup-script shells.
-            // Script launch overrides only apply on the thread's environment.
             drawerTerminalIds: [
-              ...new Set([...terminalUiState.terminalIds, ...activeServerOrderedTerminalIds]),
-            ].filter((terminalId) => !(terminalId in terminalUiState.terminalEnvironmentIdById)),
+              ...new Set([
+                ...terminalUiState.terminalIds,
+                ...(otherEnvironmentId === null ? activeServerOrderedTerminalIds : []),
+              ]),
+            ].filter(
+              (terminalId) =>
+                (terminalUiState.terminalEnvironmentIdById[terminalId] ?? environmentId) ===
+                terminalEnvironmentId,
+            ),
             activeTerminalId: terminalUiState.activeTerminalId,
             panelTerminalIds,
-            runningTerminalIds,
+            runningTerminalIds:
+              otherEnvironmentSessions === null
+                ? runningTerminalIds
+                : selectRunningSubprocessTerminalIds(otherEnvironmentSessions),
             closingTerminalIds: activeThreadRef ? closingTerminalIds(activeThreadRef) : [],
           });
     const targetWorktreePath = options?.worktreePath ?? activeThread.worktreePath ?? null;
 
-    setTerminalUiLaunchContext({
-      threadId: activeThreadId,
-      cwd: targetCwd,
-      worktreePath: targetWorktreePath,
-    });
+    if (otherEnvironmentId === null) {
+      setTerminalUiLaunchContext({
+        threadId: activeThreadId,
+        cwd: targetCwd,
+        worktreePath: targetWorktreePath,
+      });
+    }
     if (!activeThreadRef) {
       return;
     }
 
     const launched = terminalActions.launchTerminal({
+      environmentId: terminalEnvironmentId,
       // The drawer opens with the target already placed: opening it empty would claim
       // DEFAULT_THREAD_TERMINAL_ID, which a right-panel terminal may already own.
       place: (terminalId) =>
         reusableTerminalId === null
-          ? storeNewTerminal(activeThreadRef, terminalId)
+          ? storeNewTerminal(activeThreadRef, terminalId, terminalEnvironmentId)
           : storeEnsureTerminal(activeThreadRef, terminalId, { open: true }),
       ...(reusableTerminalId === null
         ? { size: { cols: SCRIPT_TERMINAL_COLS, rows: SCRIPT_TERMINAL_ROWS } }
         : { terminalId: reusableTerminalId }),
-      location: { cwd: targetCwd, worktreePath: targetWorktreePath },
+      ...(otherEnvironmentId === null
+        ? { location: { cwd: targetCwd, worktreePath: targetWorktreePath } }
+        : {}),
       stopOnSettle: script.stopOnSettle ?? false,
       ...(options?.env ? { extraEnv: options.env } : {}),
     });
@@ -345,7 +376,9 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
   };
   const runProjectScriptStable = useStableCallback(runProjectScript);
 
-  const runShellCommand = (command: string) => {
+  const runShellCommandOn = (command: string, targetEnvironmentId: EnvironmentId) => {
+    // A side chat's commands run here too, and a maximized panel covers the terminal drawer.
+    if (activeThreadRef) useRightPanelStore.getState().setMaximized(activeThreadRef, false);
     void runProjectScript(
       {
         id: "chat-code-block",
@@ -354,8 +387,54 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
         icon: "play",
         runOnWorktreeCreate: false,
       },
-      { rememberAsLastInvoked: false, shellHistory: "preserve" },
+      {
+        rememberAsLastInvoked: false,
+        shellHistory: "preserve",
+        ...(targetEnvironmentId === environmentId
+          ? {}
+          : { otherEnvironmentId: targetEnvironmentId }),
+      },
     );
+  };
+  // Terminals can turn busy, or another thread open, while the menu is up.
+  const runShellCommandFromMenu = useStableCallback(
+    (command: string, targetEnvironmentId: EnvironmentId, menuThreadId: ThreadId | null) => {
+      if (menuThreadId === activeThreadId) runShellCommandOn(command, targetEnvironmentId);
+    },
+  );
+  const runShellCommand: RunShellCommand = (command, environmentMenu) => {
+    if (!environmentMenu) return runShellCommandOn(command, environmentId);
+    const api = readLocalApi();
+    const targets = terminalActions.listEnvironmentTargets();
+    if (!api || targets.length === 0) return;
+    const items = targets.map((target) => {
+      const unavailableReason =
+        target.unavailableReason ?? (target.location === null ? "no-matching-project" : null);
+      const detail = unavailableReason
+        ? m(TERMINAL_ENVIRONMENT_UNAVAILABLE_TEXT[unavailableReason])
+        : target.isThreadEnvironment
+          ? m(msg({ context: "marks the environment the open thread is on" })`this thread`)
+          : null;
+      return {
+        id: target.environmentId,
+        label: target.label,
+        disabled: unavailableReason !== null,
+        ...(detail === null ? {} : { detail }),
+      };
+    });
+    void api.contextMenu
+      .show<string>(
+        [{ id: "header", label: m(msg("Run command on")), header: true }, ...items],
+        environmentMenu.position,
+        environmentMenu.source,
+      )
+      .then(
+        (selected) => {
+          const target = targets.find(({ environmentId: id }) => id === selected);
+          if (target) runShellCommandFromMenu(command, target.environmentId, activeThreadId);
+        },
+        () => undefined,
+      );
   };
   const runShellCommandStable = useStableCallback(runShellCommand);
   const addTerminalSurface = () => {

@@ -11298,6 +11298,8 @@
   "9d12409279d83ea5": ["Failed to run script \"", ["name"], "\"."],
   "0a58171324dc365f": "Could not open preview",
   "d20f79d41609a48e": "Chat code block",
+  "0b26b37ffd9e2ae0": "this thread",
+  "37a49c188d42bfb1": "Run command on",
   "31b60d3150b19482": "This question cannot accept attachments.",
   "ae7c801438d57a3c": ["'", ["name"], "' could not be read as an image."],
   "422734bb99eac85f": ["You can attach up to ", ["max"], " files per message."],

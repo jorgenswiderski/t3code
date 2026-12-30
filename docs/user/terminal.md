@@ -2,6 +2,10 @@
 
 T3 Code includes integrated terminals running on the environment's host machine, with persistent scrollback across reconnects.
 
+## Run a command from a chat
+
+Click the play button on a single-line shell command in a reply to run it in the thread's terminal. To run it on another connected environment, right-click the button and choose one. The command runs in that environment's copy of the project, so the project must be added there too.
+
 ## Choose a shell
 
 Set `T3CODE_TERMINAL_SHELL` in the T3 server's environment to an executable name or full path (no quotes or arguments) to override the platform default shell for new terminals. This does not affect agent commands or project setup/settle scripts.
