@@ -257,6 +257,7 @@ import {
   nodeToPlainText,
 } from "./chat/MarkdownCodeBlock.logic";
 import { reportMarkdownActionFailure } from "./chat/markdownActionFailure";
+import type { RunShellCommand } from "../lib/runShellCommand";
 
 const isAssetNotFoundError = Schema.is(AssetWorkspaceAssetNotFoundError);
 
@@ -284,7 +285,7 @@ interface ChatMarkdownProps {
   lineBreaks?: boolean;
   parseRawHtml?: boolean;
   onUseArtifactTemplate?: ((template: CodexArtifactTemplate) => void) | undefined;
-  onRunShellCommand?: ((command: string) => void) | undefined;
+  onRunShellCommand?: RunShellCommand | undefined;
   imageBaseDir?: string | undefined;
   /** Sizes the server read for this message's local images; placeholders take them before loading. */
   mediaSizes?: OrchestrationV2MessageMediaSizes | undefined;

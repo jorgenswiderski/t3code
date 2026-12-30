@@ -1,15 +1,13 @@
 import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon } from "lucide-react";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import type { TerminalEnvironmentTarget } from "./terminalEnvironmentTargets";
-
-const UNAVAILABLE_TEXT = {
-  "no-matching-project": msg("Project not added here"),
-  "no-permission": msg("No terminal access"),
-};
+import {
+  TERMINAL_ENVIRONMENT_UNAVAILABLE_TEXT,
+  type TerminalEnvironmentTarget,
+} from "./terminalEnvironmentTargets";
 
 export function TerminalEnvironmentMenu(props: {
   readonly targets: ReadonlyArray<TerminalEnvironmentTarget>;
@@ -82,7 +80,11 @@ export function TerminalEnvironmentMenu(props: {
                   </span>
                   {target.unavailableReason || !target.location ? (
                     <span className="max-w-72 truncate text-muted-foreground text-xs">
-                      {m(UNAVAILABLE_TEXT[target.unavailableReason ?? "no-matching-project"])}
+                      {m(
+                        TERMINAL_ENVIRONMENT_UNAVAILABLE_TEXT[
+                          target.unavailableReason ?? "no-matching-project"
+                        ],
+                      )}
                     </span>
                   ) : (
                     // Truncate from the start so the distinguishing tail of the path stays visible.
