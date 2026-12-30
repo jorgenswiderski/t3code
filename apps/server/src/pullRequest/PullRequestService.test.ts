@@ -2230,7 +2230,7 @@ it.effect("rejects mismatched routing credentials before use and preserves actio
       accountId: "101",
       viewer: "octocat",
       host: "github.com",
-      provider: "github",
+      provider: SourceControlProviderKind.make("github"),
     });
   }),
 );
