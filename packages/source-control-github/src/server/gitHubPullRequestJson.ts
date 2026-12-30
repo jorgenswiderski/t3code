@@ -258,10 +258,12 @@ export function toPullRequestPreview(
 ): Omit<PullRequestPreview, "projectId" | "repository"> | null {
   const pullRequest = result.repository?.pullRequest;
   if (pullRequest == null) return null;
+  const { isInMergeQueue, ...preview } = pullRequest;
   return {
-    ...pullRequest,
+    ...preview,
     author: toActor(pullRequest.author),
     state: toState(pullRequest),
+    mergeQueued: isInMergeQueue,
   };
 }
 
@@ -1114,6 +1116,7 @@ export function toPullRequestWatchFingerprint(
       stateCounts(contexts?.checkRunCountsByState ?? null),
       stateCounts(contexts?.statusContextCountsByState ?? null),
       pr.mergeQueueRemovals?.filteredCount ?? 0,
+      pr.isInMergeQueue === true ? "queued" : "",
     ].join(" "),
     remarks: [
       pr.comments.totalCount,

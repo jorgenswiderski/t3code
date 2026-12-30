@@ -861,6 +861,26 @@ describe("evaluatePullRequestWatch", () => {
     const read = evaluatePullRequestWatch(watching, merging, noRemarks);
     assert.deepEqual(read.changes, []);
     assert.equal(read.next.mergeQueueRemovalId, "landed");
+
+    const inQueue = detail({ mergeQueue: { state: "queued", position: 1 } });
+    const queued = evaluatePullRequestWatch(watching, inQueue, noRemarks).next;
+    assert.isTrue(queued.mergeQueued);
+    assert.deepEqual(evaluatePullRequestWatch(queued, merging, noRemarks).changes, []);
+  });
+
+  it("reports leaving the queue once on a host that records no removals, unless a push did it", () => {
+    const inQueue = detail({ mergeQueue: { state: "queued", position: 1 } });
+    const queued = evaluatePullRequestWatch(watch(), inQueue, noRemarks).next;
+    const dropped = evaluatePullRequestWatch(queued, detail(), noRemarks);
+    assert.deepEqual(dropped.changes, [{ kind: "merge-queue-removed", reason: null }]);
+    assert.isUndefined(dropped.next.mergeQueued);
+    assert.deepEqual(evaluatePullRequestWatch(dropped.next, detail(), noRemarks).changes, []);
+
+    const pushed = evaluatePullRequestWatch(queued, detail({ headSha: "cccccccccc" }), noRemarks);
+    assert.notInclude(
+      pushed.changes.map(({ kind }) => kind),
+      "merge-queue-removed",
+    );
   });
 
   it("stops after the wake limit unless the head moves", () => {

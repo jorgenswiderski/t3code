@@ -213,7 +213,13 @@ export const hasActiveWork = Effect.gen(function* () {
             ) AS link
             WHERE json_type(link.value, '$.watch') = 'object'
               AND json_extract(link.value, '$.source') IS NOT 'stack-dismissed'
-              AND IFNULL(json_extract(link.value, '$.watch.checksPending'), 1) = 1
+              AND (
+                (
+                  json_extract(link.value, '$.watch.mode') IS NOT 'merge-only'
+                  AND IFNULL(json_extract(link.value, '$.watch.checksPending'), 1) = 1
+                )
+                OR json_extract(link.value, '$.watch.mergeQueued') = 1
+              )
           )
       )
     ) AS active

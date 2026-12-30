@@ -463,21 +463,25 @@ function pullRequestWatchTasks(
   return (pullRequests ?? []).flatMap((link) => {
     if (link.watch === undefined || link.source === "stack-dismissed") return [];
     const mergeOnly = link.watch.mode === "merge-only";
+    const mergeQueued = link.watch.mergeQueued === true;
     return [
       {
         // Links store their normalized identity, and this id only has to be unique within the
         // thread, so it reads those fields instead of parsing the URL.
         taskId: pullRequestWatchTaskId(link),
-        description: mergeOnly
-          ? `Wakes on merge · #${link.number}`
-          : `Watching pull request #${link.number}`,
+        description: mergeQueued
+          ? `In merge queue · #${link.number}`
+          : mergeOnly
+            ? `Wakes on merge · #${link.number}`
+            : `Watching pull request #${link.number}`,
         kind: "monitor" as const,
         ...(mergeOnly ? { mergeOnly: true as const } : {}),
         // Once every check finished, a person moves the PR next: the watch stays on but holds
         // nothing, unless the agent said it acts on the PR itself. A merge-only watch never holds
-        // until then. A merged PR's watch holds until its read wakes the agent, so settling on
-        // merge waits.
+        // until then. In a merge queue nobody has to move the PR, so either kind holds. A merged
+        // PR's watch holds until its read wakes the agent, so settling on merge waits.
         ...(link.snapshot?.state === "merged" ||
+        mergeQueued ||
         (!mergeOnly && (link.watch.checksPending !== false || link.watch.until === "merged"))
           ? { awaited: true as const }
           : {}),

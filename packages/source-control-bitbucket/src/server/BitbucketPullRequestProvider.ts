@@ -67,6 +67,11 @@ const SWEEP_HOLD_MS = 6 * 60 * 60_000;
 const SWEEP_PENDING_CHECKS_HOLD_MS = 10 * 60_000;
 /** Just under a watch's minute, so its next look asks again. */
 const SWEEP_CHECKS_MIN_HOLD_MS = 55_000;
+/**
+ * Bitbucket does not document that leaving a merge queue moves the update time, so a watch asks each
+ * sweep. Routine sweeps run too often for that.
+ */
+const SWEEP_QUEUED_HOLD_MS = { awaited: 55_000, routine: SWEEP_HOLD_MS };
 /** A check that has not started this long after an update is not waited for. */
 const SWEEP_LATE_CHECKS_WINDOW_MS = 8 * 60_000;
 /** A status another tool posts later still may move nothing. */
@@ -351,7 +356,7 @@ export const make = Effect.gen(function* () {
     if (held === undefined) return null;
     const { pullRequest, readAtMs } = held;
     const ageMs = (yield* Clock.currentTimeMillis) - readAtMs;
-    if (ageMs >= SWEEP_HOLD_MS) return null;
+    if (ageMs >= (pullRequest.queued ? SWEEP_QUEUED_HOLD_MS[sweep] : SWEEP_HOLD_MS)) return null;
     const { unmoved, baseSha } = yield* api.pullRequestUnmoved({
       ...target,
       authorId: pullRequest.authorId,
@@ -582,10 +587,10 @@ export const make = Effect.gen(function* () {
           // Failing here would leave a watch without its fingerprint, and so late for comments too.
           const readChecks = recoverRead(listChecks(input, held), held.checks?.value ?? null);
           return Effect.map(readChecks, (checks) => {
-            const { updatedAt, headSha, baseSha } = held.pullRequest;
+            const { updatedAt, headSha, baseSha, queued } = held.pullRequest;
             const statuses = checks?.map(({ name, status }) => [name, status]);
             return {
-              status: JSON.stringify([updatedAt, headSha, baseSha, statuses]),
+              status: JSON.stringify([updatedAt, headSha, baseSha, queued, statuses]),
               remarks: updatedAt,
             };
           });
@@ -620,6 +625,7 @@ export const make = Effect.gen(function* () {
           state: pullRequest.state,
           isDraft: pullRequest.isDraft,
           createdAt: pullRequest.createdAt,
+          mergeQueued: pullRequest.queued,
         })),
       ),
 

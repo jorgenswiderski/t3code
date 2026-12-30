@@ -4957,7 +4957,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const stamps = entries.map(({ entry, key }, index) => ({
         ...key,
         watchStartedAt: entry.startedAt,
-        headSha: entry.includesRemarks === true ? null : (entry.watch?.headSha ?? null),
+        // A merge-only watch does not follow the head, so its news never waits for a read of one.
+        headSha:
+          entry.includesRemarks === true || entry.watch?.mode === "merge-only"
+            ? null
+            : (entry.watch?.headSha ?? null),
         ...(entry.watch === null ? { watchEnded: true } : {}),
         ...(entries.length > 1 && sections?.[index] !== undefined
           ? { section: sections[index] }
@@ -6392,6 +6396,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                             rebaseRequired: prior.rebaseRequired,
                           }),
                           awaitingBaseline: prior ? prior.awaitingBaseline : "all",
+                          // Only from a watch still on: an ended one's answer can be long out of date.
+                          ...(existing.watch?.mergeQueued && { mergeQueued: true as const }),
                           ...(prior?.owedChecks !== undefined && {
                             owedChecks: prior.owedChecks,
                           }),

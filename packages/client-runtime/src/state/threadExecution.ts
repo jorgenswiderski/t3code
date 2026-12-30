@@ -1007,7 +1007,7 @@ export function presentPendingBackgroundWork(
       : backgroundWorkSingleTitle(only.kind, waiting, resolve);
     return { title, items, waiting };
   }
-  if (allMergeOnlyPullRequestWatches) {
+  if (allMergeOnlyPullRequestWatches && !waiting) {
     return {
       title: resolve(msg`Wakes on merge · ${{ count: items.length }} pull requests`),
       items,

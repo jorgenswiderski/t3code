@@ -316,6 +316,7 @@ query PullRequestPreview($owner: String!, $name: String!, $number: Int!) {
       url
       state
       isDraft
+      isInMergeQueue
       createdAt
       author {
         login

@@ -424,7 +424,8 @@ const WatchRow = memo(function WatchRow(props: {
       ? m(msg`Conflicts with ${{ branch: pr.baseBranch }}`)
       : null;
   const review = open && pr.reviewDecision ? m(REVIEW_LABELS[pr.reviewDecision]) : null;
-  const note = conflict ?? review;
+  const queued = link.watch?.mergeQueued ? m(msg`In merge queue`) : null;
+  const note = conflict ?? queued ?? review;
   return (
     <Pressable
       onPress={() => props.onOpen(link)}
