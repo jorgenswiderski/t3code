@@ -518,6 +518,23 @@ describe("presentPendingBackgroundWork", () => {
       title: "Wakes on merge · 2 pull requests",
       waiting: false,
     });
+    expect(
+      presentPendingBackgroundWork([
+        {
+          taskId: "pull-request-watch:github.com/acme/app#42",
+          kind: "monitor",
+          mergeOnly: true,
+          awaited: true,
+          description: "In merge queue · #42",
+        },
+        {
+          taskId: "pull-request-watch:github.com/acme/app#43",
+          kind: "monitor",
+          mergeOnly: true,
+          description: "Wakes on merge · #43",
+        },
+      ]),
+    ).toMatchObject({ title: "Waiting on 2 monitors", waiting: true });
   });
 });
 

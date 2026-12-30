@@ -1256,6 +1256,8 @@ const sweptHost = () => {
   const viewer = "{viewer}";
   const host = {
     pullRequests: new Map<number, { author: string; updatedOn: string; baseSha: string }>(),
+    /** The one pull request in a merge queue. */
+    queued: 0,
     viewerStatus: 200,
     feedStatus: 200,
     checks: [] as ReadonlyArray<{ readonly name: string; readonly state: string }>,
@@ -1282,6 +1284,7 @@ const sweptHost = () => {
       author: { uuid: author, nickname: "someone" },
       created_on: "2026-01-01T00:00:00.000Z",
       updated_on: updatedOn,
+      queued: number === host.queued,
       source: {
         ...bitbucketPullRequest.source,
         branch: { name: `feature/${number}` },
@@ -1493,6 +1496,28 @@ it.effect(
     }).pipe(Effect.provide(layer));
   },
 );
+
+it.effect("notices a queued pull request leave the merge queue when nothing else moves", () => {
+  const { add, host, sent, layer } = sweptHost();
+  add(1);
+  host.queued = 1;
+
+  return Effect.gen(function* () {
+    yield* TestClock.setTime(LONG_AFTER);
+    const provider = yield* BitbucketPullRequestProvider.make;
+    const fingerprint = asAwaited(provider.getChangeRequestWatchFingerprint!(sweptTarget(1)));
+    const queued = yield* fingerprint;
+    host.queued = 0;
+    yield* TestClock.adjust("2 minutes");
+    const dropped = yield* fingerprint;
+    assert.notStrictEqual(dropped?.status, queued?.status);
+    assert.strictEqual(dropped?.remarks, queued?.remarks);
+    sent();
+    yield* TestClock.adjust("2 minutes");
+    yield* fingerprint;
+    assert.strictEqual(sent().pullRequest, 0);
+  }).pipe(Effect.provide(layer));
+});
 
 it.effect("asks about a branch again only once a pull request from it moves", () => {
   const { add, sent, layer } = sweptHost();

@@ -147,7 +147,9 @@ function WatchedPullRequest({
             ) : null}
           </span>
           <span className="flex max-w-full items-center gap-3 text-xs font-normal text-muted-foreground empty:hidden sm:max-w-1/2">
-            {mergeOnly ? (
+            {link.watch?.mergeQueued ? (
+              <span className="shrink-0">{gt`In merge queue`}</span>
+            ) : mergeOnly ? (
               <span className="shrink-0">{gt({
                 context: "status of background work",
               })`In inbox`}</span>

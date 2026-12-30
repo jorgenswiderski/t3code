@@ -939,6 +939,8 @@ export const PullRequestPreviewRepositoryPullRequestPullRequest = Schema.Struct(
   state: GraphQL.enumLiterals(Shared.PullRequestState.literals),
   /** Identifies if the pull request is a draft. */
   isDraft: Schema.Boolean,
+  /** Indicates whether the pull request is in a merge queue */
+  isInMergeQueue: Schema.Boolean,
   /** Identifies the date and time when the object was created. */
   createdAt: Shared.DateTime,
   /** The actor who authored the comment. */
@@ -965,7 +967,7 @@ export const PullRequestPreview = GraphQL.query("PullRequestPreview", {
       { name: "number", body: "Int!" }
     ],
     selections: [
-      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){number title url state isDraft createdAt author{__typename login avatarUrl...on User{name}}}}"] }
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){number title url state isDraft isInMergeQueue createdAt author{__typename login avatarUrl...on User{name}}}}"] }
     ],
     fragments: []
   },

@@ -108,6 +108,7 @@ const layerWatchSource = (
     watchFingerprint: () => Effect.succeed(null),
     invalidate: () => Effect.void,
     changes: () => Effect.succeed(Stream.never),
+    subscribeQueueActions: Effect.succeed(Stream.never),
     withSharedProjectReads: (effect) => effect,
     ...overrides,
   });
@@ -1755,6 +1756,8 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         ]);
 
         let state: "open" | "merged" = "open";
+        let mergeQueued = false;
+        let merging = false;
         const calls = { fingerprint: 0, preview: 0, detail: 0, activity: 0, invalidate: 0 };
         const at = "2026-10-02T12:00:00.000Z";
         const host = Layer.mergeAll(
@@ -1782,6 +1785,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
                 isDraft: false,
                 createdAt: at,
                 updatedAt: at,
+                mergeQueued: input.number === 99 && mergeQueued,
               });
             },
             detail: (input) => {
@@ -1790,6 +1794,9 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
                 ...watchedPullRequestDetail({ projectId, number: input.number, at }),
                 state: input.number === 99 ? state : "open",
                 baseBranch: "release/v2",
+                ...(merging && {
+                  mergeQueueRemoval: { id: "removal", reason: "merged", removedAt: at },
+                }),
               });
             },
             activity: (input) => {
@@ -1824,20 +1831,69 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
           "merge-only",
         );
 
+        // In the merge queue nobody has to act, so the thread waits instead of asking for the user.
+        const holds = orchestrator
+          .getThreadShell(threadId)
+          .pipe(Effect.map((shell) => shell?.pendingBackgroundTasks?.[0]?.awaited === true));
+        const texts = orchestrator
+          .getThreadRecords(threadId, ["messages"])
+          .pipe(Effect.map(({ messages }) => messages.map(({ text }) => text)));
+        mergeQueued = true;
+        yield* reactor.sweep;
+        assert.isTrue(yield* holds);
+        assert.deepEqual(yield* texts, []);
+
+        // A push to another branch leaves it queued. One to its own takes it out, which is no news.
+        const queuedOnWatch = orchestrator
+          .getThreadShell(threadId)
+          .pipe(Effect.map((shell) => shell?.pullRequests?.[0]?.watch?.mergeQueued));
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request-watch.checks-reopen",
+          commandId: CommandId.make("pr-merge-only-push"),
+          threadId,
+          afterPush: true,
+        });
+        assert.isTrue(yield* holds);
+        mergeQueued = false;
+        yield* reactor.sweep;
+        assert.isUndefined(yield* queuedOnWatch);
+        assert.deepEqual(yield* texts, []);
+
+        // GitHub takes a pull request out of the queue just before it reads as merged.
+        mergeQueued = true;
+        yield* reactor.sweep;
+        mergeQueued = false;
+        merging = true;
+        yield* reactor.sweep;
+        assert.isTrue(yield* holds);
+        assert.deepEqual(yield* texts, []);
+        merging = false;
+
+        // Dropped while still open: the agent hears it once, and the thread is the user's again.
+        // A push from before it joined the queue does not explain that away.
+        yield* reactor.sweep;
+        yield* reactor.sweep;
+        assert.isUndefined(yield* queuedOnWatch);
+        assert.equal((yield* texts).length, 1);
+        assert.include((yield* texts)[0], "left the merge queue without merging");
+
         // Once merged, preview detects merge, detail is fetched once for baseBranch, agent wakes, and watch ends.
+        mergeQueued = true;
+        yield* reactor.sweep;
+        mergeQueued = false;
         state = "merged";
         yield* reactor.sweep;
         assert.deepEqual(calls, {
-          fingerprint: 2,
-          preview: 2,
-          detail: 1,
+          fingerprint: 9,
+          preview: 9,
+          detail: 4,
           activity: 0,
-          invalidate: 2,
+          invalidate: 9,
         });
         const afterMessages = (yield* orchestrator.getThreadRecords(threadId, ["messages"]))
           .messages;
-        assert.equal(afterMessages.length, 1);
-        assert.include(afterMessages[0]?.text ?? "", "merged into release/v2");
+        assert.equal(afterMessages.length, 2);
+        assert.isTrue(afterMessages.some(({ text }) => text.includes("merged into release/v2")));
         assert.isUndefined(
           (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch,
         );

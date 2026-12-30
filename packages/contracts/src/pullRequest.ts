@@ -564,6 +564,8 @@ export const PullRequestPreview = Schema.Struct({
   createdAt: IsoDateTime,
   updatedAt: Schema.optional(IsoDateTime),
   observedAt: Schema.optional(Schema.Finite),
+  /** Absent means the host does not report its merge queue, not that the pull request is out of it. */
+  mergeQueued: Schema.optional(Schema.Boolean),
 });
 export type PullRequestPreview = typeof PullRequestPreview.Type;
 

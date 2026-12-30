@@ -84,7 +84,10 @@ export const ThreadPullRequestKey = Schema.Struct({
 });
 export type ThreadPullRequestKey = typeof ThreadPullRequestKey.Type;
 
-/** active: full PR monitoring (holds thread in Working). merge-only: wakes only on merge/close (stays in Inbox). */
+/**
+ * active: full PR monitoring (holds thread in Working). merge-only: wakes only on merge/close or a
+ * merge queue drop (stays in Inbox, except while the PR is in a merge queue).
+ */
 export const ThreadPullRequestWatchMode = Schema.Literals(["active", "merge-only"]);
 export type ThreadPullRequestWatchMode = typeof ThreadPullRequestWatchMode.Type;
 
@@ -143,6 +146,8 @@ export const ThreadPullRequestWatch = Schema.Struct({
    * watch keep its thread waiting; absent on watches not read since it existed.
    */
   checksPending: Schema.optional(Schema.Boolean),
+  /** In the host's merge queue at the last read: it merges by itself, so the thread waits. */
+  mergeQueued: Schema.optional(Schema.Literal(true)),
   /** When a push cleared the checks answer, until the host catches up. */
   pushedAt: Schema.optional(IsoDateTime),
   /** How long the watch holds its thread. Absent means until every check finished. */

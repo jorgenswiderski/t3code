@@ -242,6 +242,12 @@ export class PullRequestService extends Context.Service<
       never,
       Scope.Scope
     >;
+    /** Pull requests a merge action here left open, so each may have joined or left a merge queue. */
+    readonly subscribeQueueActions: Effect.Effect<
+      Stream.Stream<ThreadPullRequestKey & { readonly removed: boolean }>,
+      never,
+      Scope.Scope
+    >;
     readonly subscribeStateChanges: Effect.Effect<
       Stream.Stream<ThreadPullRequestKey>,
       never,
@@ -899,6 +905,9 @@ const observeRead = Effect.fnUntraced(function* <A, E, R>(read: Effect.Effect<A,
 const make = Effect.gen(function* () {
   const mergedPullRequests = yield* PubSub.sliding<PullRequestMergeEvent>(64);
   const stateChanges = yield* PubSub.sliding<ThreadPullRequestKey>(64);
+  const queueActions = yield* PubSub.sliding<ThreadPullRequestKey & { readonly removed: boolean }>(
+    64,
+  );
   const pullRequestRefreshEvents = yield* PubSub.sliding<PullRequestRefreshEvent>(64);
   let latestRefreshEvent: PullRequestRefreshEvent | null = null;
   let refreshSequence = 0;
@@ -2485,6 +2494,7 @@ const make = Effect.gen(function* () {
     state: value.state,
     isDraft: value.isDraft,
     createdAt: value.createdAt,
+    ...(value.mergeQueued === undefined ? {} : { mergeQueued: value.mergeQueued }),
   });
   const previewUncached: PullRequestService["Service"]["preview"] = (input) =>
     requireProject(input).pipe(
@@ -5047,6 +5057,20 @@ const make = Effect.gen(function* () {
       project,
       inputRef: input,
     });
+    if (
+      (input.action === "merge" ||
+        input.action === "enable-auto-merge" ||
+        input.action === "disable-auto-merge") &&
+      summary?.state !== "merged" &&
+      ref.host !== undefined
+    ) {
+      yield* PubSub.publish(queueActions, {
+        host: ref.host,
+        repository,
+        number: ref.number,
+        removed: input.action === "disable-auto-merge",
+      });
+    }
     if (input.action === "merge") {
       // A successful merge action can merely enqueue the PR or enable auto-merge.
       const merged = summary?.state === "merged" ? summary : null;
@@ -5233,6 +5257,9 @@ const make = Effect.gen(function* () {
     stack: credentialCached(stack),
     linkStack: credentialCached(linkStack),
     subscribeMerges: PubSub.subscribe(mergedPullRequests).pipe(
+      Effect.map((subscription) => Stream.fromSubscription(subscription)),
+    ),
+    subscribeQueueActions: PubSub.subscribe(queueActions).pipe(
       Effect.map((subscription) => Stream.fromSubscription(subscription)),
     ),
     subscribeStateChanges: PubSub.subscribe(stateChanges).pipe(

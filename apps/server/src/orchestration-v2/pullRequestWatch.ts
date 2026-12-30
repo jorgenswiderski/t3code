@@ -62,6 +62,7 @@ export function evaluatePullRequestWatch(
     | "viewer"
     | "author"
     | "rebaseRequired"
+    | "mergeQueue"
     | "mergeQueueRemoval"
   >,
   remarks: ReadonlyArray<PullRequestComment> | null,
@@ -279,6 +280,15 @@ export function evaluatePullRequestWatch(
       Date.parse(removal.removedAt) >= Math.floor(Date.parse(watch.startedAt) / 1000) * 1000)
   ) {
     changes.push({ kind: "merge-queue-removed", reason: removal.reason });
+  } else if (
+    // Bitbucket records no removal, so there leaving the queue while open is the news. A push takes
+    // the PR out of the queue by itself.
+    watch.mergeQueued === true &&
+    detail.mergeQueue === undefined &&
+    !headMoved &&
+    (removal?.id ?? null) === (watch.mergeQueueRemovalId ?? null)
+  ) {
+    changes.push({ kind: "merge-queue-removed", reason: null });
   }
   // Null records an empty baseline; historical IDs are saved without waking the watch.
   const mergeQueueRemovalId = removal?.id ?? watch.mergeQueueRemovalId ?? null;
@@ -303,6 +313,7 @@ export function evaluatePullRequestWatch(
       conflicting,
       rebaseRequired,
       mergeQueueRemovalId,
+      ...(detail.mergeQueue !== undefined && { mergeQueued: true as const }),
       wakes,
       // Only a read that cannot be trusted to show the checks leaves the baseline to the next one.
       ...(checksBaseline &&
@@ -532,6 +543,25 @@ export function pullRequestWatchEndMessage(input: {
       source: { kind: "monitor" },
       outcome: merged ? "completed" : "updated",
       summary: `#${input.number}: ${merged ? "merged" : "closed"}, stopped watching`,
+    },
+  };
+}
+
+/** For a merge-only watch, whose agent handed the pull request back and hears no other news. */
+export function pullRequestLeftMergeQueueMessage(input: {
+  readonly number: number;
+  readonly url: string;
+}): PullRequestWatchWake {
+  return {
+    text: [
+      `Pull request #${input.number} (${input.url}) left the merge queue without merging, and it is still open.`,
+      "Find out why, such as a failed merge queue run or someone removing it. Fix what is yours to fix, and tell the user what happened and what it needs to merge.",
+      "T3 Code still wakes you when it merges or closes, so do not watch it again for that.",
+    ].join(" "),
+    notification: {
+      source: { kind: "monitor" },
+      outcome: "failed",
+      summary: `#${input.number}: ${SUMMARY["merge-queue-removed"]}`,
     },
   };
 }

@@ -495,6 +495,23 @@ describe("derivePendingBackgroundWork kinds", () => {
         },
       ]);
       expect(backgroundWorkHoldsCompletion(tasks)).toBe(false);
+
+      // Nobody has to move a pull request that its host's merge queue will merge.
+      for (const mode of ["merge-only", "active"] as const) {
+        const queued = derivePendingBackgroundWork({
+          latestRun: { id: "run-1" as never, ordinal: 1, status: "completed" },
+          providerThreads: [],
+          turnItems: [],
+          pullRequests: [
+            {
+              ...link(7, { state: "open" }),
+              watch: { ...watch, mode, checksPending: false, mergeQueued: true as const },
+            },
+          ],
+        });
+        expect(queued[0]?.description).toBe("In merge queue · #7");
+        expect(backgroundWorkHoldsCompletion(queued)).toBe(true);
+      }
     });
   });
 });

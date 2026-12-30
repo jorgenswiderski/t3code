@@ -54,6 +54,7 @@ import {
   combinePullRequestWatchWakes,
   evaluatePullRequestWatch,
   PULL_REQUEST_WATCH_NO_CHECKS_MS,
+  pullRequestLeftMergeQueueMessage,
   pullRequestWatchEndMessage,
   pullRequestWatchMessage,
 } from "./pullRequestWatch.ts";
@@ -84,6 +85,8 @@ const SWEEP_MINUTES = 2;
 const CHECKS_INTERVAL = "30 seconds";
 /** A push can target another branch, so an unchanged head cannot hold the thread forever. */
 const PUSH_GRACE_MS = 30_000;
+/** A pull request that leaves its merge queue this soon after a push or a removal left because of it. */
+const EXPECTED_QUEUE_EXIT_MS = 5 * 60_000;
 const READ_FAILURE_LIMIT = 8;
 const CURSOR_FAILURE_LIMIT = 3;
 /** Group reads in flight at once, inside the host's own request limit. */
@@ -294,6 +297,7 @@ function watchesEqual(left: ThreadPullRequestWatch, right: ThreadPullRequestWatc
     left.conflicting === right.conflicting &&
     left.rebaseRequired === right.rebaseRequired &&
     left.mergeQueueRemovalId === right.mergeQueueRemovalId &&
+    left.mergeQueued === right.mergeQueued &&
     left.wakes === right.wakes &&
     left.awaitingBaseline === right.awaitingBaseline &&
     left.checksAwaitedSince === right.checksAwaitedSince &&
@@ -323,6 +327,7 @@ export class PullRequestWatchSource extends Context.Service<
     | "watchFingerprint"
     | "invalidate"
     | "changes"
+    | "subscribeQueueActions"
     | "withSharedProjectReads"
   >
 >()("t3/orchestration-v2/PullRequestWatchReactor/PullRequestWatchSource") {}
@@ -386,6 +391,10 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
   const readFailures = new Map<string, number>();
   /** The last sweep's groups, whose pull requests get host change feeds. */
   let currentGroups: ReadonlyArray<WatchGroup> = [];
+  /** When pull requests were taken out of a merge queue from here, which is no news to anyone. */
+  const removedHereAt = new Map<string, number>();
+  const removedHere = ({ link }: WatchTarget, now: number) =>
+    now - (removedHereAt.get(threadPullRequestKeyOf(link)) ?? -Infinity) < EXPECTED_QUEUE_EXIT_MS;
   // A pass reads watches and records new ones, so passes must not overlap.
   const passes = Semaphore.makeUnsafe(1);
   const lastReads = new Map<string, LastRead>();
@@ -656,6 +665,34 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
         });
   };
 
+  /** A merge-only watch holds its thread while the merge is up to the host's queue. */
+  const followQueue = (
+    groupKey: string,
+    target: WatchTarget,
+    queued: boolean | undefined,
+    now: number,
+  ) => {
+    const { mergeQueued = false, ...watch } = target.watch;
+    if (queued === undefined || queued === mergeQueued) return Effect.void;
+    if (queued) {
+      // Earlier pushes and removals do not explain an exit from the queue it has now joined.
+      const { pushedAt: _pushedAt, ...joined } = watch;
+      removedHereAt.delete(threadPullRequestKeyOf(target.link));
+      return record(target, { ...joined, mergeQueued: true });
+    }
+    const expected =
+      removedHere(target, now) ||
+      (watch.pushedAt !== undefined && now - Date.parse(watch.pushedAt) < EXPECTED_QUEUE_EXIT_MS);
+    return expected
+      ? record(target, watch)
+      : hold({
+          groupKey,
+          target,
+          next: watch,
+          wake: pullRequestLeftMergeQueueMessage(target.link),
+        });
+  };
+
   // A merged snapshot still gets one read, so the wake can name the merge commit.
   const endsWithoutRead = ({ thread }: WatchTarget): WatchEndReason | undefined =>
     thread.handoff?.state === "departed"
@@ -769,8 +806,11 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
         const life = lifeOf(target);
         lives.set(lifeKey(target), { ...life, reads: life.reads + 1 });
       }
-      // A merged or closed PR gets one full read below, so its wake can name the merge commit.
-      if (preview.state === "open") {
+      const leftQueue =
+        preview.mergeQueued === false && group.targets.some(({ watch }) => watch.mergeQueued);
+      // A merged or closed PR gets one full read below, so its wake can name the merge commit. So
+      // does one that left its queue, since GitHub takes it out just before it reads as merged.
+      if (preview.state === "open" && !leftQueue) {
         lastReads.set(group.key, {
           at: now,
           fingerprint: group.fingerprint,
@@ -780,6 +820,9 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
           status: fingerprint?.status ?? null,
           remarks: fingerprint?.remarks ?? null,
         });
+        yield* eachTarget(group, (target) =>
+          followQueue(group.key, target, preview.mergeQueued, now),
+        );
         return;
       }
     }
@@ -942,8 +985,24 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       remarks: fingerprint?.remarks ?? null,
     });
     yield* eachTarget({ ...group, targets }, (target) => {
-      if (isMergeOnly(target)) return Effect.void;
-      const report = evaluatePullRequestWatch(target.watch, detail, remarks, now);
+      if (isMergeOnly(target)) {
+        const merging = detail.mergeQueueRemoval?.reason === "merged";
+        return merging
+          ? Effect.void
+          : followQueue(group.key, target, detail.mergeQueue !== undefined, now);
+      }
+      if (detail.mergeQueue !== undefined && !target.watch.mergeQueued) {
+        removedHereAt.delete(threadPullRequestKeyOf(target.link));
+      }
+      const { mergeQueued: _queued, ...unqueued } = target.watch;
+      const watch =
+        detail.mergeQueue === undefined && removedHere(target, now)
+          ? {
+              ...unqueued,
+              mergeQueueRemovalId: detail.mergeQueueRemoval?.id ?? unqueued.mergeQueueRemovalId,
+            }
+          : target.watch;
+      const report = evaluatePullRequestWatch(watch, detail, remarks, now);
       if (report.changes.length > 0) {
         const wake = {
           ...pullRequestWatchMessage({
@@ -1143,7 +1202,19 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       Effect.withSpan("PullRequestWatchReactor.readOnChange"),
     );
 
-  // A full read, since an unchanged fingerprint or snapshot would otherwise skip the detail.
+  // A full read, since an unchanged fingerprint or snapshot would otherwise skip the detail. It
+  // starts after any pass in flight, which could record a read from before the change.
+  const readAfresh = (pullRequest: string) =>
+    passes
+      .withPermit(
+        Effect.sync(() => {
+          for (const key of lastReads.keys()) {
+            if (key.endsWith(` ${pullRequest}`)) lastReads.delete(key);
+          }
+        }),
+      )
+      .pipe(Effect.andThen(readOnChange(pullRequest)));
+
   const readThreadWatches = (threadId: ThreadId) =>
     projections.getThreadsWithPullRequests(threadId).pipe(
       Effect.flatMap((threads) =>
@@ -1151,13 +1222,9 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
           threads.flatMap((thread) =>
             visibleThreadPullRequests(thread.pullRequests ?? [])
               .filter((link) => link.watch !== undefined)
-              .map((link) => [thread.projectId, threadPullRequestKeyOf(link)] as const),
+              .map(threadPullRequestKeyOf),
           ),
-          ([projectId, pullRequest]) =>
-            // After any pass in flight, which could record a read from before the merge.
-            passes
-              .withPermit(Effect.sync(() => lastReads.delete(`${projectId} ${pullRequest}`)))
-              .pipe(Effect.andThen(readOnChange(pullRequest))),
+          readAfresh,
           { discard: true },
         ),
       ),
@@ -1227,6 +1294,22 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
           )(readThreadWatches(event.threadId).pipe(Effect.ensuring(done))),
         );
       }).pipe(Effect.catchCause(logFailure("pull request watch command stream failed", {}))),
+    );
+    // Adding to or removing from a merge queue here shows on the thread without waiting for a sweep.
+    const queueActions = yield* pullRequests.subscribeQueueActions;
+    yield* forkParked(
+      Stream.runForEach(queueActions, ({ removed, ...key }) => {
+        const pullRequest = threadPullRequestKeyOf(key);
+        return Clock.currentTimeMillis.pipe(
+          Effect.tap((now) =>
+            Effect.sync(() => {
+              if (removed) removedHereAt.set(pullRequest, now);
+              else removedHereAt.delete(pullRequest);
+            }),
+          ),
+          Effect.andThen(readAfresh(pullRequest)),
+        );
+      }).pipe(Effect.catchCause(logFailure("pull request watch queue action stream failed", {}))),
     );
     // One feed per pull request: the host keeps one subscription per pull request and account.
     const feeds = yield* FiberMap.make<string>();

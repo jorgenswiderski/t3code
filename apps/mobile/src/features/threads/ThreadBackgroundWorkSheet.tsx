@@ -82,7 +82,11 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
       return {
         item,
         link,
-        mergeLabel: byTask.get(item.taskId)?.mergeOnly ? gt`In inbox · Wakes on merge` : null,
+        mergeLabel: link?.watch?.mergeQueued
+          ? gt`In merge queue`
+          : byTask.get(item.taskId)?.mergeOnly
+            ? gt`In inbox · Wakes on merge`
+            : null,
         priority: link?.snapshot ? pullRequestAuthorPriority(link.snapshot) : Infinity,
       };
     })
