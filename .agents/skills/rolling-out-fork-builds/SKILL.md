@@ -10,10 +10,15 @@ This fork runs on three hosts. Each runs the T3 server as a service from
 Run `uname -sm` to see which host you are on. From the Fedora PC there is no
 `limactl` and no route to the MBP, so a rollout started there covers Fedora only.
 
-The version is the one the service launcher runs, and it differs by host. Read it from
-`activeVersion` in `~/.t3/runtime/service-state.json`. It is `0.0.45` on the MBP and the
-VM, and `0.0.46-nightly.20261011.902984` on Fedora. The scripts take it as `T3_VER`
-(default `0.0.45`). The runtime scripts also take `T3_ARCH` (default `arm64`; Fedora is `x64`).
+The version is the one the service launcher runs, and it can differ by host:
+`activeVersion` in `~/.t3/runtime/service-state.json`. The runtime scripts read it there, so
+pass `T3_VER` only to override it. Commands below that need it in a path use `$T3_VER`; set it first:
+
+```bash
+export T3_VER=$(jq -r .activeVersion ~/.t3/runtime/service-state.json)
+```
+
+The runtime scripts also take `T3_ARCH` (default `arm64`; Fedora is `x64`).
 
 | Host                             | Server                                   | Port | Restart                    | Client                                                      |
 | -------------------------------- | ---------------------------------------- | ---- | -------------------------- | ----------------------------------------------------------- |
@@ -86,7 +91,7 @@ Run these as background tasks. Mac builds share the checkout, so run them in seq
 the VM build runs alongside them.
 
 - **Desktop** (if needed, first): `scripts/build-desktop.sh <worktree>` prints the DMG path.
-- **Mac server**: `scripts/build-runtime.sh <worktree> mac ~/.t3/runtime/versions/0.0.45/resource-monitor <out-dir>`
+- **Mac server**: `scripts/build-runtime.sh <worktree> mac ~/.t3/runtime/versions/$T3_VER/resource-monitor <out-dir>`
 - **Fedora** (desktop first, then server, in the same worktree). Fedora lacks two tools
   the build expects. `scripts/fedora-shims/` stands in for both: `dpkg-query` answers from
   `rpm` for libatomic's license note, and `patchelf` runs through `uvx`. Put the shims
@@ -97,7 +102,7 @@ the VM build runs alongside them.
 
   ```bash
   K=~/Code/t3code/.agents/skills/rolling-out-fork-builds/scripts
-  export T3_VER=0.0.46-nightly.20261011.902984 T3_ARCH=x64 PATH="$K/fedora-shims:$PATH"
+  export T3_ARCH=x64 PATH="$K/fedora-shims:$PATH"
   $K/build-desktop-linux.sh <worktree>   # prints the AppImage path
   $K/build-runtime.sh <worktree> linux ~/.t3/runtime/versions/$T3_VER/resource-monitor <out-dir>
   ```
@@ -109,7 +114,8 @@ the VM build runs alongside them.
 limactl shell agent-sandbox -- bash -lc 'B=~/.cache/t3-runtime-build; rm -rf $B; mkdir -p $B
   cat > $B/build-runtime.sh; chmod +x $B/build-runtime.sh
   git clone -q --no-hardlinks /home/lima/workspace/t3code $B/src && git -C $B/src checkout -q --detach <sha> || exit 1
-  nice -n 10 $B/build-runtime.sh $B/src linux ~/.t3/runtime/versions/0.0.45/resource-monitor $B/release > $B/build.log 2>&1
+  T3_VER=$(sed -n "s/.*\"activeVersion\": *\"\([^\"]*\)\".*/\1/p" ~/.t3/runtime/service-state.json)
+  nice -n 10 $B/build-runtime.sh $B/src linux ~/.t3/runtime/versions/$T3_VER/resource-monitor $B/release > $B/build.log 2>&1
   echo "vm exit=$?"; tail -4 $B/build.log' < scripts/build-runtime.sh 2>&1 | grep -v linux-node-modules
 ```
 
@@ -124,16 +130,16 @@ Pick a marker: a string literal the change adds that ships in both the server an
 client (a new setting key works). Staging fails if the marker is missing, which catches
 a stale or cached build.
 
-- Mac: `scripts/stage-runtime.sh <out-dir>/t3-0.0.45-darwin-arm64.tar.gz <sha> <marker>`
-- VM:
+- Mac: `scripts/stage-runtime.sh <out-dir>/t3-$T3_VER-darwin-arm64.tar.gz <sha> <marker>`
+- VM (`<version>` is the VM's own):
 
   ```bash
-  limactl shell agent-sandbox -- bash -s -- /home/lima.linux/.cache/t3-runtime-build/release/t3-0.0.45-linux-arm64.tar.gz <sha> <marker> \
+  limactl shell agent-sandbox -- bash -s -- /home/lima.linux/.cache/t3-runtime-build/release/t3-<version>-linux-arm64.tar.gz <sha> <marker> \
     < scripts/stage-runtime.sh 2>&1 | grep -v linux-node-modules
   ```
 
 - Desktop: `scripts/stage-desktop.sh <dmg> <marker>` copies the app to `/Applications/.T3-staging.app`.
-- Fedora: `T3_VER=... scripts/stage-runtime.sh <out-dir>/t3-$T3_VER-linux-x64.tar.gz <sha> <marker>`,
+- Fedora: `scripts/stage-runtime.sh <out-dir>/t3-$T3_VER-linux-x64.tar.gz <sha> <marker>`,
   and `scripts/stage-desktop-linux.sh <appimage> <marker>`, which copies the app to
   `~/Applications/.T3-Code-Desktop.staging.AppImage`.
 
@@ -182,13 +188,13 @@ with a 60-second delay, then write your final message straight away so it saves 
 the restart. Say in it that a macOS notification will show the result.
 
 ```bash
-nohup python3 -c 'import os,sys; os.setsid(); os.execvp("bash", ["bash"] + sys.argv[1:])' \
-  ~/.t3/runtime/deploy-server.sh mac <staged-dir> ~/.t3/runtime/deploy-mac-<date>.log 60 </dev/null >/dev/null 2>&1 & disown
+bash ~/.t3/runtime/deploy-server.sh mac <staged-dir> ~/.t3/runtime/deploy-mac-<date>.log 60
 sleep 2; cat ~/.t3/runtime/deploy-mac-<date>.log
 ```
 
-`setsid` puts the script in its own session, so neither the service restart
-(`kickstart -k` ends the job's process group) nor your session ending takes it down.
+The script hands itself to launchd and returns at once. Don't start it with `nohup` or
+`setsid` instead: when your CLI exits, T3 also kills the detached jobs it started. On Dec 28
+that stopped a deploy right after the restart, before its health check and rollback.
 
 The next session can check `~/.t3/runtime/deploy-mac-<date>.log` for the `RESULT:` line.
 
@@ -208,7 +214,7 @@ deploy with a 60-second delay. `systemd-run` runs it as a user unit outside your
 scope, so the restart can't kill it halfway, and it gets a desktop notification.
 
 ```bash
-systemd-run --user --collect --quiet --unit=t3-deploy-<ts> --setenv=T3_VER=0.0.46-nightly.20261011.902984 \
+systemd-run --user --collect --quiet --unit=t3-deploy-<ts> \
   bash ~/.t3/runtime/deploy-server.sh linux <staged-dir> ~/.t3/runtime/deploy-fedora-<date>.log 60
 sleep 2; cat ~/.t3/runtime/deploy-fedora-<date>.log
 ```

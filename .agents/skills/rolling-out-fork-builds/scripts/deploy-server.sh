@@ -1,12 +1,38 @@
 #!/bin/bash
 # Swap a staged T3 runtime (stamped $T3_VER) into place and restart the service, rolling back if unhealthy.
 # Usage: [T3_VER=<version>] deploy-server.sh <mac|vm|linux> <staged-runtime-dir> <log-file> [delay-seconds]
+# T3_VER defaults to the version this host runs. In mac mode the script hands itself to launchd and returns at once.
 set -u
 trap '' HUP
 unset T3_SERVICE_LAUNCHER_CONTEXT T3_BOOT_SERVICE_UNIT T3CODE_HOME
 
 MODE="${1:?}"; STAGE="${2:?}"; LOG="${3:?}"; DELAY="${4:-0}"
+# T3 kills everything an agent started when the agent's CLI exits, setsid and nohup jobs included, and the
+# restart below ends that CLI. Run by launchd, this script is not the agent's process and outlives it.
+if [ "$MODE" = mac ] && [ -z "${T3_DEPLOY_JOB:-}" ]; then
+  python3 - "$0" "$@" <<'EOF' || { echo "could not hand the deploy to launchd; nothing changed"; exit 1; }
+import os, plistlib, subprocess, sys, tempfile, time
+script, mode, stage, log, *rest = sys.argv[1:]
+label = f"com.t3tools.t3code.deploy-{int(time.time())}-{os.getpid()}"
+plist = os.path.join(tempfile.mkdtemp(prefix="t3-deploy-"), f"{label}.plist")
+env = {key: os.environ[key] for key in ("HOME", "PATH", "T3_VER") if os.environ.get(key)}
+with open(plist, "wb") as file:
+    plistlib.dump({
+        "Label": label,
+        "ProgramArguments": ["/bin/bash", os.path.abspath(script), mode, os.path.abspath(stage), os.path.abspath(log), *rest],
+        "EnvironmentVariables": {**env, "T3_DEPLOY_JOB": label, "T3_DEPLOY_PLIST": plist},
+        "RunAtLoad": True,
+    }, file)
+subprocess.run(["launchctl", "bootstrap", f"gui/{os.getuid()}", plist], check=True)
+print(f"deploy handed to launchd as {label}; follow {os.path.abspath(log)}")
+EOF
+  exit 0
+fi
 exec >>"$LOG" 2>&1
+if [ -n "${T3_DEPLOY_JOB:-}" ]; then
+  # Unloading the job kills this shell, so it is the last thing to happen.
+  trap 'rm -rf "$(dirname "$T3_DEPLOY_PLIST")"; launchctl bootout "gui/$(id -u)/$T3_DEPLOY_JOB"' EXIT
+fi
 log() { echo "[$(date +%T)] $*"; }
 notify() {
   case "$MODE" in
@@ -16,7 +42,10 @@ notify() {
 }
 finish() { log "RESULT: $1"; notify "$1"; exit "${2:-0}"; }
 
-TV="${T3_VER:-0.0.45}"; RT="$HOME/.t3/runtime"; V="$RT/versions/$TV"; UD="$HOME/.t3/userdata"
+RT="$HOME/.t3/runtime"
+TV="${T3_VER:-$(sed -n 's/.*"activeVersion": *"\([^"]*\)".*/\1/p' "$RT/service-state.json")}"
+[ -n "$TV" ] || finish "no activeVersion in $RT/service-state.json; nothing changed" 1
+V="$RT/versions/$TV"; UD="$HOME/.t3/userdata"
 TS=$(date +%Y%m%d-%H%M%S); BK="$RT/backups/$TS"
 case "$MODE" in
   mac) PORT=3773 ;;
