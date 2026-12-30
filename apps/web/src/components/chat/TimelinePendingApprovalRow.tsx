@@ -96,7 +96,12 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
         )}
       </div>
       {approval.reason ? (
-        <p className="text-muted-foreground select-text wrap-anywhere">{approval.reason}</p>
+        <div className="min-w-0">
+          <ApprovalText
+            text={approval.reason}
+            className="max-h-96 font-sans! leading-normal text-muted-foreground"
+          />
+        </div>
       ) : null}
       {canRespond ? (
         onRespondToApproval ? (
